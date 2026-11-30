@@ -73,7 +73,7 @@ export async function cleanupProfile(profile, { redirect, retries = 3, intervalM
       await remove(profile.root, { recursive: true, force: true });
       return { status: "passed", retries: attempt };
     } catch (error) {
-      if (error?.code !== "EBUSY" || attempt === retries) {
+      if (!["EBUSY", "EPERM"].includes(error?.code) || attempt === retries) {
         return { status: "harness_error", retries: attempt, message: error?.message ?? String(error) };
       }
       await pause(intervalMs);

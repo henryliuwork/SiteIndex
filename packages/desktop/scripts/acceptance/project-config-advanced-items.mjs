@@ -61,7 +61,7 @@ export async function editAdvancedConfigItem(page, item, projectId) {
     await control.selectOption(Array.isArray(item.expected) ? item.expected.join(",") : item.expected);
   } else {
     const role = item.kind === "number" ? "spinbutton" : "textbox";
-    const control = page.getByRole(role, { name: item.name, exact: true });
+    const control = page.getByRole(role, item.id === 31 ? { name: /^规则值/u } : { name: item.name, exact: true });
     await control.fill(item.kind === "json" ? JSON.stringify(item.expected)
       : item.kind === "lines" ? item.expected.join("\n") : String(item.expected));
   }

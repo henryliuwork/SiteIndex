@@ -99,10 +99,17 @@ describe("shared packaged acceptance primitives", () => {
     expect(env.PATH).toBe("synthetic-bin");
   });
 
-  it("retries EBUSY cleanup, but reports unrecoverable cleanup separately", async () => {
+  it("retries EBUSY and EPERM cleanup within the existing bound", async () => {
     const remove = vi.fn().mockRejectedValueOnce(Object.assign(new Error("busy"), { code: "EBUSY" }))
       .mockResolvedValueOnce(undefined);
     expect(await cleanupProfile({ root: "/tmp/synthetic" }, { remove, intervalMs: 1 })).toEqual({ status: "passed", retries: 1 });
+    const permission = vi.fn().mockRejectedValueOnce(Object.assign(new Error("transient lock"), { code: "EPERM" }))
+      .mockResolvedValueOnce(undefined);
+    expect(await cleanupProfile({ root: "/tmp/synthetic" }, { remove: permission, intervalMs: 1 }))
+      .toEqual({ status: "passed", retries: 1 });
+    const exhausted = await cleanupProfile({ root: "/tmp/synthetic" }, { intervalMs: 1,
+      remove: vi.fn().mockRejectedValue(Object.assign(new Error("locked"), { code: "EPERM" })) });
+    expect(exhausted).toMatchObject({ status: "harness_error", retries: 3 });
     const failed = await cleanupProfile({ root: "/tmp/synthetic" }, {
       remove: vi.fn().mockRejectedValue(Object.assign(new Error("blocked"), { code: "EACCES" })),
     });
