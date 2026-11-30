@@ -14,6 +14,7 @@ const PEER_SAVED = { field: "url", dir: "asc" };
 const PROJECT_SAVED = { field: "product", dir: "asc" };
 const DEVICE_SAVED = { field: "price", dir: "asc" };
 const LEGACY_COLUMNS = ["sku", "product", "price"];
+const LEGACY_PAGE_SIZE = 100;
 
 function mismatch(message) {
   const error = new Error(message);
@@ -105,25 +106,26 @@ export function sortStateAdapter() {
       firstDeviceId = settings.device_id;
       fixture = await createCategoryScheduleFixture(profile, 84, firstDeviceId);
       otherFixture = await createCategoryScheduleFixture(profile, 85, firstDeviceId);
-      await page.evaluate(async ({ first, second, columns }) => {
+      await page.evaluate(async ({ first, second, columns, pageSize }) => {
         await window.siteindex.projects.addExisting(first);
         await window.siteindex.projects.addExisting(second);
         await window.siteindex.uiState.set("matrix-84", { columns: { "products.merged": columns },
-          page_sizes: { "products.merged": 20 } });
-      }, { first: fixture.projectDir, second: otherFixture.projectDir, columns: LEGACY_COLUMNS });
+          page_sizes: { "products.merged": pageSize } });
+      }, { first: fixture.projectDir, second: otherFixture.projectDir,
+        columns: LEGACY_COLUMNS, pageSize: LEGACY_PAGE_SIZE });
       initialSku = await firstSku(await productTable(page, PROJECT));
     },
     async verifyBaselineIpc({ page, noteIpc }) {
       noteIpc({ operation: "uiState.get", itemId: 84, phase: "baseline" });
       const saved = await state(page, PROJECT);
       if (JSON.stringify(saved.columns?.[TABLE]) !== JSON.stringify(LEGACY_COLUMNS)
-        || saved.page_sizes?.[TABLE] !== 20 || saved.sorts?.[TABLE] !== undefined) {
+        || saved.page_sizes?.[TABLE] !== LEGACY_PAGE_SIZE || saved.sorts?.[TABLE] !== undefined) {
         throw mismatch("Official baseline did not retain the old column and page-size state");
       }
     },
     async verifyBaselineFile({ profile }) {
       const saved = await readStateFile(profile, PROJECT);
-      if (Object.hasOwn(saved, "sorts") || saved.page_sizes?.[TABLE] !== 20) {
+      if (Object.hasOwn(saved, "sorts") || saved.page_sizes?.[TABLE] !== LEGACY_PAGE_SIZE) {
         throw mismatch("Official baseline UI state is not a legacy file without sorts");
       }
     },
@@ -159,13 +161,14 @@ export function sortStateAdapter() {
       await verifyScopes(page);
       const saved = await state(page, PROJECT);
       if (JSON.stringify(saved.columns?.[TABLE]) !== JSON.stringify(LEGACY_COLUMNS)
-        || saved.page_sizes?.[TABLE] !== 20) throw mismatch("Candidate lost the old column or page-size state");
+        || saved.page_sizes?.[TABLE] !== LEGACY_PAGE_SIZE) throw mismatch("Candidate lost the old column or page-size state");
     },
     async verifyCandidateFile({ profile }) {
       const saved = await readStateFile(profile, PROJECT);
       if (JSON.stringify(saved.sorts?.[TABLE]) !== JSON.stringify(SAVED)
         || JSON.stringify(saved.sorts?.[PEER_TABLE]) !== JSON.stringify(PEER_SAVED)
-        || JSON.stringify(saved.columns?.[TABLE]) !== JSON.stringify(LEGACY_COLUMNS)) {
+        || JSON.stringify(saved.columns?.[TABLE]) !== JSON.stringify(LEGACY_COLUMNS)
+        || saved.page_sizes?.[TABLE] !== LEGACY_PAGE_SIZE) {
         throw mismatch("Candidate did not persist sort and legacy state to local file");
       }
       runJobEvidence = await verifyPackagedRunJob(path.join(profile.layout.installDir, "SiteIndex.exe"),
