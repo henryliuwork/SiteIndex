@@ -94,8 +94,53 @@ export function installedProcessCount(executable, { run = spawnSync } = {}) {
   return count;
 }
 
+/** Only the launched Electron PID's first-run directory dialog may be closed. */
+export function watchFirstRunPicker(processId, { run = spawn } = {}) {
+  if (!Number.isInteger(processId) || processId < 1) throw new Error("Installed app PID is required");
+  const script = `
+    Add-Type -Namespace SI -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);'
+    $deadline = (Get-Date).AddSeconds(35)
+    while ((Get-Date) -lt $deadline) {
+      $target = Get-Process -Id ${processId} -ErrorAction SilentlyContinue
+      if (-not $target) { exit 4 }
+      if ($target.MainWindowHandle -ne 0 -and $target.MainWindowTitle -like '*选择项目根目录*') {
+        if (-not [SI.Native]::PostMessage($target.MainWindowHandle, 16, [IntPtr]::Zero, [IntPtr]::Zero)) { exit 2 }
+        exit 0
+      }
+      Start-Sleep -Milliseconds 250
+    }
+    exit 3
+  `;
+  const watcher = run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script],
+    { windowsHide: true, stdio: "ignore" });
+  watcher.on("error", () => undefined);
+  return watcher;
+}
+
+function nativePickerState(processId, { run = spawnSync } = {}) {
+  if (!Number.isInteger(processId) || processId < 1 || process.platform !== "win32") return "unavailable";
+  const command = `$target = Get-Process -Id ${processId} -ErrorAction SilentlyContinue; if ($target -and $target.MainWindowHandle -ne 0 -and $target.MainWindowTitle -like '*选择项目根目录*') { 'visible' } else { 'absent' }`;
+  const result = run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command],
+    { encoding: "utf8", windowsHide: true, timeout: 10_000 });
+  return result.status === 0 ? result.stdout.trim() : "unavailable";
+}
+
+function targetKind(url) {
+  if (url === "about:blank") return "blank";
+  if (url.startsWith("file:")) {
+    try {
+      const pathname = new URL(url).pathname.toLowerCase();
+      return pathname.endsWith("/ui/index.html") ? "file:ui/index.html"
+        : pathname.endsWith("/fallback.html") ? "file:fallback.html" : "file:other";
+    } catch { return "file:invalid"; }
+  }
+  try { return new URL(url).protocol.slice(0, -1); } catch { return "invalid"; }
+}
+
 export async function launchInstalledApp({ executable, profile, port = 9348, timeoutMs = 60_000,
-  launch = spawn, connect = connectInstalledBrowser, inspect = installedProcessCount } = {}) {
+  launch = spawn, connect = connectInstalledBrowser, inspect = installedProcessCount,
+  watchPicker = process.platform === "win32" ? watchFirstRunPicker : () => null,
+  probePicker = nativePickerState, wait = waitForObserved } = {}) {
   if (!executable || !profile) throw new Error("Installed executable and isolated profile are required");
   const endpoint = `http://127.0.0.1:${port}`;
   if (await fetch(`${endpoint}/json/version`).then((response) => response.ok).catch(() => false)) {
@@ -105,16 +150,33 @@ export async function launchInstalledApp({ executable, profile, port = 9348, tim
     cwd: profile.root, env: isolatedEnvironment(profile), windowsHide: true, stdio: "ignore",
   });
   child.on("error", () => undefined);
-  const browser = await waitForObserved(async () => {
-    if (child.exitCode !== null) throw new Error("Installed app exited before CDP was ready");
-    const ready = await fetch(`${endpoint}/json/version`).then((response) => response.ok).catch(() => false);
-    return ready ? connect(endpoint, { timeout: 20_000 }) : null;
-  }, { timeoutMs, label: "installed app CDP" });
-  const page = await waitForObserved(() => browser.contexts().flatMap((context) => context.pages())
-    .find((candidate) => candidate.url().startsWith("file:") && candidate.url().includes("/ui/index.html")),
-  { timeoutMs: 30_000, label: "installed UI" });
-  await page.waitForFunction(() => Boolean(window.siteindex), null, { timeout: 30_000 });
-  return { child, browser, page, executable, inspect };
+  let browser;
+  let picker;
+  try {
+    if (child.pid) picker = watchPicker(child.pid);
+    browser = await wait(async () => {
+      if (child.exitCode !== null) throw new Error("Installed app exited before CDP was ready");
+      const ready = await fetch(`${endpoint}/json/version`).then((response) => response.ok).catch(() => false);
+      return ready ? connect(endpoint, { timeout: 20_000 }) : null;
+    }, { timeoutMs, label: "installed app CDP" });
+    const page = await wait(() => browser.contexts().flatMap((context) => context.pages())
+      .find((candidate) => candidate.url().startsWith("file:") && candidate.url().includes("/ui/index.html")),
+    { timeoutMs: 30_000, label: "installed UI" });
+    await page.waitForFunction(() => Boolean(window.siteindex), null, { timeout: 30_000 });
+    return { child, browser, page, executable, inspect };
+  } catch (error) {
+    let targets = [];
+    try { targets = browser?.contexts().flatMap((context) => context.pages()).map((page) => targetKind(page.url())) ?? []; }
+    catch { targets = ["unavailable"]; }
+    const processExit = child.exitCode === null ? "running" : String(child.exitCode);
+    let pickerState = "unavailable";
+    try { pickerState = picker?.exitCode === 0 ? "closed" : probePicker(child.pid); } catch { /* keep cleanup */ }
+    await browser?.close().catch(() => undefined);
+    if (child.exitCode === null) child.kill();
+    throw new Error(`${error instanceof Error ? error.message : String(error)}; targets=${targets.join(",") || "none"}; processExit=${processExit}; picker=${pickerState}`, { cause: error });
+  } finally {
+    if (picker?.exitCode === null) picker.kill();
+  }
 }
 
 export async function exitNormally(session, { timeoutMs = 30_000 } = {}) {

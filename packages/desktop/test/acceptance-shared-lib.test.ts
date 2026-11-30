@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
 import { chromium } from "playwright-core";
 import { assertNormalExit, assertPersisted, createReport, redactEvidence, verifyInstallerDigest } from "../scripts/acceptance/report.mjs";
-import { cleanupProfile, connectInstalledBrowser, isolatedEnvironment, waitForObserved } from "../scripts/acceptance/session.mjs";
+import { cleanupProfile, connectInstalledBrowser, isolatedEnvironment, launchInstalledApp, waitForObserved,
+  watchFirstRunPicker } from "../scripts/acceptance/session.mjs";
 
 const run = { baseline: { ref: "v0.8.0", sha256: "a".repeat(64) },
   candidate: { ref: "v0.8.5-rc.1", sha256: "b".repeat(64) },
@@ -25,6 +27,65 @@ describe("shared packaged acceptance primitives", () => {
     expect(await waitForObserved(() => ++attempts === 3, { timeoutMs: 100, intervalMs: 1 })).toBe(true);
     await expect(waitForObserved(() => false, { timeoutMs: 2, intervalMs: 1, label: "IPC readback" }))
       .rejects.toThrow("Timed out waiting for IPC readback");
+  });
+
+  it("watches only the launched PID's named first-run picker", () => {
+    const watcher = new EventEmitter();
+    const run = vi.fn(() => watcher);
+    expect(watchFirstRunPicker(321, { run })).toBe(watcher);
+    const [binary, args] = run.mock.calls[0]!;
+    expect(binary).toBe("powershell.exe");
+    expect(args.join(" ")).toContain("Get-Process -Id 321");
+    expect(args.join(" ")).toContain("选择项目根目录");
+    expect(args.join(" ")).toContain("PostMessage($target.MainWindowHandle, 16");
+    expect(() => watchFirstRunPicker(0, { run })).toThrow("PID");
+  });
+
+  it("starts picker cancellation before UI wait and cleans CDP after a UI timeout", async () => {
+    const profile = { root: "/tmp/synthetic", layout: { appDataRoot: "/tmp/roaming",
+      localAppDataRoot: "/tmp/local", userProfileRoot: "/tmp/user", homeRoot: "/tmp/home",
+      tempRoot: "/tmp/temp", tmpRoot: "/tmp/tmp" } };
+    const child = Object.assign(new EventEmitter(), { pid: 321, exitCode: null as number | null,
+      kill: vi.fn() });
+    const picker = Object.assign(new EventEmitter(), { exitCode: null as number | null, kill: vi.fn() });
+    const browser = { contexts: () => [{ pages: () => [{ url: () => "file:///C:/secret/fallback.html" }] }],
+      close: vi.fn(async () => undefined) };
+    const wait = vi.fn(async (observe: () => unknown, options: { label: string }) => {
+      if (options.label === "installed app CDP") return observe();
+      throw new Error("Timed out waiting for installed UI");
+    });
+    const watchPicker = vi.fn(() => picker);
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false })).mockResolvedValueOnce({ ok: false })
+      .mockResolvedValueOnce({ ok: true }));
+    try {
+      await expect(launchInstalledApp({ executable: "C:/synthetic/SiteIndex.exe", profile,
+        launch: () => child, connect: async () => browser, watchPicker,
+        probePicker: () => "visible", wait })).rejects.toThrow(
+        /targets=file:fallback\.html; processExit=running; picker=visible/u);
+      expect(watchPicker).toHaveBeenCalledWith(321);
+      expect(watchPicker.mock.invocationCallOrder[0]).toBeLessThan(wait.mock.invocationCallOrder[0]!);
+      expect(browser.close).toHaveBeenCalledOnce();
+      expect(child.kill).toHaveBeenCalledOnce();
+      expect(picker.kill).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("cleans a launched child when CDP never becomes ready", async () => {
+    const child = Object.assign(new EventEmitter(), { pid: 654, exitCode: null as number | null,
+      kill: vi.fn() });
+    const picker = Object.assign(new EventEmitter(), { exitCode: null as number | null, kill: vi.fn() });
+    const profile = { root: "/tmp/synthetic", layout: { appDataRoot: "/tmp/roaming",
+      localAppDataRoot: "/tmp/local", userProfileRoot: "/tmp/user", homeRoot: "/tmp/home",
+      tempRoot: "/tmp/temp", tmpRoot: "/tmp/tmp" } };
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false })));
+    try {
+      await expect(launchInstalledApp({ executable: "C:/synthetic/SiteIndex.exe", profile,
+        launch: () => child, watchPicker: () => picker, probePicker: () => "absent",
+        wait: async () => { throw new Error("Timed out waiting for installed app CDP"); } }))
+        .rejects.toThrow(/targets=none; processExit=running; picker=absent/u);
+      expect(child.kill).toHaveBeenCalledOnce();
+      expect(picker.kill).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("isolates process environment and removes inherited service credentials", () => {
