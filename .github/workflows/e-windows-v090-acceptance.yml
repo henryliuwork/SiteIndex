@@ -1,4 +1,4 @@
-name: E · Windows v0.9.0 unified packaged acceptance
+name: E · Windows v0.9.0 core packaged acceptance
 
 on:
   workflow_dispatch:
@@ -21,10 +21,6 @@ on:
       candidate_exe_sha256:
         description: "Candidate NSIS EXE SHA256"
         required: true
-      diagnostic_only:
-        description: "Run item 1 as a startup diagnostic only; never satisfies G9.0-3"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -54,12 +50,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Reject two injected harness faults
         run: node packages/desktop/scripts/acceptance/negative-selftest.mjs
-      - name: Download pinned official baselines
+      - name: Download pinned official v0.8.5 baseline
         shell: pwsh
         run: |
-          gh release download v0.8.4 --repo henryliuwork/SiteIndex --pattern SiteIndex-Setup-0.8.4.exe --dir pinned-baseline
           gh release download v0.8.5 --repo henryliuwork/SiteIndex --pattern SiteIndex-Setup-0.8.5.exe --dir pinned-baseline
-          if ((Get-FileHash -LiteralPath pinned-baseline/SiteIndex-Setup-0.8.4.exe -Algorithm SHA256).Hash -ine '20b17cb1c3e6f813df93b8fda2ad6ab1aaa3fb6f31641dcd73df9d88c6a4d7d6') { throw 'v0.8.4 EXE SHA256 mismatch' }
           if ((Get-FileHash -LiteralPath pinned-baseline/SiteIndex-Setup-0.8.5.exe -Algorithm SHA256).Hash -ine '48c6b56d8388a3602a648615fcbf16bd15cb8f14d3465de474f89b1f265a3b62') { throw 'v0.8.5 EXE SHA256 mismatch' }
       - uses: actions/download-artifact@v8
         with:
@@ -86,30 +80,13 @@ jobs:
             runId = [long]$env:CANDIDATE_RUN_ID; artifactId = [long]$env:CANDIDATE_ARTIFACT_ID; artifact = 'siteindex-win'
             sha256 = $env:CANDIDATE_EXE_SHA256; archiveSha256 = $env:CANDIDATE_ARCHIVE_SHA256
             kind = 'run-artifact'; workflowId = 392411878; event = 'workflow_dispatch' }
-          $old = @{ file = (Resolve-Path pinned-baseline/SiteIndex-Setup-0.8.4.exe).Path; ref = 'v0.8.4'
-            commit = 'fdf486f9e1a209f525783062c2644cd3401763e7'; runId = 45577171330; artifactId = 790734078
-            artifact = 'SiteIndex-Setup-0.8.4.exe'; sha256 = '20b17cb1c3e6f813df93b8fda2ad6ab1aaa3fb6f31641dcd73df9d88c6a4d7d6'
-            kind = 'release'; workflowId = 392411878; event = 'push' }
           $recent = @{ file = (Resolve-Path pinned-baseline/SiteIndex-Setup-0.8.5.exe).Path; ref = 'v0.8.5'
             commit = '302faf8921911bd31691f9cbd3f854bd2e45a5a9'; runId = 45920066827; artifactId = 798378691
             artifact = 'SiteIndex-Setup-0.8.5.exe'; sha256 = '48c6b56d8388a3602a648615fcbf16bd15cb8f14d3465de474f89b1f265a3b62'
             kind = 'release'; workflowId = 392411878; event = 'push' }
-          @{ baseline = $old; candidate = $candidate } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath pinned-v085.json -Encoding utf8
           @{ baseline = $recent; candidate = $candidate } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath pinned-v090.json -Encoding utf8
           "Candidate run $env:CANDIDATE_RUN_ID at $env:CANDIDATE_COMMIT; artifact $env:CANDIDATE_ARTIFACT_ID ZIP SHA256 $env:CANDIDATE_ARCHIVE_SHA256; EXE SHA256 $env:CANDIDATE_EXE_SHA256; custom-directory double install passed." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
-      - name: Run legacy 1–83 against the same pinned candidate
-        if: ${{ !inputs.diagnostic_only }}
-        shell: pwsh
-        run: |
-          node packages/desktop/scripts/acceptance/run.mjs --matrix v085 --items 1-83 --baseline v0.8.4 --candidate $env:CANDIDATE_REF --manifest pinned-v085.json --output-dir siteindex-v090-legacy-results
-          if ($LASTEXITCODE -ne 0) { throw 'Legacy 1–83 acceptance failed; inspect its report' }
-          $report = Get-Content -LiteralPath siteindex-v090-legacy-results/report.json -Raw | ConvertFrom-Json
-          $harnessErrors = @($report.items | Where-Object status -eq 'harness_error').Count
-          $completed = @($report.items | Where-Object { $_.phase -eq 'upgrade-readback' -and $_.status -eq 'passed' }).Count
-          if ($harnessErrors -ne 0 -or $report.cleanup.status -ne 'passed' -or $completed -ne 83) { throw 'Legacy 1–83 report lacks full pass, zero harness errors or cleanup' }
-          "Legacy 1–83: $completed passed; harness_error=$harnessErrors; cleanup=$($report.cleanup.status)." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
-      - name: Run new 84–86 against the same pinned candidate
-        if: ${{ !inputs.diagnostic_only }}
+      - name: Run core 84–86 against the same pinned candidate
         shell: pwsh
         run: |
           node packages/desktop/scripts/acceptance/run.mjs --matrix v090 --items 84-86 --baseline v0.8.5 --candidate $env:CANDIDATE_REF --manifest pinned-v090.json --output-dir siteindex-v090-new-results
@@ -117,23 +94,13 @@ jobs:
           $report = Get-Content -LiteralPath siteindex-v090-new-results/report.json -Raw | ConvertFrom-Json
           $harnessErrors = @($report.items | Where-Object status -eq 'harness_error').Count
           $completed = @($report.items | Where-Object { $_.phase -eq 'upgrade-readback' -and $_.status -eq 'passed' }).Count
-          if ($harnessErrors -ne 0 -or $report.cleanup.status -ne 'passed' -or $completed -ne 3) { throw 'New 84–86 report lacks full pass, zero harness errors or cleanup' }
-          "New 84–86: $completed passed; harness_error=$harnessErrors; cleanup=$($report.cleanup.status); fonts and --run-job recorded in row 84." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
-      - name: Diagnose baseline startup once (not Gate evidence)
-        if: ${{ inputs.diagnostic_only }}
-        shell: pwsh
-        run: |
-          node packages/desktop/scripts/acceptance/run.mjs --matrix v085 --items 1 --baseline v0.8.4 --candidate $env:CANDIDATE_REF --manifest pinned-v085.json --output-dir siteindex-v090-diagnostic-results
-          $result = $LASTEXITCODE
-          "Diagnostic only: item 1; this run does not satisfy G9.0-3 or replace 1–86." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
-          if ($result -ne 0) { throw 'Single-item startup diagnostic failed; inspect uploaded report' }
+          if ($harnessErrors -ne 0 -or $report.cleanup.status -ne 'passed' -or $completed -ne 3) { throw 'Core 84–86 report lacks full pass, zero harness errors or cleanup' }
+          "Core 84–86: $completed passed; harness_error=$harnessErrors; cleanup=$($report.cleanup.status); fonts and --run-job recorded in row 84." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
       - name: Upload synthetic acceptance evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.diagnostic_only && 'siteindex-v090-diagnostic' || 'siteindex-v090-acceptance' }}-${{ github.run_id }}
+          name: siteindex-v090-acceptance-${{ github.run_id }}
           path: |
-            siteindex-v090-legacy-results/
             siteindex-v090-new-results/
-            siteindex-v090-diagnostic-results/
           if-no-files-found: warn

@@ -12,13 +12,19 @@ const args = (items: string, matrix?: string) => ["--items", items, "--baseline"
   ...(matrix ? ["--matrix", matrix] : [])];
 
 describe("v0.9.0 configurable acceptance entry", () => {
-  it("separates one-item diagnosis from the unchanged full Gate", async () => {
+  it("gates only pinned 84–86 while keeping legacy 1–83 in its own workflow", async () => {
     const workflow = await readFile(new URL("../../../.github/workflows/e-windows-v090-acceptance.yml", import.meta.url), "utf8");
-    assert.match(workflow, /diagnostic_only:[\s\S]*?default: false/u);
-    assert.match(workflow, /if: \$\{\{ !inputs\.diagnostic_only \}\}[\s\S]*?--items 1-83/u);
-    assert.match(workflow, /if: \$\{\{ !inputs\.diagnostic_only \}\}[\s\S]*?--items 84-86/u);
-    assert.match(workflow, /if: \$\{\{ inputs\.diagnostic_only \}\}[\s\S]*?--items 1 /u);
-    assert.match(workflow, /Diagnostic only: item 1; this run does not satisfy G9\.0-3/u);
+    const legacy = await readFile(new URL("../../../.github/workflows/e-windows-v085-acceptance.yml", import.meta.url), "utf8");
+    assert.doesNotMatch(workflow, /v0\.8\.4|--items 1-83|diagnostic_only|pinned-v085/u);
+    assert.match(workflow, /negative-selftest\.mjs/u);
+    assert.match(workflow, /SiteIndex-Setup-0\.8\.5\.exe[\s\S]*?SHA256 mismatch/u);
+    assert.match(workflow, /Candidate artifact provenance mismatch/u);
+    assert.match(workflow, /two installs to a custom directory/u);
+    assert.match(workflow, /--matrix v090 --items 84-86 --baseline v0\.8\.5/u);
+    assert.match(workflow, /\$harnessErrors -ne 0 -or \$report\.cleanup\.status -ne 'passed' -or \$completed -ne 3/u);
+    assert.match(workflow, /fonts and --run-job recorded in row 84/u);
+    assert.match(workflow, /actions\/upload-artifact@v4/u);
+    assert.match(legacy, /--items \$env:ITEMS --baseline v0\.8\.4/u);
   });
 
   it("keeps the old 1–83 range and bounds the new matrix to 84–86", () => {
