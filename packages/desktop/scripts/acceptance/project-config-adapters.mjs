@@ -60,7 +60,7 @@ export function projectConfigAdapter(id) {
       const closeToTray = page.getByRole("checkbox", { name: "关闭窗口时最小化到托盘" });
       await closeToTray.waitFor();
       if (await closeToTray.isChecked()) {
-        await closeToTray.uncheck();
+        await closeToTray.click();
         noteIpc({ operation: "settings.get", itemId: id });
         await waitForObserved(async () => !(await page.evaluate(() => window.siteindex.settings.get())).close_to_tray,
           { label: `row ${id} normal-exit setting` });
