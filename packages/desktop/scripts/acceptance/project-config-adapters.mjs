@@ -107,7 +107,7 @@ export function projectConfigAdapter(id) {
       await page.getByRole("button", { name: "保存配置", exact: true }).click();
       try {
         await waitForObserved(async () => (await page.getByRole("status").allTextContents())
-          .some((message) => message.includes("配置已保存。")),
+          .some((message) => message.includes("配置已保存。") || message.includes("配置未更改。")),
         { timeoutMs: 20_000, label: `row ${id} no-op save result` });
       } catch (error) {
         error.acceptanceStatus = "assertion_failed";

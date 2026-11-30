@@ -21,7 +21,7 @@ function fakePage(config: object, afterClick?: () => Promise<void>) {
   const status = { allTextContents: vi.fn(async () => ["配置已保存。"]) };
   const page = { evaluate: vi.fn(async (fn: unknown) => String(fn).includes("projects.get") ? { config } : undefined),
     getByRole: vi.fn((role: string) => role === "status" ? status : button) };
-  return { page, button };
+  return { page, button, status };
 }
 
 describe("v0.8.5 project config row adapters 1–45", () => {
@@ -57,11 +57,13 @@ describe("v0.8.5 project config row adapters 1–45", () => {
     try {
       const adapter = projectConfigAdapter(2);
       await adapter.verifyBaselineFile({ profile });
-      const { page, button } = fakePage(config);
+      const { page, button, status } = fakePage(config);
+      await adapter.candidateUi({ page, profile, noteIpc: () => {} });
+      status.allTextContents.mockResolvedValue(["配置未更改。"]);
       await adapter.candidateUi({ page, profile, noteIpc: () => {} });
       await adapter.verifyCandidateIpc({ page, noteIpc: () => {} });
       await adapter.verifyCandidateFile({ profile });
-      assert.equal(button.click.mock.calls.length, 1);
+      assert.equal(button.click.mock.calls.length, 2);
       const original = await readFile(siteFile, "utf8");
       await writeFile(siteFile, `${original} `);
       await assert.rejects(() => adapter.candidateUi({ page, profile, noteIpc: () => {} }),
