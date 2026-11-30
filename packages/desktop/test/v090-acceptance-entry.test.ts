@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it, vi } from "vitest";
@@ -12,6 +12,15 @@ const args = (items: string, matrix?: string) => ["--items", items, "--baseline"
   ...(matrix ? ["--matrix", matrix] : [])];
 
 describe("v0.9.0 configurable acceptance entry", () => {
+  it("separates one-item diagnosis from the unchanged full Gate", async () => {
+    const workflow = await readFile(new URL("../../../.github/workflows/e-windows-v090-acceptance.yml", import.meta.url), "utf8");
+    assert.match(workflow, /diagnostic_only:[\s\S]*?default: false/u);
+    assert.match(workflow, /if: \$\{\{ !inputs\.diagnostic_only \}\}[\s\S]*?--items 1-83/u);
+    assert.match(workflow, /if: \$\{\{ !inputs\.diagnostic_only \}\}[\s\S]*?--items 84-86/u);
+    assert.match(workflow, /if: \$\{\{ inputs\.diagnostic_only \}\}[\s\S]*?--items 1 /u);
+    assert.match(workflow, /Diagnostic only: item 1; this run does not satisfy G9\.0-3/u);
+  });
+
   it("keeps the old 1–83 range and bounds the new matrix to 84–86", () => {
     assert.equal(parseAcceptanceArgs(args("1-83")).itemIds.length, 83);
     assert.deepEqual(parseAcceptanceArgs(args("84-86", "v090")).itemIds, [84, 85, 86]);
