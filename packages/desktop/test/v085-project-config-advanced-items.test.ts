@@ -57,6 +57,16 @@ describe("v0.8.5 project config matrix rows 21–45", () => {
     }
   });
 
+  it("matches the official baseline's rule value label with its nested example", async () => {
+    const item = advancedConfigItem(31);
+    const { page, control } = fakePage(item);
+    await editAdvancedConfigItem(page, item, "synthetic-project");
+    const locator = page.getByRole.mock.calls[0];
+    assert.equal(locator[0], "textbox");
+    assert.equal(locator[1].name.test("规则值 示例：SKU-A → SKU"), true);
+    assert.deepEqual(control.fill.mock.calls[0], [item.expected]);
+  });
+
   it("checks saved file and fresh IPC values and catches a missing save", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "siteindex-advanced-item-"));
     const siteFile = path.join(directory, "site.json");
