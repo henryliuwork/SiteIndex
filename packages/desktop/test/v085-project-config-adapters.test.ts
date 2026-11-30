@@ -25,6 +25,28 @@ function fakePage(config: object, afterClick?: () => Promise<void>) {
 }
 
 describe("v0.8.5 project config row adapters 1–45", () => {
+  it("waits for IPC state after clicking the controlled close-to-tray checkbox", async () => {
+    let closeToTray = true;
+    const click = vi.fn(async () => { closeToTray = false; });
+    const uncheck = vi.fn(async () => { throw new Error("Playwright immediate state assertion"); });
+    const checkbox = { waitFor: vi.fn(async () => {}), isChecked: vi.fn(async () => true), click, uncheck };
+    const stopAfterReadback = new Error("synthetic project setup stop");
+    const evaluate = vi.fn(async (callback: unknown) => {
+      const source = String(callback);
+      if (source.includes("settings.get")) return { close_to_tray: closeToTray };
+      if (source.includes("projects.createWorkspaceOnly")) throw stopAfterReadback;
+      return undefined;
+    });
+    const page = { evaluate, getByRole: vi.fn(() => checkbox) };
+    const noteIpc = vi.fn();
+    await assert.rejects(() => projectConfigAdapter(2).baselineUi({ page,
+      profile: { layout: { projectRoot: "/tmp/synthetic" } }, noteIpc }), stopAfterReadback);
+    assert.equal(click.mock.calls.length, 1);
+    assert.equal(uncheck.mock.calls.length, 0);
+    assert.equal(evaluate.mock.calls.filter(([callback]) => String(callback).includes("settings.get")).length, 1);
+    assert.deepEqual(noteIpc.mock.calls[0], [{ operation: "settings.get", itemId: 2 }]);
+  });
+
   it("maps only the two existing project config matrices", () => {
     assert.deepEqual(Object.keys(projectConfigHandlers([1, 20, 21, 45])), ["1", "20", "21", "45"]);
     assert.throws(() => projectConfigAdapter(46), /no matrix row/u);
