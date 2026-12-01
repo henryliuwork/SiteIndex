@@ -7,12 +7,15 @@ describe("SKU grouping preview contract", () => {
     const legacy: SkuGroupingRule = { type: "regex", value: "^(.+CP).+$" };
     const realParent: SkuGroupingRule = { ...legacy, parent_source: "feed" };
     const derived: SkuGroupingRule = { ...legacy, parent_source: "derived" };
+    const insensitive: SkuGroupingRule = { ...realParent, case_insensitive: true };
 
     expect(legacy).not.toHaveProperty("parent_source");
+    expect(legacy).not.toHaveProperty("case_insensitive");
     expect(JSON.parse(JSON.stringify(realParent))).toEqual({
       type: "regex", value: "^(.+CP).+$", parent_source: "feed",
     });
     expect(derived.parent_source).toBe("derived");
+    expect(insensitive.case_insensitive).toBe(true);
   });
 
   it("keeps collision reports optional for existing consumers", () => {
