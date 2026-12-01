@@ -1,4 +1,4 @@
-name: E · Windows v0.9.1 settings acceptance
+name: E · Windows v0.9.1 focused acceptance
 
 on:
   workflow_dispatch:
@@ -86,19 +86,19 @@ jobs:
             kind = 'release'; workflowId = 392411878; event = 'push' }
           @{ baseline = $baseline; candidate = $candidate } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath pinned-v091.json -Encoding utf8
           "Candidate $env:CANDIDATE_RUN_ID at $env:CANDIDATE_COMMIT; artifact $env:CANDIDATE_ARTIFACT_ID; v0.9.0 compatibility baseline verified." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
-      - name: Run only settings acceptance 89–90
+      - name: Run focused acceptance 87–90
         shell: pwsh
         run: |
-          node packages/desktop/scripts/acceptance/run.mjs --matrix v091 --items 89-90 --baseline v0.9.0 --candidate $env:CANDIDATE_REF --manifest pinned-v091.json --output-dir siteindex-v091-settings-results
-          if ($LASTEXITCODE -ne 0) { throw 'v0.9.1 settings acceptance failed; inspect the report' }
-          $report = Get-Content -LiteralPath siteindex-v091-settings-results/report.json -Raw | ConvertFrom-Json
+          node packages/desktop/scripts/acceptance/run.mjs --matrix v091 --items 87-90 --baseline v0.9.0 --candidate $env:CANDIDATE_REF --manifest pinned-v091.json --output-dir siteindex-v091-focused-results
+          if ($LASTEXITCODE -ne 0) { throw 'v0.9.1 focused acceptance failed; inspect the report' }
+          $report = Get-Content -LiteralPath siteindex-v091-focused-results/report.json -Raw | ConvertFrom-Json
           $harnessErrors = @($report.items | Where-Object status -eq 'harness_error').Count
           $completed = @($report.items | Where-Object { $_.phase -eq 'upgrade-readback' -and $_.status -eq 'passed' }).Count
-          if ($harnessErrors -ne 0 -or $report.cleanup.status -ne 'passed' -or $completed -ne 2) { throw 'Settings report lacks two passes, zero harness errors or successful cleanup' }
-          "Settings acceptance: $completed passed; harness_error=$harnessErrors; cleanup=$($report.cleanup.status)." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          if ($harnessErrors -ne 0 -or $report.cleanup.status -ne 'passed' -or $completed -ne 4) { throw 'Focused report lacks four passes, zero harness errors or successful cleanup' }
+          "Focused acceptance: $completed passed; harness_error=$harnessErrors; cleanup=$($report.cleanup.status)." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: siteindex-v091-settings-acceptance-${{ github.run_id }}
-          path: siteindex-v091-settings-results/
+          name: siteindex-v091-focused-acceptance-${{ github.run_id }}
+          path: siteindex-v091-focused-results/
           if-no-files-found: warn

@@ -6,11 +6,6 @@ import { isDeepStrictEqual } from "node:util";
 const DAY = "2099-01-01";
 export const V091_DAILY_FIXTURE = Object.freeze({
   projectId: "synthetic-v091-daily-87",
-  baselineDate: DAY,
-  guardDate: "2099-01-02",
-  forceDate: "2099-01-03",
-  restoreDate: "2099-01-04",
-  finalGuardDate: "2099-01-05",
   allSkus: Object.freeze(["SYN-ITEM-A", "SYN-ITEM-B", "SYN-ITEM-C", "SYN-ITEM-D"]),
 });
 
@@ -94,7 +89,18 @@ export function syntheticGmcFeedXml(skus, origin) {
 export async function createSyntheticGmcFeedServer(initialSkus = V091_DAILY_FIXTURE.allSkus) {
   let activeSkus = [...initialSkus];
   let requests = 0;
-  const server = createServer((request, response) => {
+  let holdResponses = false;
+  const heldResponses = [];
+  const requestWaiters = [];
+  const resolveRequestWaiters = () => {
+    for (const waiter of [...requestWaiters]) {
+      if (requests < waiter.count) continue;
+      requestWaiters.splice(requestWaiters.indexOf(waiter), 1);
+      clearTimeout(waiter.timer);
+      waiter.resolve(requests);
+    }
+  };
+  const server = createServer(async (request, response) => {
     const host = request.headers.host ?? "";
     if (request.method !== "GET" || !/^127\.0\.0\.1:\d+$/u.test(host)
       || new URL(request.url ?? "/", "http://" + host).pathname !== "/feed.xml") {
@@ -102,6 +108,8 @@ export async function createSyntheticGmcFeedServer(initialSkus = V091_DAILY_FIXT
       return;
     }
     requests += 1;
+    resolveRequestWaiters();
+    if (holdResponses) await new Promise((resolve) => heldResponses.push(resolve));
     const origin = "http://" + host.split(":")[0] + ":" + server.address().port;
     response.writeHead(200, { "content-type": "application/rss+xml; charset=utf-8" })
       .end(syntheticGmcFeedXml(activeSkus, origin));
@@ -118,8 +126,29 @@ export async function createSyntheticGmcFeedServer(initialSkus = V091_DAILY_FIXT
     feedUrl: origin + "/feed.xml",
     setSkus(skus) { activeSkus = [...skus]; },
     requestCount() { return requests; },
+    setResponsesHeld(value) {
+      holdResponses = value;
+      if (!value) for (const release of heldResponses.splice(0)) release();
+    },
+    waitForRequestCount(count, timeoutMs = 30_000) {
+      if (requests >= count) return Promise.resolve(requests);
+      return new Promise((resolve, reject) => {
+        const waiter = { count, resolve, timer: undefined };
+        waiter.timer = setTimeout(() => {
+          requestWaiters.splice(requestWaiters.indexOf(waiter), 1);
+          const error = assertion("Synthetic daily request did not reach the loopback Feed");
+          reject(error);
+        }, timeoutMs);
+        requestWaiters.push(waiter);
+      });
+    },
     async close() {
       if (!server.listening) return;
+      this.setResponsesHeld(false);
+      for (const waiter of requestWaiters.splice(0)) {
+        clearTimeout(waiter.timer);
+        waiter.reject(assertion("Synthetic Feed closed while a request was pending"));
+      }
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     },
   };
@@ -300,44 +329,6 @@ export async function verifySkuGroupingCasesViaIpc(page, fixtures, itemId, noteI
     results.push({ key: fixture.key, preview: actual });
   }
   return results;
-}
-
-export async function verifyDailyGuardAndForceViaIpc({ page, feed, projectId, projectDir, noteIpc }) {
-  noteIpc({ operation: "projects.get", itemId: 87, phase: "synthetic-feed-readback" });
-  const config = await page.evaluate((id) => window.siteindex.projects.get(id), projectId);
-  if (config.config.crawl.feed_url?.[0] !== feed.feedUrl) {
-    throw assertion("Daily fixture no longer points to the synthetic loopback Feed");
-  }
-  feed.setSkus([V091_DAILY_FIXTURE.allSkus[0]]);
-  const before = await snapshotGuardOutputs(projectDir);
-  const guardResult = await runJobViaIpc(page, { projectPath: projectDir, job: "daily",
-    date: V091_DAILY_FIXTURE.guardDate }, 87, noteIpc);
-  const guardHistory = await readHistoryViaIpc(page, projectId, 87, noteIpc);
-  const guardLog = guardHistory.find((row) => row.run_id === V091_DAILY_FIXTURE.guardDate + "-daily");
-  assertGuardAbort({ result: guardResult, runLog: guardLog,
-    before, after: await snapshotGuardOutputs(projectDir) });
-
-  const forceResult = await runJobViaIpc(page, { projectPath: projectDir, job: "daily", force: true,
-    date: V091_DAILY_FIXTURE.forceDate }, 87, noteIpc);
-  const forcedRows = await assertForcedDailyResult({ result: forceResult, projectDir });
-
-  feed.setSkus(V091_DAILY_FIXTURE.allSkus);
-  const restored = await runJobViaIpc(page, { projectPath: projectDir, job: "daily",
-    date: V091_DAILY_FIXTURE.restoreDate }, 87, noteIpc);
-  if (restored.status !== "ok" || restored.exitCode !== 0) {
-    throw assertion("Normal daily sync did not restore the full synthetic Feed after force retry");
-  }
-  feed.setSkus([V091_DAILY_FIXTURE.allSkus[0]]);
-  const beforeFinalGuard = await snapshotGuardOutputs(projectDir);
-  const finalGuard = await runJobViaIpc(page, { projectPath: projectDir, job: "daily",
-    date: V091_DAILY_FIXTURE.finalGuardDate }, 87, noteIpc);
-  const finalHistory = await readHistoryViaIpc(page, projectId, 87, noteIpc);
-  const finalLog = finalHistory.find((row) => row.run_id === V091_DAILY_FIXTURE.finalGuardDate + "-daily");
-  assertGuardAbort({ result: finalGuard, runLog: finalLog,
-    before: beforeFinalGuard, after: await snapshotGuardOutputs(projectDir) });
-
-  return { guardExitCode: guardResult.exitCode, forceExitCode: forceResult.exitCode,
-    forcedRows, finalGuardExitCode: finalGuard.exitCode };
 }
 
 export async function previewSkuGroupingViaIpc(page, projectId, rule, itemId, noteIpc) {

@@ -11,6 +11,7 @@ import { productDiscoveryAdapter } from "./product-discovery-adapter.mjs";
 import { searchInputAdapter } from "./search-input-adapter.mjs";
 import { sortStateAdapter } from "./sort-state-adapter.mjs";
 import { v091SettingsHandlers } from "./v091-settings-adapters.mjs";
+import { v091ForceRetryHandlers } from "./v091-force-retry-adapter.mjs";
 import { v091SkuGroupingHandlers } from "./v091-sku-grouping-adapter.mjs";
 import { parseItemRange, runAcceptance } from "./runner.mjs";
 
@@ -52,6 +53,7 @@ export function acceptanceHandlers(ids, credentials, extraHandlers = {}) {
     ...(ids.includes(86) ? { 86: productDiscoveryAdapter() } : {}),
     ...Object.fromEntries(ids.filter((id) => id >= 84 && id !== 89 && id !== 90 && extraHandlers[id])
       .map((id) => [id, extraHandlers[id]])),
+    ...v091ForceRetryHandlers(ids),
     ...v091SettingsHandlers(ids),
     ...v091SkuGroupingHandlers(ids) };
 }
