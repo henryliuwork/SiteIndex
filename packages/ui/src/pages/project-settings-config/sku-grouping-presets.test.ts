@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cpParentSkuPattern, recommendedSkuGroupingPattern, skuGroupingExample, skuGroupingPresetForRule, skuGroupingPresetOptions, skuGroupingRuleForPreset, trailingNumberPattern } from "./sku-grouping-presets";
+import { cpParentSkuPattern, recommendedSkuGroupingPattern, simpleSkuGroupingRuleForSetting, simpleSkuGroupingSettingForRule, simpleSkuGroupingValueError, skuGroupingExample, skuGroupingPresetForRule, skuGroupingPresetOptions, skuGroupingRuleForPreset, trailingNumberPattern } from "./sku-grouping-presets";
 
 describe("SKU 分组预设", () => {
   it("保留旧规则并将指定的新规则标为推荐", () => {
@@ -56,5 +56,41 @@ describe("SKU 分组预设", () => {
     expect(skuGroupingPresetForRule({ type: "regex", value: cpParentSkuPattern })).toBe("custom-regex");
     expect(skuGroupingExample({ type: "regex", value: cpParentSkuPattern })).toBe("DEMO001CP1 → DEMO001CP；DEMO001CP01BLUE → DEMO001CP");
     expect(skuGroupingPresetOptions.some((option) => option.value === "custom-regex")).toBe(true);
+  });
+
+  it("为字母后缀简单规则生成非空子项、默认实际父项且大小写不敏感的 Core 规则", () => {
+    const rule = simpleSkuGroupingRuleForSetting({
+      kind: "letter-suffix", value: "CP", parentSource: "feed", caseInsensitive: true,
+    });
+    expect(rule).toEqual({
+      type: "regex", value: "^(.+CP)(.+)$", parent_source: "feed", case_insensitive: true,
+    });
+    const expression = new RegExp(rule.value, "i");
+    expect(expression.exec("DEMO123CP01")?.[1]).toBe("DEMO123CP");
+    expect(expression.test("DEMO123CP")).toBe(false);
+  });
+
+  it("按首个分隔符拆分并允许明确选择虚拟父项与大小写选项", () => {
+    const setting = { kind: "separator", value: "-", parentSource: "derived", caseInsensitive: false } as const;
+    const rule = simpleSkuGroupingRuleForSetting(setting);
+    expect(rule).toEqual({
+      type: "regex", value: "^(.+?)-(.+)$", parent_source: "derived", case_insensitive: false,
+    });
+    expect(new RegExp(rule.value).exec("DEMO123-RED-BLUE")?.[1]).toBe("DEMO123");
+    expect(new RegExp(rule.value).test("DEMO123-")).toBe(false);
+    expect(simpleSkuGroupingSettingForRule(rule)).toEqual(setting);
+  });
+
+  it("仅识别显式的简单规则，不自动迁移旧后缀、分隔符或高级正则", () => {
+    expect(simpleSkuGroupingSettingForRule({ type: "separator", value: "-" })).toBeNull();
+    expect(simpleSkuGroupingSettingForRule({ type: "suffix", value: "-G" })).toBeNull();
+    expect(simpleSkuGroupingSettingForRule({ type: "regex", value: "^(.+?)-[A-Z]$" })).toBeNull();
+  });
+
+  it("验证字母后缀与分隔符输入，避免空子规则", () => {
+    expect(simpleSkuGroupingValueError("letter-suffix", "")).toBe("请输入父 SKU 末尾字母。");
+    expect(simpleSkuGroupingValueError("letter-suffix", "CP1")).toBe("末尾标记只支持英文字母，例如 CP。");
+    expect(simpleSkuGroupingValueError("separator", " ")).toBe("请输入分隔符。");
+    expect(simpleSkuGroupingValueError("separator", "-")).toBeNull();
   });
 });

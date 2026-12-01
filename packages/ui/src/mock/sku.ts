@@ -1,6 +1,7 @@
 import type { SiteIndexApi, SkuGroupingPreview, SkuGroupingRule } from "@siteindex/shared";
 import { reply } from "./context";
 import { recommendedSkuGroupingPattern, trailingNumberPattern } from "../pages/project-settings-config/sku-grouping-presets";
+import { simpleSkuGroupingSettingForRule, type SimpleSkuGroupingSetting } from "../pages/project-settings-config/sku-grouping-presets";
 
 const groupingPreview: SkuGroupingPreview = {
   parents: 2,
@@ -38,7 +39,35 @@ const recommendedPreview: SkuGroupingPreview = {
   collisions: groupingPreview.collisions,
 };
 
+function previewForSimpleRule(setting: SimpleSkuGroupingSetting): SkuGroupingPreview {
+  const parent = setting.kind === "letter-suffix" ? `DEMO123${setting.value}` : "DEMO123";
+  const childOne = setting.kind === "letter-suffix" ? `${parent}01` : `${parent}${setting.value}RED`;
+  const childTwo = setting.kind === "letter-suffix" ? `demo123${setting.value.toLowerCase()}02` : `demo123${setting.value}BLUE`;
+  const missingParentChild = setting.kind === "letter-suffix" ? `DEMO124${setting.value}01` : `DEMO124${setting.value}GREEN`;
+  const groupedChildren = setting.caseInsensitive ? [childOne, childTwo] : [childOne];
+  const unmatchedCaseChild = setting.caseInsensitive ? [] : [childTwo];
+
+  if (setting.parentSource === "feed") return {
+    parents: 1,
+    children: groupedChildren.length,
+    unmatched: 2 + unmatchedCaseChild.length,
+    samples: [{ parent, children: groupedChildren }],
+  };
+
+  const virtualParent = setting.kind === "letter-suffix" ? `DEMO124${setting.value}` : "DEMO124";
+  const childrenOfRealParent = setting.caseInsensitive ? [childOne, childTwo] : [childOne];
+  return {
+    parents: 1,
+    children: 1,
+    unmatched: 3,
+    samples: [{ parent: virtualParent, children: [missingParentChild] }],
+    collisions: [{ parent, children: childrenOfRealParent }],
+  };
+}
+
 function previewForRule(rule: SkuGroupingRule): SkuGroupingPreview {
+  const simple = simpleSkuGroupingSettingForRule(rule);
+  if (simple) return previewForSimpleRule(simple);
   if (rule.type !== "regex") return groupingPreview;
   if (rule.value === trailingNumberPattern) return trailingNumberPreview;
   if (rule.value === recommendedSkuGroupingPattern) return recommendedPreview;

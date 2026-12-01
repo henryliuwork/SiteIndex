@@ -190,6 +190,33 @@ describe("项目设置单页区块", () => {
     }, { revision: "synthetic-revision", dirty_paths: ["crawl.auto_collect_products"], clear: [] }));
   }, 20_000);
 
+  it("保留旧高级规则，切换后通过 Core 预览简单规则、父项来源和大小写选项", async () => {
+    const { mockApi } = await renderSettings("/p/demo2/settings/config?section=sku-grouping");
+    const previewGrouping = vi.spyOn(mockApi.sku!, "previewGrouping");
+    const editorMode = await screen.findByLabelText("规则编辑方式") as HTMLSelectElement;
+    expect(editorMode.value).toBe("advanced");
+    expect((screen.getByRole("textbox", { name: /规则值/ }) as HTMLInputElement).value).toBe("-");
+
+    fireEvent.change(editorMode, { target: { value: "simple" } });
+    const kind = await screen.findByLabelText("分组方式") as HTMLSelectElement;
+    expect((screen.getByLabelText("父 SKU 末尾字母") as HTMLInputElement).value).toBe("CP");
+    expect((screen.getByLabelText("父项来源") as HTMLSelectElement).value).toBe("feed");
+    expect((screen.getByLabelText("大小写不敏感") as HTMLInputElement).checked).toBe(true);
+    await waitFor(() => expect(previewGrouping).toHaveBeenLastCalledWith("demo2", {
+      type: "regex", value: "^(.+CP)(.+)$", parent_source: "feed", case_insensitive: true,
+    }));
+
+    fireEvent.change(kind, { target: { value: "separator" } });
+    expect((screen.getByLabelText("分隔符") as HTMLInputElement).value).toBe("-");
+    fireEvent.change(screen.getByLabelText("父项来源"), { target: { value: "derived" } });
+    fireEvent.click(screen.getByLabelText("大小写不敏感"));
+    await waitFor(() => expect(previewGrouping).toHaveBeenLastCalledWith("demo2", {
+      type: "regex", value: "^(.+?)-(.+)$", parent_source: "derived", case_insensitive: false,
+    }));
+    await screen.findByText(/有 1 个父 SKU 本身也是在售 SKU/);
+    expect(screen.getByText(/未匹配/)).toBeTruthy();
+  }, 20_000);
+
   it("WooCommerce 与 WordPress 平台可分别显示并保存", async () => {
     const { updateConfig } = await renderSettings("/p/demo2/settings/config");
     const platform = await screen.findByLabelText("平台") as HTMLSelectElement;
