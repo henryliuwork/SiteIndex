@@ -1,10 +1,14 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { configSectionIds, isConfigSectionId, scrollToConfigSection } from "./section-navigation";
+import { configGroupForSection, configSectionGroups, configSectionIds, isConfigSectionId, scrollToConfigSection } from "./section-navigation";
 
 describe("项目配置区块导航", () => {
   it("接受配置页的十二个稳定区块 ID", () => {
     expect(configSectionIds).toHaveLength(12);
+    expect(configSectionGroups).toHaveLength(6);
+    expect(configGroupForSection("blog-recognition")).toBe("sources-crawl");
+    expect(configGroupForSection("categories")).toBe("products-categories");
+    expect(configGroupForSection("files")).toBe("files");
     expect(isConfigSectionId("watched-categories")).toBe(true);
     expect(isConfigSectionId("categories")).toBe(true);
     expect(isConfigSectionId("files")).toBe(true);
@@ -35,8 +39,11 @@ describe("项目配置区块导航", () => {
 
     expect(source).toContain("useSearchParams");
     expect(source).toContain('searchParams.get("section")');
-    expect(source).toContain('type="button" aria-controls={target}');
-    expect(source).toContain("scrollToConfigSection(requestedSection)");
+    expect(source).toContain("<Tabs");
+    expect(source).toContain("<TabPanel");
+    expect(source).toContain("setActiveGroup(configGroupForSection(requestedSection))");
+    expect(source).toContain("setPendingScrollSection(requestedSection)");
+    expect(source).toContain("scrollToConfigSection(pendingScrollSection)");
     expect(source).not.toContain('href={"#" + target}');
     expect(source).not.toContain("window.location.hash");
     expect(categoriesRoute).toContain("ProjectSettingsConfigPage");

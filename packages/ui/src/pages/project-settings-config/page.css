@@ -1,10 +1,12 @@
 .si-project-config-page { gap: var(--space-4); }
 .si-project-config-page > .si-tab-panel { display: flex; flex-direction: column; gap: var(--space-4); }
 .si-config-layout { display: grid; grid-template-columns: minmax(155px, 180px) minmax(0, 1fr); align-items: start; gap: var(--space-4); }
-.si-config-outline { position: sticky; top: var(--space-4); display: grid; gap: var(--space-1); padding: var(--space-3); border: 1px solid var(--color-line); border-radius: 10px; background: var(--color-surface); }
+.si-config-group-nav { position: sticky; top: 0; z-index: 1; grid-column: 1 / -1; min-width: 0; background: var(--color-surface); }
+.si-config-outline { display: grid; gap: var(--space-1); padding: var(--space-3); border: 1px solid var(--color-line); border-radius: 10px; background: var(--color-surface); }
 .si-config-outline button { min-height: var(--control-height); padding: 0 var(--space-3); border: 0; border-radius: 6px; background: transparent; color: var(--color-ink-2); font: inherit; font-size: var(--fs-body); text-align: left; cursor: pointer; }
 .si-config-outline button:hover, .si-config-outline button.active { background: var(--color-neutral-soft); color: var(--color-ink); }
 .si-config-outline button:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+.si-config-group-panels, .si-config-group-panel { min-width: 0; }
 .si-config-sections { display: grid; gap: var(--space-3); min-width: 0; }
 .si-config-card { display: grid; gap: var(--space-4); min-width: 0; padding: var(--space-4); border: 1px solid var(--color-line); border-radius: 10px; background: var(--color-surface); scroll-margin-top: var(--space-4); }
 .si-config-card h2 { margin: 0; color: var(--color-ink); font-size: var(--fs-section-title); font-weight: 700; }

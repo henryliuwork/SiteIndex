@@ -5,10 +5,10 @@ import { Link, useLocation, useParams, useSearchParams } from "react-router-dom"
 import type { CategoriesConfig, ConfigSaveOptions, FeedInspectResult, SiteConfig, SiteConfigPatch, SkuGroupingPreview, SkuGroupingRule, WatchedCategory } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, InfoTooltip, PageFrame, ProjectHeader, ProjectTabPanel, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, InfoTooltip, PageFrame, ProjectHeader, ProjectTabPanel, TabPanel, Tabs, useToast } from "../components";
 import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-settings-config/sku-grouping-preview";
 import { recommendedSkuGroupingPattern, skuGroupingExample, skuGroupingPresetForRule, skuGroupingPresetOptions, skuGroupingRuleForPreset, trailingNumberPattern, type SkuGroupingPreset } from "./project-settings-config/sku-grouping-presets";
-import { configSectionLinks, isConfigSectionId, scrollToConfigSection, type ConfigSectionId } from "./project-settings-config/section-navigation";
+import { configGroupForSection, configSectionGroups, configSectionsForGroup, isConfigSectionId, scrollToConfigSection, type ConfigGroupId, type ConfigSectionId } from "./project-settings-config/section-navigation";
 import { invalidateInventoryForCategoryChange } from "./project-settings-config/inventory-cache";
 import { didBlogRecognitionConfigChange, markBlogRecognitionConfigUpdated } from "./content/blog-recognition";
 import { ProjectSettingsCategoriesPage } from "./ProjectSettingsCategoriesPage";
@@ -40,12 +40,12 @@ function ConfigCard({ id, title, children }: { id: ConfigSectionId; title: strin
 function asLines(values: readonly string[] | undefined): string { return values?.join("\n") ?? ""; }
 function fromLines(value: string): string[] { return [...new Set(value.split("\n").map((item) => item.trim()).filter(Boolean))]; }
 function asFeeds(value: SiteConfig["crawl"]["feed_url"]): string { return (Array.isArray(value) ? value : [value]).join("\n"); }
-type LineField = "usp" | "feed_url" | "exclude_url_patterns" | "blog_sitemaps" | "blog_url_patterns" | "core_keywords" | "competitors";
+type LineField = "usp" | "feed_url" | "sitemaps" | "exclude_url_patterns" | "blog_sitemaps" | "blog_url_patterns" | "core_keywords" | "competitors";
 type LineDrafts = Record<LineField, string>;
 
 function lineDraftsFromConfig(config: SiteConfig): LineDrafts {
   return {
-    usp: asLines(config.brand.usp), feed_url: asFeeds(config.crawl.feed_url),
+    usp: asLines(config.brand.usp), feed_url: asFeeds(config.crawl.feed_url), sitemaps: asLines(config.sitemaps),
     exclude_url_patterns: asLines(config.crawl.exclude_url_patterns),
     blog_sitemaps: asLines(config.content?.blog_sitemaps), blog_url_patterns: asLines(config.content?.blog_url_patterns),
     core_keywords: asLines(config.seo?.core_keywords), competitors: asLines(config.seo?.competitors),
@@ -58,6 +58,7 @@ function withParsedLineDrafts(config: SiteConfig, values: LineDrafts | null, dir
   for (const field of dirty) {
     const lines = fromLines(values[field]);
     if (field === "usp") next = { ...next, brand: { ...next.brand, usp: lines } };
+    else if (field === "sitemaps") next = { ...next, sitemaps: lines };
     else if (field === "feed_url" || field === "exclude_url_patterns") next = { ...next, crawl: { ...next.crawl, [field]: lines } };
     else if (field === "blog_sitemaps" || field === "blog_url_patterns") next = { ...next, content: { ...next.content, [field]: lines } };
     else next = { ...next, seo: { ...next.seo, [field]: lines } };
@@ -110,6 +111,7 @@ export function ProjectSettingsConfigPage() {
     : location.pathname.endsWith("/settings/files") ? "files" : null;
   const sectionParam = searchParams.get("section");
   const requestedSection = isConfigSectionId(sectionParam) ? sectionParam : routeSection;
+  const requestedLocationKey = requestedSection ? `${location.pathname}${location.search}` : null;
   const queryClient = useQueryClient();
   const toast = useToast();
   const projectQuery = useQuery({ queryKey: projectQueryKeys.detail(id), queryFn: () => api.projects.get(id) });
@@ -145,7 +147,9 @@ export function ProjectSettingsConfigPage() {
   const [watchedSlug, setWatchedSlug] = useState("");
   const [watchedUrl, setWatchedUrl] = useState("");
   const [activeSection, setActiveSection] = useState<ConfigSectionId>("basic");
-  const handledRequestedSection = useRef<string | null>(null);
+  const [activeGroup, setActiveGroup] = useState<ConfigGroupId>("basic-brand");
+  const [pendingScrollSection, setPendingScrollSection] = useState<ConfigSectionId | null>(null);
+  const handledRequestedLocation = useRef<string | null>(null);
   const initializedProjectId = useRef<string | null>(null);
   const loadedConfig = useRef<SiteConfig | null>(null);
   const loadedRevision = useRef<string | null>(null);
@@ -162,21 +166,37 @@ export function ProjectSettingsConfigPage() {
   }, [id, projectQuery.data]);
 
   useEffect(() => {
-    if (!draft) return;
-    if (!isConfigSectionId(requestedSection)) {
-      handledRequestedSection.current = null;
+    if (!requestedLocationKey) {
+      handledRequestedLocation.current = null;
       return;
     }
-    if (handledRequestedSection.current === requestedSection) return;
-    handledRequestedSection.current = requestedSection;
+    if (!draft || handledRequestedLocation.current === requestedLocationKey || !requestedSection) return;
+    handledRequestedLocation.current = requestedLocationKey;
     setActiveSection(requestedSection);
-    const frame = window.requestAnimationFrame(() => scrollToConfigSection(requestedSection));
+    setActiveGroup(configGroupForSection(requestedSection));
+    setPendingScrollSection(requestedSection);
+  }, [draft, requestedLocationKey, requestedSection]);
+
+  useEffect(() => {
+    if (!pendingScrollSection || activeGroup !== configGroupForSection(pendingScrollSection)) return;
+    const frame = window.requestAnimationFrame(() => {
+      scrollToConfigSection(pendingScrollSection);
+      setPendingScrollSection(null);
+    });
     return () => window.cancelAnimationFrame(frame);
-  }, [draft, requestedSection]);
+  }, [activeGroup, pendingScrollSection]);
 
   const selectSection = (sectionId: ConfigSectionId) => {
+    const targetGroup = configGroupForSection(sectionId);
+    if (targetGroup !== activeGroup) setActiveGroup(targetGroup);
     setActiveSection(sectionId);
-    scrollToConfigSection(sectionId);
+    setPendingScrollSection(sectionId);
+  };
+
+  const selectGroup = (groupId: ConfigGroupId) => {
+    setActiveGroup(groupId);
+    setActiveSection(configSectionsForGroup(groupId)[0]![0]);
+    setPendingScrollSection(null);
   };
 
   const patch = <K extends keyof SiteConfig>(key: K, value: SiteConfig[K]) => setDraft((current) => current ? { ...current, [key]: value } : current);
@@ -315,8 +335,22 @@ export function ProjectSettingsConfigPage() {
   <div className="si-page si-project-config-page">
     <ProjectTabPanel projectId={project.id} tab="settings">
     <div className="si-config-layout">
-      <nav className="si-config-outline" aria-label="配置目录">{configSectionLinks.map(([target, label]) => <button key={target} type="button" aria-controls={target} aria-current={activeSection === target ? "location" : undefined} className={activeSection === target ? "active" : undefined} onClick={() => selectSection(target)}>{label}</button>)}</nav>
-      <div className="si-config-sections">
+      <div className="si-config-group-nav">
+        <Tabs
+          value={activeGroup}
+          options={configSectionGroups.map(({ id: value, label }) => ({ value, label }))}
+          onChange={selectGroup}
+          ariaLabel="项目设置分组"
+          tabIdPrefix="config-group-tab"
+          panelIdPrefix="config-group-panel"
+        />
+      </div>
+      <nav className="si-config-outline" aria-label={`${configSectionGroups.find(({ id: groupId }) => groupId === activeGroup)?.label ?? "项目设置"}配置区块`}>
+        {configSectionsForGroup(activeGroup).map(([target, label]) => <button key={target} type="button" aria-controls={target} aria-current={activeSection === target ? "location" : undefined} className={activeSection === target ? "active" : undefined} onClick={() => selectSection(target)}>{label}</button>)}
+      </nav>
+      <div className="si-config-group-panels">
+        <div hidden={activeGroup !== "basic-brand"}>
+        <TabPanel id="config-group-panel-basic-brand" labelledBy="config-group-tab-basic-brand" className="si-config-sections si-config-group-panel">
         <ConfigCard id="basic" title="基本信息"><div className="si-config-grid si-config-grid-3">
           <TextField label="域名" value={draft.domain} mono onChange={(value) => patch("domain", value)} />
           <TextField label="网站地址" value={draft.base_url} mono onChange={(value) => patch("base_url", value)} />
@@ -334,6 +368,11 @@ export function ProjectSettingsConfigPage() {
           <TextField label="目标人群" value={draft.brand.audience ?? ""} onChange={(value) => patchBrand("audience", value)} />
         </div><TextAreaField label="核心卖点（每行一项）" value={lineDrafts?.usp ?? asLines(draft.brand.usp)} onChange={(value) => updateLineDraft("usp", value)} onBlur={() => commitLineDraft("usp")} rows={2} /></ConfigCard>
 
+        </TabPanel>
+        </div>
+        <div hidden={activeGroup !== "sources-crawl"}>
+        <TabPanel id="config-group-panel-sources-crawl" labelledBy="config-group-tab-sources-crawl" className="si-config-sections si-config-group-panel">
+
         <ConfigCard id="source" title="数据源 · GMC feed"><div className="si-config-card-title"><p>Feed 地址（按顺序合并）</p><div className="si-config-feed-actions"><Button size="small" disabled={inspectingFeed} onClick={() => void inspectFeed()}>{inspectingFeed ? "检测中…" : "检测 Feed"}</Button><Button size="small" onClick={() => updateLineDraft("feed_url", (lineDrafts?.feed_url ?? asFeeds(draft.crawl.feed_url)) + "\n")}>+ 添加 feed</Button></div></div>
           <TextAreaField label="每行一个地址" value={lineDrafts?.feed_url ?? asFeeds(draft.crawl.feed_url)} onChange={(value) => updateLineDraft("feed_url", value)} onBlur={() => commitLineDraft("feed_url")} mono rows={3} />
           {feedResult && <div className="si-config-feed-result" role="status"><strong>检测结果</strong><span>{feedResult.items.toLocaleString("zh-CN")} 条目</span><span>{feedResult.usable_skus.toLocaleString("zh-CN")} 个可用 SKU</span><span>{feedResult.products.toLocaleString("zh-CN")} 个产品</span><span>跳过：重复 {feedResult.skipped.duplicate} · 缺价格或链接 {feedResult.skipped.missing_price_or_link} · 缺 ID {feedResult.skipped.no_id}</span></div>}
@@ -343,8 +382,8 @@ export function ProjectSettingsConfigPage() {
             <SelectField label="商品消失时" value={draft.crawl.missing_as ?? "out_of_stock"} options={[{ value: "out_of_stock", label: "先记缺货" }, { value: "removed", label: "立即判定下架" }]} onChange={(value) => patchCrawl("missing_as", value as SiteConfig["crawl"]["missing_as"])} />
             <TextField label="移除保护阈值（0–1）" type="number" value={String(draft.crawl.max_removed_ratio ?? 0.1)} onChange={(value) => patchCrawl("max_removed_ratio", value === "" ? undefined : Number(value))} />
             <TextField label="Feed 生成时间" value={draft.crawl.feed_generated_at ?? ""} placeholder="每天 01:00" onChange={(value) => patchCrawl("feed_generated_at", value)} />
-            <TextField label="站点地图（每行一个）" value={asLines(draft.sitemaps)} mono onChange={(value) => patch("sitemaps", fromLines(value))} />
           </div>
+          <TextAreaField label="站点地图（每行一个地址）" value={lineDrafts?.sitemaps ?? asLines(draft.sitemaps)} onChange={(value) => updateLineDraft("sitemaps", value)} onBlur={() => commitLineDraft("sitemaps")} mono rows={3} />
           <div className="si-config-callout"><span><strong>分类识别：{draft.categories.mode === "manual" ? "手动配置" : draft.categories.mode === "feed" ? "Feed 分类字段" : "URL 规则"}</strong><small>分类规则、候选分类页与预览结果在下方分类识别区管理。</small></span><Link to={`/p/${id}/settings/config?section=categories`} className="si-config-inline-link">分类设置</Link></div>
           <TextAreaField label="数据修正（overrides，JSON 对象）" value={overrideText} onChange={setOverrideText} mono rows={3} />
         </ConfigCard>
@@ -365,6 +404,11 @@ export function ProjectSettingsConfigPage() {
             <TextAreaField label="博客 URL 前缀或规则（每行一条）" value={lineDrafts?.blog_url_patterns ?? asLines(draft.content?.blog_url_patterns)} onChange={(value) => updateLineDraft("blog_url_patterns", value)} onBlur={() => commitLineDraft("blog_url_patterns")} mono rows={3} />
           </div>
         </ConfigCard>
+
+        </TabPanel>
+        </div>
+        <div hidden={activeGroup !== "products-categories"}>
+        <TabPanel id="config-group-panel-products-categories" labelledBy="config-group-tab-products-categories" className="si-config-sections si-config-group-panel">
 
         <ConfigCard id="sku-grouping" title="父子 SKU">
           <p className="si-config-help">虚拟父 SKU 的库存状态按子 SKU 聚合；明确选择 Feed 父 SKU 后，使用 Feed 中该父 SKU 自身的库存记录。规则只用于分组展示，不改写 Feed 中的原始 SKU。</p>
@@ -425,6 +469,11 @@ export function ProjectSettingsConfigPage() {
 
         <ProjectSettingsCategoriesPage embedded onConfigSaved={updateCategoryDraft} />
 
+        </TabPanel>
+        </div>
+        <div hidden={activeGroup !== "content-marketing"}>
+        <TabPanel id="config-group-panel-content-marketing" labelledBy="config-group-tab-content-marketing" className="si-config-sections si-config-group-panel">
+
         <ConfigCard id="seo" title="SEO"><div className="si-config-grid si-config-grid-2">
           <TextAreaField label="核心关键词（每行一项）" value={lineDrafts?.core_keywords ?? asLines(draft.seo?.core_keywords)} onChange={(value) => updateLineDraft("core_keywords", value)} onBlur={() => commitLineDraft("core_keywords")} rows={3} />
           <TextAreaField label="竞品域名（每行一个）" value={lineDrafts?.competitors ?? asLines(draft.seo?.competitors)} onChange={(value) => updateLineDraft("competitors", value)} onBlur={() => commitLineDraft("competitors")} mono rows={3} />
@@ -441,6 +490,11 @@ export function ProjectSettingsConfigPage() {
           <SelectField label="图片优先级" value={(draft.edm?.image_priority ?? ["feed", "manual"]).join(",")} options={[{ value: "feed,manual", label: "抓取首图 → 手动首图" }, { value: "manual,feed", label: "手动首图 → 抓取首图" }]} onChange={(value) => patchEdm("image_priority", value.split(",") as NonNullable<SiteConfig["edm"]>["image_priority"])} />
         </div><TextField label="默认受众" value={String(draft.integrations?.mailchimp?.audience ?? "")} placeholder="Mailchimp audience / segment" onChange={(value) => patch("integrations", { ...draft.integrations, mailchimp: { ...draft.integrations?.mailchimp, audience: value } })} /></ConfigCard>
 
+        </TabPanel>
+        </div>
+        <div hidden={activeGroup !== "integrations"}>
+        <TabPanel id="config-group-panel-integrations" labelledBy="config-group-tab-integrations" className="si-config-sections si-config-group-panel">
+
         <ConfigCard id="integrations" title="集成与预留数据源"><div className="si-config-grid si-config-grid-2">
           <TextField label="LinkFlow MCP 服务" value={draft.integrations?.linkflow?.mcp_server ?? ""} onChange={(value) => patch("integrations", { ...draft.integrations, linkflow: { ...draft.integrations?.linkflow, mcp_server: value } })} mono />
           <TextField label="录入工具" value={draft.integrations?.linkflow?.create_tool ?? ""} onChange={(value) => patch("integrations", { ...draft.integrations, linkflow: { ...draft.integrations?.linkflow, create_tool: value } })} mono />
@@ -448,7 +502,15 @@ export function ProjectSettingsConfigPage() {
           ["销量数据", "Magento API / WordPress REST / MCP → index/sales/"], ["Mailchimp 报告", "收件、打开、点击、收入 → edm_campaigns"],
         ].map(([title, detail]) => <div className="si-config-reserved" key={title}><strong>{title}</strong><span>{detail}</span><Chip tone="neutral">预留 · 未连接</Chip></div>)}</div></ConfigCard>
 
+        </TabPanel>
+        </div>
+        <div hidden={activeGroup !== "files"}>
+        <TabPanel id="config-group-panel-files" labelledBy="config-group-tab-files" className="si-config-sections si-config-group-panel">
+
         <ProjectSettingsFilesPage embedded />
+
+        </TabPanel>
+        </div>
       </div>
     </div>
     </ProjectTabPanel>
