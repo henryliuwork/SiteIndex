@@ -33,7 +33,15 @@ function assertJobResult(result, expectedStatus, expectedExitCode, label) {
   }
 }
 
-function assertGuardHistory(runLog, runId) {
+export function assertLegacyGuardHistory(runLog, runId) {
+  if (!/^\d{4}-\d{2}-\d{2}-daily$/u.test(runId)
+    || runLog?.run_id !== runId || runLog?.job !== "daily" || runLog?.status !== "failed"
+    || !Array.isArray(runLog?.errors) || runLog.errors.length === 0 || runLog.exit_code !== undefined) {
+    throw assertion("The v0.9.0 guard record did not match its legacy status/errors fields");
+  }
+}
+
+export function assertGuardHistory(runLog, runId) {
   if (!/^\d{4}-\d{2}-\d{2}-daily$/u.test(runId)
     || runLog?.run_id !== runId || runLog?.job !== "daily" || runLog?.status !== "failed"
     || runLog?.exit_code !== 3) {
@@ -130,6 +138,7 @@ function forceRetryAdapter() {
   let projectId;
   let projectDir;
   let sourceRunId;
+  let retryRunId;
   let baselineRunsBytes;
   let baselineGuardOutputs;
   let forcedRunResult;
@@ -165,19 +174,19 @@ function forceRetryAdapter() {
       sourceRunId = blocked.runId;
       const history = await readHistoryViaIpc(page, projectId, 87, noteIpc);
       const guardLog = history.find((row) => row.run_id === sourceRunId);
-      assertGuardAbort({ result: blocked, runLog: guardLog,
-        before: beforeGuard, after: await snapshotGuardOutputs(projectDir) });
-      assertGuardHistory(guardLog, sourceRunId);
+      assertLegacyGuardHistory(guardLog, sourceRunId);
+      assertBuffersEqual(beforeGuard, await snapshotGuardOutputs(projectDir), "Baseline guard refusal");
     },
     async verifyBaselineIpc({ page, noteIpc }) {
       if (!projectId || !sourceRunId) throw new Error("v0.9.1 row 87 baseline UI did not create its guard record");
       const history = await readHistoryViaIpc(page, projectId, 87, noteIpc);
-      assertGuardHistory(history.find((row) => row.run_id === sourceRunId), sourceRunId);
+      assertLegacyGuardHistory(history.find((row) => row.run_id === sourceRunId), sourceRunId);
     },
     async verifyBaselineFile({ profile }) {
       if (!projectId || !sourceRunId) throw new Error("v0.9.1 row 87 baseline identity is missing");
       const rows = await readJsonl(runsFile(profile, projectId));
-      assertFileRun(rows, sourceRunId, "failed", 3);
+      const legacyGuard = assertFileRun(rows, sourceRunId, "failed");
+      assertLegacyGuardHistory(legacyGuard, sourceRunId);
       baselineRunsBytes = await readFile(runsFile(profile, projectId));
       baselineGuardOutputs = await snapshotGuardOutputs(projectDir);
     },
@@ -191,8 +200,24 @@ function forceRetryAdapter() {
       assertBuffersEqual(baselineGuardOutputs, await snapshotGuardOutputs(projectDir),
         "Candidate startup");
       await beginCompletionRecording(page);
-      await navigateToRuns(page, projectId, sourceRunId);
-      const historyEntry = page.getByTestId(`runs-history-entry-${sourceRunId}`);
+      await navigateToRuns(page, projectId);
+      const beforeCandidateGuard = await snapshotGuardOutputs(projectDir);
+      const candidateGuard = await runDailyFromUi(page, 87, noteIpc, "Candidate removal-threshold guard");
+      assertJobResult(candidateGuard, "failed", 3, "Candidate removal-threshold guard");
+      retryRunId = candidateGuard.runId;
+      const candidateHistory = await readHistoryViaIpc(page, projectId, 87, noteIpc);
+      const candidateGuardLog = candidateHistory.find((row) => row.run_id === retryRunId);
+      assertGuardAbort({ result: candidateGuard, runLog: candidateGuardLog,
+        before: beforeCandidateGuard, after: await snapshotGuardOutputs(projectDir) });
+      assertGuardHistory(candidateGuardLog, retryRunId);
+      const candidateRows = await readJsonl(runsFile(profile, projectId));
+      assertFileRun(candidateRows, retryRunId, "failed", 3);
+      // Daily run IDs are date-scoped. A same-day candidate guard replaces the legacy row with that ID.
+      if (retryRunId === sourceRunId && candidateRows.filter((row) => row.run_id === sourceRunId).length !== 1) {
+        throw assertion("Same-day daily history did not keep exactly one row for its run ID");
+      }
+      await navigateToRuns(page, projectId, retryRunId);
+      const historyEntry = page.getByTestId(`runs-history-entry-${retryRunId}`);
       await historyEntry.waitFor({ state: "visible" });
       const retryButton = historyEntry.getByRole("button", { name: RETRY_BUTTON, exact: true });
       await retryButton.waitFor({ state: "visible" });
@@ -230,12 +255,12 @@ function forceRetryAdapter() {
         await confirmDialog.waitFor({ state: "visible" });
         await confirmDialog.getByRole("button", { name: "确认强制重试", exact: true }).click();
         noteIpc({ operation: "jobs.run", itemId: 87, job: "daily", force: true,
-          retryOf: sourceRunId, source: "confirmed-installed-ui" });
+          retryOf: retryRunId, source: "confirmed-installed-ui" });
         await feed.waitForRequestCount(requestsBeforeConfirm + 1);
         noteIpc({ operation: "jobs.running", itemId: 87, phase: "confirmed-retry-held-at-feed" });
         const running = await page.evaluate((id) => window.siteindex.jobs.running(id), projectId);
-        if (running?.job !== "daily" || !/^\d{4}-\d{2}-\d{2}-daily$/u.test(running.runId ?? "")) {
-          throw assertion("Confirmed retry did not start one dated daily job");
+        if (running?.job !== "daily" || running.runId !== retryRunId) {
+          throw assertion("Confirmed retry did not start the failed daily run's current business date");
         }
         forcedRunId = running.runId;
         await waitUntilRetryDisabled(page, retryButton);
