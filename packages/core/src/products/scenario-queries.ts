@@ -267,8 +267,13 @@ async function readGroupingConfig(projectPath: string, relativePath: string): Pr
   if (rule.type === "regex" && rule.parent_source !== undefined && rule.parent_source !== "derived" && rule.parent_source !== "feed") {
     return { field, source: source(field, label), state: "invalid", rows: null, mode: "enabled" };
   }
+  if (rule.type === "regex" && rule.case_insensitive !== undefined && typeof rule.case_insensitive !== "boolean") {
+    return { field, source: source(field, label), state: "invalid", rows: null, mode: "enabled" };
+  }
   const parsedRule: SkuGroupingRule = rule.type === "regex"
-    ? { type: "regex", value: rule.value, ...(rule.parent_source ? { parent_source: rule.parent_source as "derived" | "feed" } : {}) }
+    ? { type: "regex", value: rule.value,
+      ...(rule.parent_source ? { parent_source: rule.parent_source as "derived" | "feed" } : {}),
+      ...(typeof rule.case_insensitive === "boolean" ? { case_insensitive: rule.case_insensitive } : {}) }
     : { type: rule.type, value: rule.value };
   return {
     field,

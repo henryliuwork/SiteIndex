@@ -210,6 +210,29 @@ describe("EDM scenario queries", () => {
     expect(gaps.data?.rows.map((row) => row.sku)).toEqual(["MISSINGCP01"]);
   });
 
+  it.each(["legacy", "workspace"] as const)("preserves case-insensitive real-parent grouping in %s EDM reads", async (layout) => {
+    const { projectPath, paths } = await makeProject(layout);
+    await writeFile(path.join(projectPath, paths.site), JSON.stringify({
+      schema_version: "1.0", domain: "shop.example.test", currency: "USD",
+      edm: { cooldown_days: 21, image_priority: ["feed", "manual"], discount_tiers: [10] },
+      sku_grouping: { enabled: true, rule: {
+        type: "regex", value: "^(.*cp)\\d+$", parent_source: "feed", case_insensitive: true,
+      } },
+    }));
+    await populate(projectPath, paths, {
+      skus: [{ sku: "demoCP" }, { sku: "DEMOCP01" }, { sku: "DEMO-SINGLE" }],
+      stock: [
+        { sku: "demoCP", stock_status: "out_of_stock" },
+        { sku: "DEMOCP01", stock_status: "in_stock" },
+        { sku: "DEMO-SINGLE", stock_status: "in_stock" },
+      ],
+    });
+
+    const result = await service(projectPath).edm.candidates("synthetic", { parent_only: true, stock: "any" });
+    expect(result.data?.rows.map((row) => row.sku)).toEqual(["DEMO-SINGLE", "demoCP"]);
+    expect(result.data?.rows.find((row) => row.sku === "demoCP")).toMatchObject({ stock_status: "out_of_stock" });
+  });
+
   it("reports absent and incompatible images without fetching or exposing unsafe URLs", async () => {
     const { projectPath, paths } = await makeProject();
     await populate(projectPath, paths, {

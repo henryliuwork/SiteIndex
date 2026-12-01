@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/prom
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { CSV_HEADERS, PATHS, type BlogPost, type Category, type ProductView, type SeoIssue, type SkuRecord, type SkuStockView, type StockStatus } from "@siteindex/shared";
+import { CSV_HEADERS, EXIT, PATHS, type BlogPost, type Category, type ProductView, type SeoIssue, type SkuRecord, type SkuStockView, type StockStatus } from "@siteindex/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCoreService } from "../src/service";
 import { readCsv, writeCsv } from "../src/io/csv";
@@ -599,6 +599,44 @@ describe("createCoreService initial namespaces", () => {
 
     expect(result).toMatchObject({ status: "failed", summary: `每日同步失败：${message}`, errors: [message] });
     expect(run).toMatchObject({ status: "failed", errors: [message] });
+  }, 30_000);
+
+  it("records the daily removal guard exit code and reports its reason; a confirmed force run succeeds", async () => {
+    const { projectPath } = await makeProject();
+    const configPath = path.join(projectPath, PATHS.site);
+    const config = JSON.parse(await readFile(configPath, "utf8")) as import("@siteindex/shared").SiteConfig;
+    config.crawl.feed_url = "https://shop.example.test/synthetic-feed.xml";
+    config.crawl.max_removed_ratio = 0.1;
+    config.crawl.rate_limit_ms = 0;
+    await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+    const [existingSku] = await readJsonl(path.join(projectPath, PATHS.skus));
+    const sku = String(existingSku?.sku ?? "");
+    const feed = `<rss xmlns:g="http://base.google.com/ns/1.0"><channel><item><g:id>${sku}</g:id><g:title>Synthetic ${sku}</g:title><g:link>https://shop.example.test/products/${sku}</g:link><g:price>12.00 USD</g:price><g:availability>in stock</g:availability></item></channel></rss>`;
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(feed, { headers: { "content-type": "application/xml" } })));
+    const api = service(projectPath);
+    const reported: string[] = [];
+    const beforeGuard = await readFile(path.join(projectPath, PATHS.skus));
+
+    const guarded = await api.runJob(
+      { projectPath, job: "daily", trigger: "manual", date: "2026-10-22" },
+      (event) => reported.push(event.message),
+    );
+    const guardedRun = (await readJsonl(path.join(projectPath, PATHS.runs))).find((row) => row.run_id === guarded.runId);
+
+    expect(guarded).toMatchObject({ status: "failed", exitCode: EXIT.GUARD_ABORTED });
+    expect(guarded.summary).toContain("超过 10% 保护阈值");
+    expect(guarded.summary).toContain("--force");
+    expect(reported.at(-1)).toBe(guarded.summary);
+    expect(guardedRun).toMatchObject({ status: "failed", exit_code: EXIT.GUARD_ABORTED, errors: [expect.stringContaining("超过 10% 保护阈值")] });
+    expect(await readFile(path.join(projectPath, PATHS.skus))).toEqual(beforeGuard);
+
+    const forced = await api.runJob(
+      { projectPath, job: "daily", trigger: "manual", date: "2026-10-22", force: true },
+      () => undefined,
+    );
+    expect(forced.exitCode).toBe(EXIT.OK);
+    expect(forced.status).not.toBe("failed");
+    expect(JSON.parse(await readFile(configPath, "utf8")).crawl.max_removed_ratio).toBe(0.1);
   }, 30_000);
 
   it("releases the Core lock after a partial weekly result", async () => {
@@ -1339,6 +1377,25 @@ describe("createCoreService initial namespaces", () => {
       code: "CONFIG_INVALID",
       message: "SKU 分组规则无效：正则表达式语法无效。",
     });
+  }, 30_000);
+
+  it("persists, validates and reloads the case-insensitive regex grouping option", async () => {
+    const { projectPath } = await makeProject();
+    const api = service(projectPath);
+    await api.projects.updateConfig("fixture", {
+      sku_grouping: {
+        enabled: true,
+        rule: { type: "regex", value: "^(.*cp)\\d+$", parent_source: "feed", case_insensitive: true },
+      },
+    });
+
+    const persisted = JSON.parse(await readFile(path.join(projectPath, PATHS.site), "utf8")) as import("@siteindex/shared").SiteConfig;
+    expect(persisted.sku_grouping?.rule).toEqual({
+      type: "regex", value: "^(.*cp)\\d+$", parent_source: "feed", case_insensitive: true,
+    });
+    const validation = await api.files.validate("fixture");
+    expect(validation.files.find((file) => file.path === PATHS.site)).toMatchObject({ status: "ok" });
+    expect((await api.projects.get("fixture")).config.sku_grouping?.rule).toEqual(persisted.sku_grouping?.rule);
   }, 30_000);
 
   it("passes SKU grouping collisions through the Core service preview", async () => {

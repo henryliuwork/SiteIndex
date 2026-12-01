@@ -121,6 +121,57 @@ describe("deterministic SKU grouping", () => {
     expect(result.unmatched).toEqual(["DEMO001CP", "MISSINGCP01"]);
   });
 
+  it("matches a unique real parent case-insensitively and preserves feed SKU spelling", () => {
+    const rule: SkuGroupingRule = {
+      type: "regex", value: "^(.*cp)\\d+$", parent_source: "feed", case_insensitive: true,
+    };
+    const result = groupSkuIds(["DEMO123CP02", "demo123cp", "DEMO123CP01"], rule);
+
+    expect(result.groups).toEqual([{ parent: "demo123cp", children: ["DEMO123CP01", "DEMO123CP02"] }]);
+    expect([...result.parentByChild]).toEqual([
+      ["DEMO123CP01", "demo123cp"],
+      ["DEMO123CP02", "demo123cp"],
+    ]);
+    expect(result.unmatched).toEqual(["demo123cp"]);
+  });
+
+  it("reports ambiguous case-folded feed parents instead of selecting one", () => {
+    const rule: SkuGroupingRule = {
+      type: "regex", value: "^(.*cp)\\d+$", parent_source: "feed", case_insensitive: true,
+    };
+    const input = ["demo123cp", "DEMO123CP01", "DEMO123CP"];
+    const result = groupSkuIds(input, rule);
+
+    expect(result.groups).toEqual([]);
+    expect(result.collisions).toEqual([
+      { parent: "DEMO123CP", children: ["DEMO123CP01"] },
+      { parent: "demo123cp", children: ["DEMO123CP01"] },
+    ]);
+    expect(result.unmatched).toEqual(["DEMO123CP", "DEMO123CP01", "demo123cp"]);
+    expect(groupSkuIds([...input].reverse(), rule)).toEqual(result);
+  });
+
+  it("merges case-folded derived candidates deterministically while keeping child identities", () => {
+    const rule: SkuGroupingRule = { type: "regex", value: "^(.*cp)\\d+$", case_insensitive: true };
+    const result = groupSkuIds(["demo123cp02", "DEMO123CP01"], rule);
+
+    expect(result.groups).toEqual([{ parent: "DEMO123CP", children: ["DEMO123CP01", "demo123cp02"] }]);
+    expect([...result.parentByChild]).toEqual([
+      ["DEMO123CP01", "DEMO123CP"],
+      ["demo123cp02", "DEMO123CP"],
+    ]);
+  });
+
+  it("keeps legacy regex matching case-sensitive when the option is omitted or false", () => {
+    const input = ["DEMO123CP01"];
+    const omitted = groupSkuIds(input, { type: "regex", value: "^(.*cp)\\d+$" });
+    const explicitFalse = groupSkuIds(input, { type: "regex", value: "^(.*cp)\\d+$", case_insensitive: false });
+
+    expect(omitted).toEqual(explicitFalse);
+    expect(omitted.groups).toEqual([]);
+    expect(omitted.unmatched).toEqual(input);
+  });
+
   it("treats a derived parent that already exists as a real SKU as a collision", () => {
     const result = groupSkuIds(["BASE-RED", "BASE-BLUE", "BASE"], { type: "separator", value: "-" });
     expect(result.groups).toEqual([]);

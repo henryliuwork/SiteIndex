@@ -114,6 +114,37 @@
       },
       "required": ["mode"]
     },
+    "sku_grouping": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "rule": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": { "type": { "const": "suffix" }, "value": { "type": "string", "minLength": 1 } },
+              "required": ["type", "value"]
+            },
+            {
+              "type": "object",
+              "properties": { "type": { "const": "separator" }, "value": { "type": "string", "minLength": 1 } },
+              "required": ["type", "value"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": { "const": "regex" },
+                "value": { "type": "string", "minLength": 1 },
+                "parent_source": { "enum": ["derived", "feed"] },
+                "case_insensitive": { "type": "boolean" }
+              },
+              "required": ["type", "value"]
+            }
+          ]
+        }
+      },
+      "required": ["enabled", "rule"]
+    },
     "seo": {
       "type": "object",
       "properties": {

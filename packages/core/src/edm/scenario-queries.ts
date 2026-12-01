@@ -232,8 +232,11 @@ async function readSiteSource(projectPath: string, relativePath: string): Promis
       if (!object(rawRule) || (rawRule.type !== "suffix" && rawRule.type !== "separator" && rawRule.type !== "regex")
         || typeof rawRule.value !== "string" || !rawRule.value.trim()) throw new Error("invalid grouping rule");
       if (rawRule.type === "regex" && rawRule.parent_source !== undefined && rawRule.parent_source !== "derived" && rawRule.parent_source !== "feed") throw new Error("invalid parent source");
+      if (rawRule.type === "regex" && rawRule.case_insensitive !== undefined && typeof rawRule.case_insensitive !== "boolean") throw new Error("invalid case sensitivity");
       grouping = { enabled: value.sku_grouping.enabled, rule: rawRule.type === "regex"
-        ? { type: "regex", value: rawRule.value, ...(rawRule.parent_source ? { parent_source: rawRule.parent_source as "derived" | "feed" } : {}) }
+        ? { type: "regex", value: rawRule.value,
+          ...(rawRule.parent_source ? { parent_source: rawRule.parent_source as "derived" | "feed" } : {}),
+          ...(typeof rawRule.case_insensitive === "boolean" ? { case_insensitive: rawRule.case_insensitive } : {}) }
         : { type: rawRule.type, value: rawRule.value } };
     }
     const priority: ("feed" | "manual")[] = imagePriority[0] === "feed" ? ["feed", "manual"] : ["manual", "feed"];
