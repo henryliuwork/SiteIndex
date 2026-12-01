@@ -23,6 +23,26 @@ interface RouteCase {
   expectsDataTableV2?: boolean;
 }
 
+export const settingsNavigationGroups = [
+  { id: "basic-brand", label: "基本与品牌", sectionCount: 2, hasDataTable: false },
+  { id: "sources-crawl", label: "数据源与抓取", sectionCount: 3, hasDataTable: false },
+  { id: "products-categories", label: "产品与分类", sectionCount: 3, hasDataTable: true },
+  { id: "content-marketing", label: "内容与营销", sectionCount: 2, hasDataTable: false },
+  { id: "integrations", label: "集成", sectionCount: 1, hasDataTable: false },
+  { id: "files", label: "本地文件", sectionCount: 1, hasDataTable: true },
+] as const;
+
+export type RouteReadinessMode = "data" | "page";
+
+export function resolveRouteReadinessMode(
+  routeName: string,
+  waitsForDataSurface: boolean,
+  hasGroupedSettingsTabs: boolean,
+): RouteReadinessMode {
+  if (routeName === "project-settings-config" && hasGroupedSettingsTabs) return "page";
+  return waitsForDataSurface ? "data" : "page";
+}
+
 interface Viewport {
   width: number;
   height: number;
@@ -287,9 +307,17 @@ async function readPageSurfaceState(page: Page): Promise<DataSurfaceState> {
   return classifyPageSurface(await readSurfaceSnapshot(page));
 }
 
-async function waitForRoute(page: Page, route: RouteCase): Promise<DataSurfaceState> {
+async function waitForRoute(page: Page, route: RouteCase): Promise<{
+  state: DataSurfaceState;
+  mode: RouteReadinessMode;
+  hasGroupedSettingsTabs: boolean;
+}> {
   await page.locator(".si-page, .si-placeholder, .si-api-error-state, .si-empty-state, [data-table-empty], .si-content-blog-empty").first().waitFor({ state: "visible", timeout: 20_000 });
-  if (route.waitForDataSurface) {
+  if (route.name === "project-settings-config") await page.waitForLoadState("networkidle", { timeout: 20_000 });
+  const groupedSettingsTablist = page.getByRole("tablist", { name: "项目设置分组", exact: true });
+  const hasGroupedSettingsTabs = route.name === "project-settings-config" && await groupedSettingsTablist.isVisible().catch(() => false);
+  const mode = resolveRouteReadinessMode(route.name, Boolean(route.waitForDataSurface), hasGroupedSettingsTabs);
+  if (mode === "data") {
     await page.waitForLoadState("networkidle", { timeout: 20_000 });
     const timeline: string[] = [];
     const startedAt = Date.now();
@@ -308,12 +336,112 @@ async function waitForRoute(page: Page, route: RouteCase): Promise<DataSurfaceSt
       throw new Error(`${asErrorMessage(error)}；最近状态：${timeline.join(" → ") || "未采样"}`);
     }
     await page.evaluate(() => document.fonts.ready);
-    return state;
+    return { state, mode, hasGroupedSettingsTabs };
   }
   await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
   const state = await waitForPageSurface(() => readPageSurfaceState(page));
   await page.evaluate(() => document.fonts.ready);
-  return state;
+  return { state, mode, hasGroupedSettingsTabs };
+}
+
+export async function inspectSettingsGroupNavigation(page: Page): Promise<string[]> {
+  const findings: string[] = [];
+  const tablist = page.getByRole("tablist", { name: "项目设置分组", exact: true });
+  if (!await tablist.isVisible().catch(() => false)) return findings;
+  const tabCount = await tablist.getByRole("tab").count();
+  if (tabCount !== settingsNavigationGroups.length) findings.push(`分组导航应有 ${settingsNavigationGroups.length} 个 Tab，实际为 ${tabCount} 个。`);
+
+  for (const group of settingsNavigationGroups) {
+    const tabId = `config-group-tab-${group.id}`;
+    const panelId = `config-group-panel-${group.id}`;
+    const tab = page.locator(`#${tabId}`);
+    try {
+      await tab.click({ timeout: 5_000 });
+      await page.waitForFunction((id) => {
+        const current = document.getElementById(`config-group-tab-${id}`);
+        return current?.getAttribute("aria-selected") === "true" && document.activeElement === current;
+      }, group.id, { timeout: 5_000 });
+      const panel = page.locator(`#${panelId}`);
+      await panel.waitFor({ state: "visible", timeout: 5_000 });
+
+      const association = await page.evaluate(({ expectedTabId, expectedPanelId }) => {
+        const currentTab = document.getElementById(expectedTabId);
+        const currentPanel = document.getElementById(expectedPanelId);
+        const content = document.querySelector<HTMLElement>(".si-content");
+        const tablistElement = document.querySelector<HTMLElement>('[role="tablist"][aria-label="项目设置分组"]');
+        const visiblePanelCount = Array.from(document.querySelectorAll<HTMLElement>('[id^="config-group-panel-"]')).filter((element) => {
+          for (let current: HTMLElement | null = element; current && current !== document.documentElement; current = current.parentElement) {
+            const style = getComputedStyle(current);
+            if (current.hidden || style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
+          }
+          return element.getClientRects().length > 0;
+        }).length;
+        const documentWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
+        return {
+          selected: currentTab?.getAttribute("aria-selected") === "true",
+          focused: document.activeElement === currentTab,
+          controls: currentTab?.getAttribute("aria-controls") ?? null,
+          panelRole: currentPanel?.getAttribute("role") ?? null,
+          labelledBy: currentPanel?.getAttribute("aria-labelledby") ?? null,
+          visible: Boolean(currentPanel && currentPanel.getClientRects().length > 0 && getComputedStyle(currentPanel).visibility !== "hidden"),
+          navOverflows: Boolean(tablistElement && tablistElement.scrollWidth > tablistElement.clientWidth),
+          contentOverflows: Boolean(content && content.scrollWidth > content.clientWidth),
+          documentOverflows: documentWidth > window.innerWidth + 1,
+          visiblePanelCount,
+        };
+      }, { expectedTabId: tabId, expectedPanelId: panelId });
+
+      if (!association.selected || !association.focused) findings.push(`${group.label}：活动 Tab 未保持选中状态与键盘焦点。`);
+      if (association.controls !== panelId || association.panelRole !== "tabpanel" || association.labelledBy !== tabId || !association.visible) {
+        findings.push(`${group.label}：Tab 与对应 tabpanel 的 ID、ARIA 关联或可见状态不一致。`);
+      }
+      if (association.navOverflows || association.contentOverflows || association.documentOverflows) {
+        findings.push(`${group.label}：分组导航、内容区或页面出现横向溢出。`);
+      }
+      if (association.visiblePanelCount !== 1) findings.push(`${group.label}：活动分组可见面板应为 1 个，实际为 ${association.visiblePanelCount} 个。`);
+
+      const sectionLinks = await page.locator(`nav[aria-label="${group.label}配置区块"] button`).count();
+      if (sectionLinks !== group.sectionCount) findings.push(`${group.label}：配置区块数量应为 ${group.sectionCount}，实际为 ${sectionLinks}。`);
+
+      if (group.hasDataTable) {
+        const table = panel.locator(".si-data-table").first();
+        if (!await table.count()) {
+          findings.push(`${group.label}：活动分组内没有可达的 DataTable v2。`);
+        } else if (!await table.isVisible().catch(() => false)) {
+          findings.push(`${group.label}：DataTable v2 未随活动分组显示。`);
+        } else {
+          await table.scrollIntoViewIfNeeded();
+          if (!await table.isVisible().catch(() => false)) findings.push(`${group.label}：DataTable v2 滚动后仍不可见。`);
+        }
+      }
+    } catch (error) {
+      findings.push(`${group.label}：${asErrorMessage(error)}`);
+    }
+  }
+
+  const firstTab = page.locator("#config-group-tab-basic-brand");
+  try {
+    await firstTab.click({ timeout: 5_000 });
+    await firstTab.press("ArrowRight");
+    const secondTab = page.locator("#config-group-tab-sources-crawl");
+    await page.waitForFunction(() => {
+      const selected = document.getElementById("config-group-tab-sources-crawl");
+      return selected?.getAttribute("aria-selected") === "true" && document.activeElement === selected;
+    }, undefined, { timeout: 5_000 });
+    await secondTab.press("ArrowLeft");
+    await page.waitForFunction(() => {
+      const selected = document.getElementById("config-group-tab-basic-brand");
+      return selected?.getAttribute("aria-selected") === "true" && document.activeElement === selected;
+    }, undefined, { timeout: 5_000 });
+  } catch (error) {
+    findings.push(`分组导航键盘切换：${asErrorMessage(error)}`);
+  }
+
+  await page.evaluate(() => {
+    const body = document.querySelector<HTMLElement>(".si-page-frame-body");
+    if (body) body.scrollTop = 0;
+  });
+  return findings;
 }
 
 async function scrollCheckViewportTableIntoContent(page: Page): Promise<void> {
@@ -859,6 +987,8 @@ async function main(): Promise<void> {
         const consoleErrors: string[] = [];
         let heading: string | null = null;
         let metrics: Record<string, unknown> = {};
+        let readinessMode = resolveRouteReadinessMode(route.name, Boolean(route.waitForDataSurface), false);
+        let hasGroupedSettingsTabs = false;
         let timeWarnings: string[] = [];
         let sectionPageFindings: ReturnType<typeof checkSectionPageMetrics> | undefined;
         let frameStatus: "strict" | "legacy" | undefined;
@@ -870,7 +1000,14 @@ async function main(): Promise<void> {
           const mockQuery = mockModeOverride && route.path === mockModeRoute ? `/?mock=${encodeURIComponent(mockModeOverride)}` : "/";
           await page.goto(routeCaseUrl(baseUrl, mockQuery, route.name.startsWith("new-project-") ? "/new/url" : route.path, route.name), { waitUntil: "commit", timeout: 20_000 });
           await advanceWizardCase(page, route);
-          const dataSurfaceState = await waitForRoute(page, route);
+          const routeReadiness = await waitForRoute(page, route);
+          readinessMode = routeReadiness.mode;
+          hasGroupedSettingsTabs = routeReadiness.hasGroupedSettingsTabs;
+          const dataSurfaceState = routeReadiness.state;
+          if (hasGroupedSettingsTabs) {
+            const findings = await inspectSettingsGroupNavigation(page);
+            failures.push(...findings.map((message) => ({ rule: "settings-group-navigation", message })));
+          }
           if (route.name === "schedules-system" || route.name === "schedules-orphans") {
             const system = route.name === "schedules-system";
             await page.locator(".si-page-frame-header").getByRole("button", { name: system ? "系统计划任务" : "孤立任务", exact: true }).click();
@@ -893,7 +1030,13 @@ async function main(): Promise<void> {
             reached.forEach((result, index) => { if (result && tables[index]) Object.assign(tables[index], result); });
           }
           heading = inspection.heading;
-          metrics = { ...inspection.metrics, sectionPage: firstScreenSectionPage ?? inspection.metrics.sectionPage, dataSurfaceState };
+          metrics = {
+            ...inspection.metrics,
+            sectionPage: firstScreenSectionPage ?? inspection.metrics.sectionPage,
+            dataSurfaceState,
+            readinessMode,
+            ...(route.name === "project-settings-config" ? { settingsNavigationMode: hasGroupedSettingsTabs ? "six-groups" : "legacy" } : {}),
+          };
           const frame = await inspectFrame(page);
           metrics.frame = frame;
           const frameCheck = checkFrameMetrics(route.name, route.path.startsWith("/p/") ? "project" : "global", Number(inspection.metrics.tableCount) > 0, frame, frameBaseline);
@@ -966,27 +1109,27 @@ async function main(): Promise<void> {
               failures.push({ rule: finding.rule, message: `板块页指标 ${finding.actual}，目标 ${finding.limit}。` });
             }
           }
-          if (route.waitForDataSurface && values.dataSurfaceState === "table" && !values.tableCount) {
+          if (readinessMode === "data" && values.dataSurfaceState === "table" && !values.tableCount) {
             failures.push({ rule: "table-readiness-mismatch", message: "就绪判定为表格已加载，但截图测量没有可见表格滚动区。" });
           }
-          if (route.expectsDataTableV2 && (values.dataSurfaceState === "table" || values.dataSurfaceState === "empty")) {
+          if (readinessMode === "data" && route.expectsDataTableV2 && (values.dataSurfaceState === "table" || values.dataSurfaceState === "empty")) {
             if (!values.dataTableV2Count) failures.push({ rule: "data-table-v2-route", message: "该数据表路由未渲染共享 DataTable v2。" });
             if (values.legacyVisibleTableCount) failures.push({ rule: "data-table-v2-legacy", message: `该数据表路由显示了 ${values.legacyVisibleTableCount} 个非 DataTable 表格。` });
             if (values.dataTableV2Findings.length) failures.push({ rule: "data-table-v2-structure", message: values.dataTableV2Findings.join("；") });
           }
-          if (route.waitForDataSurface && values.dataSurfaceState === "empty" && !values.emptySurface) {
+          if (readinessMode === "data" && values.dataSurfaceState === "empty" && !values.emptySurface) {
             failures.push({ rule: "table-readiness-mismatch", message: "就绪判定为空态，但截图测量没有可见空态。" });
           }
-          if (route.waitForDataSurface && values.dataSurfaceState === "error" && !values.errorSurface) {
+          if (readinessMode === "data" && values.dataSurfaceState === "error" && !values.errorSurface) {
             failures.push({ rule: "table-readiness-mismatch", message: "就绪判定为错误态，但截图测量没有可见错误。" });
           }
-          if (!route.waitForDataSurface && values.dataSurfaceState === "content" && !values.contentSurface) {
+          if (readinessMode === "page" && values.dataSurfaceState === "content" && !values.contentSurface) {
             failures.push({ rule: "page-readiness-mismatch", message: "就绪判定为内容完成，但截图测量没有可见页面内容。" });
           }
-          if (!route.waitForDataSurface && values.dataSurfaceState === "empty" && !values.emptySurface) {
+          if (readinessMode === "page" && values.dataSurfaceState === "empty" && !values.emptySurface) {
             failures.push({ rule: "page-readiness-mismatch", message: "就绪判定为空态，但截图测量没有可见空态。" });
           }
-          if (!route.waitForDataSurface && values.dataSurfaceState === "error" && !values.errorSurface) {
+          if (readinessMode === "page" && values.dataSurfaceState === "error" && !values.errorSurface) {
             failures.push({ rule: "page-readiness-mismatch", message: "就绪判定为错误态，但截图测量没有可见错误。" });
           }
           if (values.verticalOverflow) failures.push({ rule: "vertical-overflow", message: "窗口 document 有纵向滚动；内容应在应用内部滚动。" });
@@ -1023,7 +1166,7 @@ async function main(): Promise<void> {
           failures.push({ rule: "screenshot", message: asErrorMessage(error) });
         });
         if (!failures.some((failure) => failure.rule === "route-load")) failures.push(...await inspectTooltips(page));
-        if (route.waitForDataSurface && isDataTableRoute(route.path) && !failures.some((failure) => failure.rule === "route-load")) {
+        if (readinessMode === "data" && isDataTableRoute(route.path) && !failures.some((failure) => failure.rule === "route-load")) {
           if (metrics.dataSurfaceState === "table" || metrics.dataSurfaceState === "empty") failures.push(...await inspectT7Sort(page));
           else failures.push({ rule: "t7-sort", message: `表格未就绪（${String(metrics.dataSurfaceState)}），无法核对可排序列。` });
         }
@@ -1076,7 +1219,9 @@ async function main(): Promise<void> {
   if (failures.length || stylePolicy.introduced.length) process.exitCode = 1;
 }
 
-void main().catch((error: unknown) => {
-  console.error(`ui:check failed to start: ${asErrorMessage(error)}`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  void main().catch((error: unknown) => {
+    console.error(`ui:check failed to start: ${asErrorMessage(error)}`);
+    process.exitCode = 1;
+  });
+}
