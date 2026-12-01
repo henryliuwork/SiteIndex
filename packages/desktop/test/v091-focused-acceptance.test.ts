@@ -51,16 +51,15 @@ describe("v0.9.1 focused installed acceptance skeleton", () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
-  it("connects packaged Sitemap and six-group rows without overriding the other pending rows", () => {
-    const handlers = acceptanceHandlers([89, 90], {});
-    for (const id of [89, 90]) {
+  it("connects packaged SKU grouping, Sitemap and six-group rows without overriding pending rows", () => {
+    const handlers = acceptanceHandlers([88, 89, 90], {});
+    for (const id of [88, 89, 90]) {
       for (const phase of ["baselineUi", "verifyBaselineIpc", "verifyBaselineFile",
         "candidateUi", "verifyCandidateIpc", "verifyCandidateFile"]) {
         assert.equal(typeof handlers[id]?.[phase], "function", `row ${id} ${phase}`);
       }
     }
     assert.equal(handlers[87], undefined);
-    assert.equal(handlers[88], undefined);
     assert.deepEqual(V091_CONFIG_GROUPS.map(({ id, label }) => [id, label]), [
       ["basic-brand", "基本与品牌"], ["sources-crawl", "数据源与抓取"], ["products-categories", "产品与分类"],
       ["content-marketing", "内容与营销"], ["integrations", "集成"], ["files", "本地文件"],

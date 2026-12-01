@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 const DAY = "2099-01-01";
 export const V091_DAILY_FIXTURE = Object.freeze({
@@ -15,16 +16,26 @@ export const V091_DAILY_FIXTURE = Object.freeze({
 
 const feedParentRule = Object.freeze({
   type: "regex",
-  value: "^(.+cp)\\d+$",
+  value: "^(.+CP)(.+)$",
   parent_source: "feed",
   case_insensitive: true,
 });
+
+function simpleRule({ kind, value, parentSource, caseInsensitive }) {
+  return Object.freeze({
+    type: "regex",
+    value: kind === "letter-suffix" ? `^(.+${value})(.+)$` : `^(.+?)${value}(.+)$`,
+    parent_source: parentSource,
+    case_insensitive: caseInsensitive,
+  });
+}
 
 export const V091_SKU_GROUPING_CASES = Object.freeze([
   Object.freeze({
     key: "feed-parent-case-insensitive",
     projectId: "synthetic-v091-sku-feed-parent",
     skus: Object.freeze(["demo123cp", "DEMO123CP01"]),
+    setting: Object.freeze({ kind: "letter-suffix", value: "CP", parentSource: "feed", caseInsensitive: true }),
     rule: feedParentRule,
     expected: Object.freeze({ parents: 1, children: 1,
       samples: Object.freeze([Object.freeze({ parent: "demo123cp", children: Object.freeze(["DEMO123CP01"]) })]), unmatched: 0 }),
@@ -33,7 +44,8 @@ export const V091_SKU_GROUPING_CASES = Object.freeze([
     key: "virtual-parent-case-insensitive",
     projectId: "synthetic-v091-sku-virtual-parent",
     skus: Object.freeze(["DEMO123CP01"]),
-    rule: Object.freeze({ ...feedParentRule, parent_source: "derived" }),
+    setting: Object.freeze({ kind: "letter-suffix", value: "CP", parentSource: "derived", caseInsensitive: true }),
+    rule: simpleRule({ kind: "letter-suffix", value: "CP", parentSource: "derived", caseInsensitive: true }),
     expected: Object.freeze({ parents: 1, children: 1,
       samples: Object.freeze([Object.freeze({ parent: "DEMO123CP", children: Object.freeze(["DEMO123CP01"]) })]), unmatched: 0 }),
   }),
@@ -41,7 +53,8 @@ export const V091_SKU_GROUPING_CASES = Object.freeze([
     key: "first-delimiter",
     projectId: "synthetic-v091-sku-first-delimiter",
     skus: Object.freeze(["DEMO123-BLACK-XL", "DEMO123-BLACK-RED"]),
-    rule: Object.freeze({ type: "regex", value: "^([^-]+)-.+$", parent_source: "derived", case_insensitive: true }),
+    setting: Object.freeze({ kind: "separator", value: "-", parentSource: "derived", caseInsensitive: true }),
+    rule: simpleRule({ kind: "separator", value: "-", parentSource: "derived", caseInsensitive: true }),
     expected: Object.freeze({ parents: 1, children: 2,
       samples: Object.freeze([Object.freeze({ parent: "DEMO123", children: Object.freeze(["DEMO123-BLACK-RED", "DEMO123-BLACK-XL"]) })]), unmatched: 0 }),
   }),
@@ -49,6 +62,7 @@ export const V091_SKU_GROUPING_CASES = Object.freeze([
     key: "ambiguous-case-parents",
     projectId: "synthetic-v091-sku-ambiguous-parent",
     skus: Object.freeze(["demo123cp", "DEMO123CP", "DEMO123CP01"]),
+    setting: Object.freeze({ kind: "letter-suffix", value: "CP", parentSource: "feed", caseInsensitive: true }),
     rule: feedParentRule,
     expected: Object.freeze({ parents: 0, children: 0, samples: Object.freeze([]), unmatched: 3,
       collisions: Object.freeze([
@@ -215,6 +229,28 @@ export async function prepareV091SkuFixtures(page, profile, noteIpc) {
   return fixtures;
 }
 
+export async function prepareV091LegacySkuFixture(page, profile, noteIpc) {
+  const fixture = await createSyntheticWorkspaceProject({
+    profile,
+    projectId: "synthetic-v091-sku-legacy-sentinel",
+    deviceId: "synthetic-device-pending",
+    skus: ["SYN-LEGACY-PARENT-A", "SYN-LEGACY-PARENT-B"],
+  });
+  const site = JSON.parse(await readFile(fixture.siteFile, "utf8"));
+  const expectedLegacyGrouping = site.sku_grouping;
+  const registration = await registerSyntheticProject(page, profile, fixture.projectDir, 88, noteIpc);
+  fixture.projectId = registration.projectId;
+  fixture.skuBytes = await readFile(fixture.skuFile);
+  fixture.siteBytes = await readFile(fixture.siteFile);
+  noteIpc({ operation: "projects.get", itemId: 88, phase: "legacy-sentinel-seed-readback", synthetic: true });
+  fixture.legacyGrouping = (await page.evaluate((id) => window.siteindex.projects.get(id), fixture.projectId))
+    .config.sku_grouping;
+  if (!isDeepStrictEqual(fixture.legacyGrouping, expectedLegacyGrouping)) {
+    throw assertion("Legacy advanced SKU sentinel changed during project registration");
+  }
+  return { ...fixture, legacyGrouping: fixture.legacyGrouping };
+}
+
 export async function runJobViaIpc(page, request, itemId, noteIpc, { timeoutMs = 180_000 } = {}) {
   noteIpc({ operation: "jobs.run", itemId, job: request.job, ...(request.force ? { force: true } : {}) });
   return page.evaluate(async ({ request, timeoutMs }) => {
@@ -256,10 +292,10 @@ export async function verifySkuGroupingCasesViaIpc(page, fixtures, itemId, noteI
     const actual = await previewSkuGroupingViaIpc(page, fixture.projectId, fixture.rule, itemId, noteIpc);
     const after = await readFile(fixture.skuFile);
     assertSkuPreviewMatches({ actual, expected: fixture.expected, before, after });
-    noteIpc({ operation: "projects.get", itemId, phase: "legacy-rule-readback", synthetic: true });
+    noteIpc({ operation: "projects.get", itemId, phase: "simple-rule-readback", synthetic: true });
     const config = await page.evaluate((id) => window.siteindex.projects.get(id), fixture.projectId);
-    if (JSON.stringify(config.config.sku_grouping) !== JSON.stringify(fixture.legacyGrouping)) {
-      throw assertion("Legacy advanced SKU grouping configuration did not remain readable");
+    if (!isDeepStrictEqual(config.config.sku_grouping, fixture.expectedGrouping)) {
+      throw assertion("Saved simple SKU grouping rule did not match the selected settings");
     }
     results.push({ key: fixture.key, preview: actual });
   }
@@ -301,7 +337,7 @@ export async function verifyDailyGuardAndForceViaIpc({ page, feed, projectId, pr
     before: beforeFinalGuard, after: await snapshotGuardOutputs(projectDir) });
 
   return { guardExitCode: guardResult.exitCode, forceExitCode: forceResult.exitCode,
-    forcedRows, finalGuardExitCode: finalGuard.exitCode, forceCalls: 1 };
+    forcedRows, finalGuardExitCode: finalGuard.exitCode };
 }
 
 export async function previewSkuGroupingViaIpc(page, projectId, rule, itemId, noteIpc) {
@@ -355,7 +391,7 @@ export async function assertForcedDailyResult({ result, projectDir }) {
 }
 
 export function assertSkuPreviewMatches({ actual, expected, before, after }) {
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+  if (!isDeepStrictEqual(actual, expected)) {
     throw assertion("Real SKU preview did not match the synthetic grouping expectation");
   }
   for (const group of [...(actual.samples ?? []), ...(actual.collisions ?? [])]) {
