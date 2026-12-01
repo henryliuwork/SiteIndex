@@ -83,8 +83,12 @@ async function beginCompletionRecording(page) {
   });
 }
 
+export function resetCompletionRecordingState() {
+  window.__v091FinishedResults = [];
+}
+
 async function clearCompletionRecording(page) {
-  await page.evaluate(() => { window.__v091FinishedResults = []; });
+  await page.evaluate(resetCompletionRecordingState);
 }
 
 async function waitForFinishedResult(page, label, timeoutMs = 180_000) {
@@ -199,6 +203,12 @@ function forceRetryAdapter() {
       }
       assertBuffersEqual(baselineGuardOutputs, await snapshotGuardOutputs(projectDir),
         "Candidate startup");
+      await navigateToRuns(page, projectId, sourceRunId);
+      const legacyEntry = page.getByTestId(`runs-history-entry-${sourceRunId}`);
+      await legacyEntry.waitFor({ state: "visible" });
+      if (await legacyEntry.getByRole("button", { name: RETRY_BUTTON, exact: true }).count() !== 0) {
+        throw assertion("The legacy baseline guard failure exposed a force-retry action");
+      }
       await beginCompletionRecording(page);
       await navigateToRuns(page, projectId);
       const beforeCandidateGuard = await snapshotGuardOutputs(projectDir);
@@ -216,6 +226,7 @@ function forceRetryAdapter() {
       if (retryRunId === sourceRunId && candidateRows.filter((row) => row.run_id === sourceRunId).length !== 1) {
         throw assertion("Same-day daily history did not keep exactly one row for its run ID");
       }
+      await clearCompletionRecording(page);
       await navigateToRuns(page, projectId, retryRunId);
       const historyEntry = page.getByTestId(`runs-history-entry-${retryRunId}`);
       await historyEntry.waitFor({ state: "visible" });

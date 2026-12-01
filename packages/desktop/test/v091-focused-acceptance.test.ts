@@ -7,7 +7,7 @@ import { ACCEPTANCE_MATRICES, acceptanceHandlers, parseAcceptanceArgs, runFromMa
 import { V091_BASELINE_MODE, V091_FOCUSED_ITEMS, V091_FOCUSED_ITEM_IDS } from "../scripts/acceptance/v091-focused-items.mjs";
 import { V091_CONFIG_GROUPS, V091_LEGACY_SECTION_GROUPS } from "../scripts/acceptance/v091-settings-adapters.mjs";
 import { assertSkuSampleRowText } from "../scripts/acceptance/v091-sku-grouping-adapter.mjs";
-import { assertGuardHistory, assertLegacyGuardHistory } from "../scripts/acceptance/v091-force-retry-adapter.mjs";
+import { assertGuardHistory, assertLegacyGuardHistory, resetCompletionRecordingState } from "../scripts/acceptance/v091-force-retry-adapter.mjs";
 
 const args = (items: string) => ["--items", items, "--baseline", "v0.9.0", "--candidate", "c/version-0.9.1",
   "--manifest", "synthetic-pins.json", "--output-dir", "synthetic-out", "--matrix", "v091"];
@@ -36,6 +36,19 @@ describe("v0.9.1 focused installed acceptance skeleton", () => {
     assert.throws(() => assertLegacyGuardHistory({ ...legacy, exit_code: 3 }, runId), /legacy status\/errors/u);
     assert.doesNotThrow(() => assertGuardHistory({ ...legacy, exit_code: 3 }, runId));
     assert.throws(() => assertGuardHistory(legacy, runId), /exit code 3/u);
+  });
+
+  it("clears the completed candidate guard before force-retry assertions begin", () => {
+    const runtime = globalThis as unknown as { window?: { __v091FinishedResults: unknown[] } };
+    const originalWindow = runtime.window;
+    runtime.window = { __v091FinishedResults: [{ status: "failed", runId: "synthetic-daily" }] };
+    try {
+      resetCompletionRecordingState();
+      assert.deepEqual(runtime.window.__v091FinishedResults, []);
+    } finally {
+      if (originalWindow) runtime.window = originalWindow;
+      else delete runtime.window;
+    }
   });
 
   it("keeps the new matrix limited to four upgrade checks", () => {
