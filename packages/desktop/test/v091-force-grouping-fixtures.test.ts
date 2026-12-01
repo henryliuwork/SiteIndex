@@ -10,6 +10,7 @@ import {
   createSyntheticGmcFeedServer,
   createSyntheticWorkspaceProject,
   previewSkuGroupingViaIpc,
+  prepareV091LegacySkuFixture,
   prepareV091SkuFixtures,
   readJsonl,
   runJobViaIpc,
@@ -44,6 +45,16 @@ describe("v0.9.1 force and SKU acceptance fixtures", () => {
       "virtual-parent-case-insensitive",
       "first-delimiter",
       "ambiguous-case-parents",
+    ]);
+    assert.deepEqual(V091_SKU_GROUPING_CASES.map(({ setting, rule }) => [setting, rule]), [
+      [{ kind: "letter-suffix", value: "CP", parentSource: "feed", caseInsensitive: true },
+        { type: "regex", value: "^(.+CP)(.+)$", parent_source: "feed", case_insensitive: true }],
+      [{ kind: "letter-suffix", value: "CP", parentSource: "derived", caseInsensitive: true },
+        { type: "regex", value: "^(.+CP)(.+)$", parent_source: "derived", case_insensitive: true }],
+      [{ kind: "separator", value: "-", parentSource: "derived", caseInsensitive: true },
+        { type: "regex", value: "^(.+?)-(.+)$", parent_source: "derived", case_insensitive: true }],
+      [{ kind: "letter-suffix", value: "CP", parentSource: "feed", caseInsensitive: true },
+        { type: "regex", value: "^(.+CP)(.+)$", parent_source: "feed", case_insensitive: true }],
     ]);
   });
 
@@ -127,6 +138,15 @@ describe("v0.9.1 force and SKU acceptance fixtures", () => {
         const runner = JSON.parse(await readFile(path.join(fixture.indexDir, ".runner.json"), "utf8"));
         assert.equal(runner.device_id, "synthetic-device-88");
       }
+      const legacy = await prepareV091LegacySkuFixture(page as never, profile, vi.fn());
+      assert.equal(legacy.projectId, "synthetic-v091-sku-legacy-sentinel");
+      assert.deepEqual(legacy.legacyGrouping, {
+        enabled: true,
+        rule: { type: "regex", value: "^(.+)-([A-Z]+)$" },
+      });
+      assert.deepEqual((await readJsonl(legacy.skuFile)).map((row) => row.sku), [
+        "SYN-LEGACY-PARENT-A", "SYN-LEGACY-PARENT-B",
+      ]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -6,6 +6,7 @@ import { describe, it, vi } from "vitest";
 import { ACCEPTANCE_MATRICES, acceptanceHandlers, parseAcceptanceArgs, runFromManifest } from "../scripts/acceptance/run.mjs";
 import { V091_BASELINE_MODE, V091_FOCUSED_ITEMS, V091_FOCUSED_ITEM_IDS } from "../scripts/acceptance/v091-focused-items.mjs";
 import { V091_CONFIG_GROUPS, V091_LEGACY_SECTION_GROUPS } from "../scripts/acceptance/v091-settings-adapters.mjs";
+import { assertSkuSampleRowText } from "../scripts/acceptance/v091-sku-grouping-adapter.mjs";
 
 const args = (items: string) => ["--items", items, "--baseline", "v0.9.0", "--candidate", "c/version-0.9.1",
   "--manifest", "synthetic-pins.json", "--output-dir", "synthetic-out", "--matrix", "v091"];
@@ -15,6 +16,18 @@ const completeHandler = () => ({ baselineUi: noop, verifyBaselineIpc: noop, veri
   candidateUi: noop, verifyCandidateIpc: noop, verifyCandidateFile: noop });
 
 describe("v0.9.1 focused installed acceptance skeleton", () => {
+  it("matches child SKUs in the actual single-span preview sample format", () => {
+    const expected = { parent: "SYN-PARENT-CP", children: ["SYN-PARENT-CP01", "SYN-PARENT-CP02"] };
+    assert.doesNotThrow(() => assertSkuSampleRowText(
+      "SYN-PARENT-CP\n2 个：SYN-PARENT-CP01、SYN-PARENT-CP02",
+      expected,
+    ));
+    assert.throws(() => assertSkuSampleRowText(
+      "SYN-PARENT-CP\n2 个：SYN-PARENT-CP01",
+      expected,
+    ), /every expected child SKU/u);
+  });
+
   it("keeps the new matrix limited to four upgrade checks", () => {
     assert.equal(V091_BASELINE_MODE, "compatibility-only");
     assert.deepEqual(ACCEPTANCE_MATRICES.v091, { min: 87, max: 90, baselineRef: "v0.9.0" });
@@ -51,16 +64,15 @@ describe("v0.9.1 focused installed acceptance skeleton", () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
-  it("connects packaged Sitemap and six-group rows without overriding the other pending rows", () => {
-    const handlers = acceptanceHandlers([89, 90], {});
-    for (const id of [89, 90]) {
+  it("connects packaged SKU grouping, Sitemap and six-group rows without overriding pending rows", () => {
+    const handlers = acceptanceHandlers([88, 89, 90], {});
+    for (const id of [88, 89, 90]) {
       for (const phase of ["baselineUi", "verifyBaselineIpc", "verifyBaselineFile",
         "candidateUi", "verifyCandidateIpc", "verifyCandidateFile"]) {
         assert.equal(typeof handlers[id]?.[phase], "function", `row ${id} ${phase}`);
       }
     }
     assert.equal(handlers[87], undefined);
-    assert.equal(handlers[88], undefined);
     assert.deepEqual(V091_CONFIG_GROUPS.map(({ id, label }) => [id, label]), [
       ["basic-brand", "基本与品牌"], ["sources-crawl", "数据源与抓取"], ["products-categories", "产品与分类"],
       ["content-marketing", "内容与营销"], ["integrations", "集成"], ["files", "本地文件"],
