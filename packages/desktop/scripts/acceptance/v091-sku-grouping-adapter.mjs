@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   prepareV091LegacySkuFixture,
@@ -19,13 +20,8 @@ function expectEqual(actual, expected, label) {
   if (!isDeepStrictEqual(actual, expected)) throw assertion(`${label} did not match the synthetic expectation`);
 }
 
-async function waitForVisible(locator, label) {
-  try {
-    await locator.waitFor({ state: "visible", timeout: 20_000 });
-  } catch (error) {
-    if (error?.name === "TimeoutError") throw assertion(`${label} was not visible`);
-    throw error;
-  }
+async function waitForVisible(locator, _label) {
+  await locator.waitFor({ state: "visible", timeout: 20_000 });
 }
 
 async function navigateToSkuGrouping(page, projectId) {
@@ -58,14 +54,38 @@ async function verifyPreviewRendered(page, fixture) {
     await waitForVisible(page.getByText(label, { exact: true }), `SKU preview ${value}`);
   }
   for (const group of fixture.expected.samples ?? []) {
-    await waitForVisible(page.getByText(group.parent, { exact: true }), "SKU preview parent sample");
-    for (const child of group.children) {
-      await waitForVisible(page.getByText(child, { exact: true }), "SKU preview child sample");
-    }
+    await waitForSampleRow(page, group);
   }
   if (fixture.expected.collisions?.length) {
     const summary = `有 ${fixture.expected.collisions.length} 个父 SKU 本身也是在售 SKU，已跳过分组`;
     await waitForVisible(page.getByText(summary, { exact: true }), "SKU preview collision summary");
+  }
+}
+
+async function waitForSampleRow(page, group) {
+  const row = page.getByText(group.parent, { exact: true }).locator("xpath=..");
+  const deadline = Date.now() + 20_000;
+  let observed = "";
+  do {
+    if (await row.count()) {
+      observed = await row.innerText();
+      try {
+        assertSkuSampleRowText(observed, group);
+        return;
+      } catch (error) {
+        if (error?.acceptanceStatus !== "assertion_failed") throw error;
+      }
+    }
+    if (Date.now() >= deadline) throw assertion("SKU preview sample row did not render its expected children");
+    await pause(200);
+  } while (true);
+}
+
+export function assertSkuSampleRowText(text, group) {
+  const visibleChildren = group.children.slice(0, 4).join("、") + (group.children.length > 4 ? " …" : "");
+  const expectedSummary = `${group.children.length} 个：${visibleChildren}`;
+  if (!text.includes(expectedSummary) || group.children.some((child) => !text.includes(child))) {
+    throw assertion("Rendered SKU preview sample row did not contain every expected child SKU");
   }
 }
 
