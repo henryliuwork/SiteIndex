@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it, vi } from "vitest";
-import { ACCEPTANCE_MATRICES, parseAcceptanceArgs, runFromManifest } from "../scripts/acceptance/run.mjs";
+import { ACCEPTANCE_MATRICES, acceptanceHandlers, parseAcceptanceArgs, runFromManifest } from "../scripts/acceptance/run.mjs";
 import { V091_BASELINE_MODE, V091_FOCUSED_ITEMS, V091_FOCUSED_ITEM_IDS } from "../scripts/acceptance/v091-focused-items.mjs";
+import { V091_CONFIG_GROUPS, V091_LEGACY_SECTION_GROUPS } from "../scripts/acceptance/v091-settings-adapters.mjs";
 
 const args = (items: string) => ["--items", items, "--baseline", "v0.9.0", "--candidate", "c/version-0.9.1",
   "--manifest", "synthetic-pins.json", "--output-dir", "synthetic-out", "--matrix", "v091"];
@@ -48,5 +49,35 @@ describe("v0.9.1 focused installed acceptance skeleton", () => {
       assert.deepEqual(Object.keys(submitted.handlers), ["87", "88", "89", "90"]);
       await assert.rejects(() => runFromManifest({ ...options, baselineRef: "v0.8.5" }, { run, extraHandlers }), /do not match/u);
     } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("connects packaged Sitemap and six-group rows without overriding the other pending rows", () => {
+    const handlers = acceptanceHandlers([89, 90], {});
+    for (const id of [89, 90]) {
+      for (const phase of ["baselineUi", "verifyBaselineIpc", "verifyBaselineFile",
+        "candidateUi", "verifyCandidateIpc", "verifyCandidateFile"]) {
+        assert.equal(typeof handlers[id]?.[phase], "function", `row ${id} ${phase}`);
+      }
+    }
+    assert.equal(handlers[87], undefined);
+    assert.equal(handlers[88], undefined);
+    assert.deepEqual(V091_CONFIG_GROUPS.map(({ id, label }) => [id, label]), [
+      ["basic-brand", "基本与品牌"], ["sources-crawl", "数据源与抓取"], ["products-categories", "产品与分类"],
+      ["content-marketing", "内容与营销"], ["integrations", "集成"], ["files", "本地文件"],
+    ]);
+    assert.equal(V091_LEGACY_SECTION_GROUPS.length, 12);
+    assert.deepEqual(V091_LEGACY_SECTION_GROUPS.find(([section]) => section === "files"), ["files", "files"]);
+  });
+
+  it("pins a Windows installed-package workflow to 89–90 and the v0.9.0 compatibility installer", async () => {
+    const workflow = await readFile(new URL("../../../.github/workflows/e-windows-v091-settings-acceptance.yml", import.meta.url), "utf8");
+    assert.match(workflow, /workflow_dispatch/u);
+    assert.match(workflow, /v0\.9\.0 baseline EXE SHA256 mismatch/u);
+    assert.match(workflow, /9e4ea826d5454fcd68b7a43cef49e478ac79b37c4008d5f2e9a88a69b89ec420/u);
+    assert.match(workflow, /runId = 46377046802; artifactId = 811696629/u);
+    assert.match(workflow, /--matrix v091 --items 89-90 --baseline v0\.9\.0/u);
+    assert.match(workflow, /\$completed -ne 2/u);
+    assert.doesNotMatch(workflow, /--matrix v085|--items 1-83/u);
+    assert.match(workflow, /actions\/upload-artifact@v4/u);
   });
 });

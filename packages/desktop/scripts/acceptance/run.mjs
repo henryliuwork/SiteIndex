@@ -10,6 +10,7 @@ import { projectConfigHandlers } from "./project-config-adapters.mjs";
 import { productDiscoveryAdapter } from "./product-discovery-adapter.mjs";
 import { searchInputAdapter } from "./search-input-adapter.mjs";
 import { sortStateAdapter } from "./sort-state-adapter.mjs";
+import { v091SettingsHandlers } from "./v091-settings-adapters.mjs";
 import { parseItemRange, runAcceptance } from "./runner.mjs";
 
 export const ACCEPTANCE_MATRICES = Object.freeze({
@@ -48,7 +49,9 @@ export function acceptanceHandlers(ids, credentials, extraHandlers = {}) {
     ...(ids.includes(84) ? { 84: sortStateAdapter() } : {}),
     ...(ids.includes(85) ? { 85: searchInputAdapter() } : {}),
     ...(ids.includes(86) ? { 86: productDiscoveryAdapter() } : {}),
-    ...Object.fromEntries(ids.filter((id) => id >= 84 && extraHandlers[id]).map((id) => [id, extraHandlers[id]])) };
+    ...Object.fromEntries(ids.filter((id) => id >= 84 && id !== 89 && id !== 90 && extraHandlers[id])
+      .map((id) => [id, extraHandlers[id]])),
+    ...v091SettingsHandlers(ids) };
 }
 
 export async function runFromManifest(options, { run = runAcceptance, extraHandlers = {} } = {}) {
