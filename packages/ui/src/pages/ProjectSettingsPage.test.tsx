@@ -83,6 +83,64 @@ async function renderSettings(initialEntry: string, omitGsc = false, initialGscP
 }
 
 describe("项目设置单页区块", () => {
+  it("六组只显示当前分区，切组保留站点地图草稿且保存会解析仍聚焦的文本", async () => {
+    const { updateConfig } = await renderSettings("/p/demo2/settings/config?section=crawl");
+    const sitemap = await screen.findByRole("textbox", { name: "站点地图（每行一个地址）" }) as HTMLTextAreaElement;
+    expect(sitemap.tagName).toBe("TEXTAREA");
+    expect(sitemap.rows).toBeGreaterThanOrEqual(3);
+    fireEvent.focus(sitemap);
+    fireEvent.change(sitemap, { target: { value: "https://demo.example.test/sitemap-main.xml\n\nhttps://demo.example.test/sitemap-extra.xml\n" } });
+
+    fireEvent.click(screen.getByRole("tab", { name: "内容与营销" }));
+    const keywords = await screen.findByRole("textbox", { name: "核心关键词（每行一项）" }) as HTMLTextAreaElement;
+    expect(screen.queryByRole("textbox", { name: "站点地图（每行一个地址）" })).toBeNull();
+    fireEvent.change(keywords, { target: { value: "demo search term" } });
+
+    fireEvent.click(screen.getByRole("tab", { name: "数据源与抓取" }));
+    const restoredSitemap = await screen.findByRole("textbox", { name: "站点地图（每行一个地址）" }) as HTMLTextAreaElement;
+    expect(restoredSitemap.value).toBe("https://demo.example.test/sitemap-main.xml\n\nhttps://demo.example.test/sitemap-extra.xml\n");
+    fireEvent.focus(restoredSitemap);
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+
+    await waitFor(() => expect(updateConfig).toHaveBeenCalledOnce());
+    const [projectId, patch, options] = updateConfig.mock.calls[0]!;
+    expect(projectId).toBe("demo2");
+    expect(patch?.sitemaps).toEqual([
+      "https://demo.example.test/sitemap-main.xml",
+      "https://demo.example.test/sitemap-extra.xml",
+    ]);
+    expect(patch?.seo?.core_keywords).toEqual(["demo search term"]);
+    expect(options?.dirty_paths).toEqual(expect.arrayContaining(["sitemaps", "seo.core_keywords"]));
+  }, 20_000);
+
+  it("六个设置组复用 Tabs 的双向关联与键盘焦点", async () => {
+    await renderSettings("/p/demo/settings/config");
+    await screen.findByRole("tablist", { name: "项目设置分组" });
+    const groups = [
+      ["基本与品牌", "config-group-panel-basic-brand"],
+      ["数据源与抓取", "config-group-panel-sources-crawl"],
+      ["产品与分类", "config-group-panel-products-categories"],
+      ["内容与营销", "config-group-panel-content-marketing"],
+      ["集成", "config-group-panel-integrations"],
+      ["本地文件", "config-group-panel-files"],
+    ] as const;
+
+    for (const [label, panelId] of groups) {
+      const tab = screen.getByRole("tab", { name: label });
+      fireEvent.click(tab);
+      await waitFor(() => expect(tab.getAttribute("aria-selected")).toBe("true"));
+      expect(tab.getAttribute("aria-controls")).toBe(panelId);
+      expect(document.getElementById(panelId)?.getAttribute("aria-labelledby")).toBe(tab.id);
+    }
+
+    const firstTab = screen.getByRole("tab", { name: "基本与品牌" });
+    fireEvent.click(firstTab);
+    fireEvent.keyDown(firstTab, { key: "ArrowRight" });
+    const nextTab = screen.getByRole("tab", { name: "数据源与抓取" });
+    await waitFor(() => expect(nextTab.getAttribute("aria-selected")).toBe("true"));
+    await waitFor(() => expect(document.activeElement).toBe(nextTab));
+  }, 20_000);
+
   it("关键词草稿保留内部与末尾空格、回车和重复空行，失焦后保存为去重词组", async () => {
     const { updateConfig } = await renderSettings("/p/demo2/settings/config?section=seo");
     updateConfig.mockImplementation(async (_id, config) => config as SiteConfig);
@@ -109,7 +167,6 @@ describe("项目设置单页区块", () => {
     const competitors = screen.getByRole("textbox", { name: "竞品域名（每行一个）" }) as HTMLTextAreaElement;
     fireEvent.change(competitors, { target: { value: "rival.example.test \n\npeer.example.test\nrival.example.test" } });
     expect(competitors.value).toBe("rival.example.test \n\npeer.example.test\nrival.example.test");
-    fireEvent.blur(screen.getByRole("textbox", { name: "核心卖点（每行一项）" }));
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await waitFor(() => expect(updateConfig).toHaveBeenCalledOnce());
     const submitted = updateConfig.mock.calls[0]?.[1];
@@ -168,10 +225,10 @@ describe("项目设置单页区块", () => {
   }, 20_000);
 
   it.each([
-    ["/p/demo/settings/categories", "categories", "分类设置"],
-    ["/p/demo/settings/files", "files", "本地文件校验"],
-    ["/p/demo/settings/config?section=categories", "categories", "分类设置"],
-  ])("旧入口 %s 仍落到统一设置页的 %s 区块", async (entry, section, heading) => {
+    ["/p/demo/settings/categories", "categories", "分类设置", "产品与分类", 3],
+    ["/p/demo/settings/files", "files", "本地文件校验", "本地文件", 1],
+    ["/p/demo/settings/config?section=categories", "categories", "分类设置", "产品与分类", 3],
+  ] as const)("旧入口 %s 仍落到统一设置页的 %s 区块", async (entry, section, heading, group, sectionCount) => {
     await renderSettings(entry);
 
     expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
@@ -179,14 +236,15 @@ describe("项目设置单页区块", () => {
     expect(frame?.querySelector(".si-page-frame-header .si-project-header-single")).toBeTruthy();
     expect(frame?.querySelector(".si-page-frame-body .si-project-config-page .si-tab-panel")).toBeTruthy();
     expect(document.getElementById(section)).toBeTruthy();
-    expect(screen.getByRole("navigation", { name: "配置目录" }).querySelectorAll("button")).toHaveLength(12);
+    expect(screen.getByRole("tablist", { name: "项目设置分组" }).querySelectorAll('[role="tab"]')).toHaveLength(6);
+    expect(screen.getByRole("tab", { name: group }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("navigation", { name: `${group}配置区块` }).querySelectorAll("button")).toHaveLength(sectionCount);
     await waitFor(() => expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "start" }));
     expect(screen.getByTestId("location").textContent).toBe(entry);
   }, 20_000);
 
   it.each([
     "/p/demo/settings/categories",
-    "/p/demo/settings/files",
     "/p/demo/settings/config?section=categories",
   ])("%s 的分类模式使用可聚焦按钮并保留选择状态和说明", async (entry) => {
     await renderSettings(entry);
@@ -206,6 +264,7 @@ describe("项目设置单页区块", () => {
     const { mockApi, updateConfig, saveCategories, validateFiles } = await renderSettings("/p/demo/settings/config");
     const domain = await screen.findByLabelText("域名") as HTMLInputElement;
     fireEvent.change(domain, { target: { value: "saved.example.test" } });
+    fireEvent.click(screen.getByRole("tab", { name: "产品与分类" }));
     fireEvent.change(screen.getByPlaceholderText("例如：户外灯具"), { target: { value: "自定义关注分类" } });
     fireEvent.change(screen.getByPlaceholderText("例如：outdoor-lights"), { target: { value: "demo-watched-category" } });
     fireEvent.change(screen.getByPlaceholderText("https://example.com/collections/lights"), { target: { value: "https://demo-store.example.test/collections/demo-watched-category" } });
@@ -225,8 +284,10 @@ describe("项目设置单页区块", () => {
     fireEvent.change(screen.getByPlaceholderText("https://example.com/collections/lights"), { target: { value: "https://demo-store.example.test/collections/unsaved-watched-category" } });
     fireEvent.click(screen.getByRole("button", { name: "添加关注分类" }));
 
-    fireEvent.change(screen.getByLabelText("一句话定位"), { target: { value: "尚未保存的品牌草稿" } });
+    fireEvent.click(screen.getByRole("tab", { name: "基本与品牌" }));
+    fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "尚未保存的品牌草稿" } });
 
+    fireEvent.click(screen.getByRole("tab", { name: "产品与分类" }));
     fireEvent.click(await screen.findByRole("button", { name: "保存并重新归类" }));
     await waitFor(() => expect(saveCategories).toHaveBeenCalledOnce());
     await waitFor(async () => expect((await mockApi.projects.get("demo")).config.categories.watched).toEqual(expect.arrayContaining([expect.objectContaining({ slug: "demo-watched-category" })])));
@@ -238,14 +299,16 @@ describe("项目设置单页区块", () => {
     expect(screen.getByText("未保存关注分类")).toBeTruthy();
     expect((screen.getByLabelText("一句话定位") as HTMLInputElement).value).toBe("尚未保存的品牌草稿");
 
+    fireEvent.click(screen.getByRole("tab", { name: "本地文件" }));
     fireEvent.click(await screen.findByRole("button", { name: "一键校验全部" }));
     await waitFor(() => expect(validateFiles).toHaveBeenCalledWith("demo"));
   }, 20_000);
 
   it("旧 Desktop bridge 缺少 GSC 方法时仍能编辑并保存本地项目配置", async () => {
-    const { updateConfig } = await renderSettings("/p/demo/settings/config", true);
+    const { updateConfig } = await renderSettings("/p/demo/settings/config?section=integrations", true);
 
     expect(await screen.findByText("暂未开放")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "基本与品牌" }));
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "本地设置仍可使用" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
 
@@ -256,7 +319,7 @@ describe("项目设置单页区块", () => {
 
   it("GSC 尚未开放时保存其他设置仍保留已有属性与未保存草稿", async () => {
     const { updateConfig } = await renderSettings(
-      "/p/demo/settings/config",
+      "/p/demo/settings/config?section=integrations",
       false,
       "sc-domain:demo.example.test",
     );
@@ -264,6 +327,7 @@ describe("项目设置单页区块", () => {
 
     expect(await screen.findByText("暂未开放")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Search Console 属性" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "基本与品牌" }));
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "保留的未保存草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
 
@@ -274,13 +338,14 @@ describe("项目设置单页区块", () => {
 
   it("缺少 GSC bridge 时保存其他设置也不清除原有 GSC 配置", async () => {
     const { updateConfig } = await renderSettings(
-      "/p/demo/settings/config",
+      "/p/demo/settings/config?section=integrations",
       true,
       "sc-domain:demo.example.test",
     );
     updateConfig.mockImplementation(async (_id, config) => config as SiteConfig);
 
     expect(await screen.findByText("暂未开放")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "基本与品牌" }));
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "清除后保留的草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
 
