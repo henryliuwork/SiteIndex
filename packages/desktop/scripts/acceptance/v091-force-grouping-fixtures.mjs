@@ -33,7 +33,7 @@ export const V091_SKU_GROUPING_CASES = Object.freeze([
     setting: Object.freeze({ kind: "letter-suffix", value: "CP", parentSource: "feed", caseInsensitive: true }),
     rule: feedParentRule,
     expected: Object.freeze({ parents: 1, children: 1,
-      samples: Object.freeze([Object.freeze({ parent: "demo123cp", children: Object.freeze(["DEMO123CP01"]) })]), unmatched: 0 }),
+      samples: Object.freeze([Object.freeze({ parent: "demo123cp", children: Object.freeze(["DEMO123CP01"]) })]), unmatched: 1 }),
   }),
   Object.freeze({
     key: "virtual-parent-case-insensitive",

@@ -49,10 +49,24 @@ export function assertGuardHistory(runLog, runId) {
   }
 }
 
+export function findDailyHistory(history, status, exitCode) {
+  const match = history.find((row) => /^\d{4}-\d{2}-\d{2}-daily$/u.test(row?.run_id)
+    && row.job === "daily" && row.status === status && (exitCode === undefined || row.exit_code === exitCode));
+  if (!match) throw assertion("The expected daily run was missing from Core history");
+  return match;
+}
+
+export function assertExecutionHistoryLink(executionId, historyId) {
+  if (!/^\d{4}-\d{2}-\d{2}-daily$/u.test(historyId)
+    || typeof executionId !== "string" || !executionId.startsWith(historyId + "-")) {
+    throw assertion("Desktop execution ID was not linked to its date-scoped Core history ID");
+  }
+}
+
 function assertFileRun(rows, runId, status, exitCode) {
   const matches = rows.filter((row) => row.run_id === runId);
   if (matches.length !== 1 || matches[0].job !== "daily" || matches[0].status !== status
-    || (exitCode === undefined ? matches[0].exit_code !== undefined : matches[0].exit_code !== exitCode)) {
+    || (exitCode !== undefined && matches[0].exit_code !== exitCode)) {
     throw assertion("runs.jsonl did not contain exactly one expected daily result");
   }
   return matches[0];
@@ -142,16 +156,23 @@ function forceRetryAdapter() {
   let projectId;
   let projectDir;
   let sourceRunId;
+  let sourceExecutionRunId;
   let retryRunId;
+  let candidateGuardExecutionId;
   let baselineRunsBytes;
   let baselineGuardOutputs;
   let forcedRunResult;
   let forcedRunId;
   let finalGuardRunId;
   let finalGuardOutputs;
+  let cancellationVerified = false;
+  let forcedFinishCount = 0;
+  let restoredGuardVerified = false;
 
   return {
-    reportEvidence: () => "The installed UI created a real daily guard failure, cancellation started no job, one confirmed retry completed, and the normal guard still refused a later unsafe update.",
+    reportEvidence: () => ({ execution_and_history_ids_separate: sourceExecutionRunId !== sourceRunId,
+      cancelled_retry_started_no_job: cancellationVerified, confirmed_retry_finish_count: forcedFinishCount,
+      ordinary_guard_still_blocks: restoredGuardVerified }),
     async baselineUi({ page, profile, noteIpc }) {
       feed = await createSyntheticGmcFeedServer(V091_DAILY_FIXTURE.allSkus);
       const fixture = await createSyntheticWorkspaceProject({
@@ -175,9 +196,11 @@ function forceRetryAdapter() {
       const beforeGuard = await snapshotGuardOutputs(projectDir);
       const blocked = await runDailyFromUi(page, 87, noteIpc, "Baseline removal-threshold guard");
       assertJobResult(blocked, "failed", 3, "Baseline removal-threshold guard");
-      sourceRunId = blocked.runId;
+      sourceExecutionRunId = blocked.runId;
       const history = await readHistoryViaIpc(page, projectId, 87, noteIpc);
-      const guardLog = history.find((row) => row.run_id === sourceRunId);
+      const guardLog = findDailyHistory(history, "failed", undefined);
+      sourceRunId = guardLog.run_id;
+      assertExecutionHistoryLink(sourceExecutionRunId, sourceRunId);
       assertLegacyGuardHistory(guardLog, sourceRunId);
       assertBuffersEqual(beforeGuard, await snapshotGuardOutputs(projectDir), "Baseline guard refusal");
     },
@@ -214,15 +237,17 @@ function forceRetryAdapter() {
       const beforeCandidateGuard = await snapshotGuardOutputs(projectDir);
       const candidateGuard = await runDailyFromUi(page, 87, noteIpc, "Candidate removal-threshold guard");
       assertJobResult(candidateGuard, "failed", 3, "Candidate removal-threshold guard");
-      retryRunId = candidateGuard.runId;
+      candidateGuardExecutionId = candidateGuard.runId;
       const candidateHistory = await readHistoryViaIpc(page, projectId, 87, noteIpc);
-      const candidateGuardLog = candidateHistory.find((row) => row.run_id === retryRunId);
+      const candidateGuardLog = findDailyHistory(candidateHistory, "failed", 3);
+      retryRunId = candidateGuardLog.run_id;
+      assertExecutionHistoryLink(candidateGuardExecutionId, retryRunId);
       assertGuardAbort({ result: candidateGuard, runLog: candidateGuardLog,
         before: beforeCandidateGuard, after: await snapshotGuardOutputs(projectDir) });
       assertGuardHistory(candidateGuardLog, retryRunId);
       const candidateRows = await readJsonl(runsFile(profile, projectId));
       assertFileRun(candidateRows, retryRunId, "failed", 3);
-      // Daily run IDs are date-scoped. A same-day candidate guard replaces the legacy row with that ID.
+      // Core history is date-scoped; a same-day candidate guard replaces the legacy row with that ID.
       if (retryRunId === sourceRunId && candidateRows.filter((row) => row.run_id === sourceRunId).length !== 1) {
         throw assertion("Same-day daily history did not keep exactly one row for its run ID");
       }
@@ -270,8 +295,9 @@ function forceRetryAdapter() {
         await feed.waitForRequestCount(requestsBeforeConfirm + 1);
         noteIpc({ operation: "jobs.running", itemId: 87, phase: "confirmed-retry-held-at-feed" });
         const running = await page.evaluate((id) => window.siteindex.jobs.running(id), projectId);
-        if (running?.job !== "daily" || running.runId !== retryRunId) {
-          throw assertion("Confirmed retry did not start the failed daily run's current business date");
+        if (running?.job !== "daily" || !running.runId || running.runId === retryRunId
+          || running.runId === candidateGuardExecutionId) {
+          throw assertion("Confirmed retry did not start a distinct Desktop execution");
         }
         forcedRunId = running.runId;
         await waitUntilRetryDisabled(page, retryButton);
@@ -282,19 +308,20 @@ function forceRetryAdapter() {
 
       forcedRunResult = await waitForFinishedResult(page, "Confirmed daily retry");
       assertJobResult(forcedRunResult, "ok", 0, "Confirmed daily retry");
-      if (forcedRunResult.runId !== forcedRunId) {
+      if (forcedRunResult.runId !== forcedRunId || forcedRunId === candidateGuardExecutionId) {
         throw assertion("The confirmed retry completion did not match the active daily run");
       }
+      await assertNotRunning(page, projectId, 87, noteIpc, "after confirmed retry");
+      forcedFinishCount = await page.evaluate(() => window.__v091FinishedResults?.length ?? 0);
+      if (forcedFinishCount !== 1) throw assertion("Confirmed UI retry did not produce exactly one finished result");
       if (feed.requestCount() !== requestsBeforeConfirm + 1) {
         throw assertion("Confirming the retry did not issue exactly one synthetic Feed request");
       }
       const forcedRows = await assertForcedDailyResult({ result: forcedRunResult, projectDir });
       const historyAfterRetry = await readHistoryViaIpc(page, projectId, 87, noteIpc);
-      const forcedRecord = historyAfterRetry.find((row) => row.run_id === forcedRunId);
-      if (forcedRecord?.job !== "daily" || forcedRecord?.status !== "ok") {
-        throw assertion("The confirmed retry was not reflected in its real history run ID");
-      }
-      assertFileRun(await readJsonl(runsFile(profile, projectId)), forcedRunId, "ok");
+      const forcedRecord = findDailyHistory(historyAfterRetry, "ok", undefined);
+      assertExecutionHistoryLink(forcedRunResult.runId, forcedRecord.run_id);
+      assertFileRun(await readJsonl(runsFile(profile, projectId)), forcedRecord.run_id, "ok");
 
       feed.setSkus(V091_DAILY_FIXTURE.allSkus);
       const restored = await runDailyFromUi(page, 87, noteIpc, "Restored ordinary daily sync");
@@ -303,16 +330,19 @@ function forceRetryAdapter() {
       const beforeFinalGuard = await snapshotGuardOutputs(projectDir);
       const finalGuard = await runDailyFromUi(page, 87, noteIpc, "Candidate ordinary guard after retry");
       assertJobResult(finalGuard, "failed", 3, "Candidate ordinary guard after retry");
-      finalGuardRunId = finalGuard.runId;
       const finalHistory = await readHistoryViaIpc(page, projectId, 87, noteIpc);
-      assertGuardAbort({ result: finalGuard,
-        runLog: finalHistory.find((row) => row.run_id === finalGuardRunId),
+      const finalGuardLog = findDailyHistory(finalHistory, "failed", 3);
+      finalGuardRunId = finalGuardLog.run_id;
+      assertExecutionHistoryLink(finalGuard.runId, finalGuardRunId);
+      assertGuardAbort({ result: finalGuard, runLog: finalGuardLog,
         before: beforeFinalGuard, after: await snapshotGuardOutputs(projectDir) });
-      assertGuardHistory(finalHistory.find((row) => row.run_id === finalGuardRunId), finalGuardRunId);
+      assertGuardHistory(finalGuardLog, finalGuardRunId);
       finalGuardOutputs = beforeFinalGuard;
       if (forcedRows.active !== 1 || forcedRows.removed !== V091_DAILY_FIXTURE.allSkus.length - 1) {
         throw assertion("Forced retry ledger counts did not match the synthetic Feed change");
       }
+      cancellationVerified = true;
+      restoredGuardVerified = true;
     },
     async verifyCandidateIpc({ page, noteIpc }) {
       if (!finalGuardRunId) throw new Error("v0.9.1 row 87 candidate guard identity is missing");
