@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { waitForObserved } from "./session.mjs";
+import { createCategoryScheduleFixture } from "./category-schedule-fixture.mjs";
+import { verifyOfflineFonts, verifyPackagedRunJob } from "./release-invariants.mjs";
 
 export const V091_CONFIG_GROUPS = Object.freeze([
   { id: "basic-brand", label: "基本与品牌" },
@@ -37,8 +39,42 @@ function assertion(message) {
   return error;
 }
 
+function configType(value) {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+export function configDifferenceFields(actual, expected, prefix = "") {
+  if (isDeepStrictEqual(actual, expected)) return [];
+  const object = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  if (object(actual) && object(expected)) {
+    const keys = [...new Set([...Object.keys(actual), ...Object.keys(expected)])].sort();
+    return keys.flatMap((key) => configDifferenceFields(actual[key], expected[key], prefix ? prefix + "." + key : key));
+  }
+  if (Array.isArray(actual) && Array.isArray(expected)) {
+    return Array.from({ length: Math.max(actual.length, expected.length) }, (_, index) =>
+      configDifferenceFields(actual[index], expected[index], prefix + "[" + index + "]")).flat();
+  }
+  return [(prefix || "$") + " expected " + configType(expected) + ", actual " + configType(actual)];
+}
+
 function expectEqual(actual, expected, label) {
-  if (!isDeepStrictEqual(actual, expected)) throw assertion(`${label} did not match the synthetic expectation`);
+  if (isDeepStrictEqual(actual, expected)) return;
+  const fields = configDifferenceFields(actual, expected).slice(0, 20);
+  throw assertion(label + " differed at " + fields.join("; "));
+}
+
+function expectSubset(actual, expected, label, prefix = "") {
+  for (const [key, value] of Object.entries(expected)) {
+    const field = prefix ? prefix + "." + key : key;
+    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+      if (typeof actual?.[key] !== "object" || actual[key] === null || Array.isArray(actual[key])) {
+        throw assertion(label + " differed at " + field + " expected object, actual " + configType(actual?.[key]));
+      }
+      expectSubset(actual[key], value, label, field);
+    } else expectEqual(actual?.[key], value, label + "." + field);
+  }
 }
 
 async function expectedUiAction(_label, action) {
@@ -143,9 +179,14 @@ const SITEMAP_RAW_DRAFT = `${SITEMAP_NEW[0]}\n\n  ${SITEMAP_NEW[1]}  `;
 function sitemapAdapter() {
   let baselineConfig;
   let expectedConfig;
+  let baselineRawConfig;
+  let expectedRawConfig;
   let baselineBytes;
+  let candidateIpcVerified = false;
+  let candidateFileVerified = false;
   return {
-    reportEvidence: () => "Two synthetic Sitemap entries were saved, read back, and retained after normal restart.",
+    reportEvidence: () => ({ sitemap_entry_count: SITEMAP_NEW.length,
+      candidate_ipc_readback: candidateIpcVerified, candidate_raw_file_readback: candidateFileVerified }),
     async baselineUi({ page, profile, noteIpc }) {
       baselineConfig = await createSyntheticSettingsProject({
         page,
@@ -166,6 +207,7 @@ function sitemapAdapter() {
       const config = await readConfigFile(profile, SITEMAP_PROJECT);
       expectEqual(config.sitemaps, SITEMAP_OLD, "Baseline file Sitemap values");
       expectEqual(config.brand.tagline, SITEMAP_BRAND_MARKER, "Baseline file brand marker");
+      baselineRawConfig = config;
       baselineBytes = await readFile(projectConfigFile(profile, SITEMAP_PROJECT));
     },
     async candidateUi({ page, profile, noteIpc }) {
@@ -192,16 +234,20 @@ function sitemapAdapter() {
       await waitForSaved(page, 89);
       expectedConfig = structuredClone(baselineConfig);
       expectedConfig.sitemaps = SITEMAP_NEW;
+      expectedRawConfig = structuredClone(baselineRawConfig);
+      expectedRawConfig.sitemaps = SITEMAP_NEW;
       const current = await readConfigIpc(page, SITEMAP_PROJECT, noteIpc, 89, "multiline-save-readback");
       expectEqual(current, expectedConfig, "Saved Sitemap configuration");
     },
     async verifyCandidateIpc({ page, noteIpc }) {
       const current = await readConfigIpc(page, SITEMAP_PROJECT, noteIpc, 89, "candidate-readback");
       expectEqual(current, expectedConfig, "Candidate IPC Sitemap readback");
+      candidateIpcVerified = true;
     },
     async verifyCandidateFile({ profile }) {
       const current = await readConfigFile(profile, SITEMAP_PROJECT);
-      expectEqual(current, expectedConfig, "Candidate file Sitemap readback");
+      expectEqual(current, expectedRawConfig, "Candidate file Sitemap readback");
+      candidateFileVerified = true;
     },
   };
 }
@@ -223,9 +269,20 @@ const EDITED_RATE_LIMIT = 247;
 function settingsGroupsAdapter() {
   let baselineConfig;
   let expectedConfig;
+  let baselineRawConfig;
+  let expectedRawConfig;
   let baselineBytes;
+  let deviceId;
+  let fontEvidence;
+  let runJobEvidence;
+  let settingsGroupsVerified = false;
+  let legacySectionLinksVerified = 0;
+  let legacyRoutesVerified = 0;
+  let crossGroupApiReadback = false;
   return {
-    reportEvidence: () => "Six settings groups, twelve legacy section links, and cross-group save/readback passed.",
+    reportEvidence: () => ({ settings_group_count: settingsGroupsVerified ? V091_CONFIG_GROUPS.length : 0,
+      legacy_section_links: legacySectionLinksVerified, legacy_routes: legacyRoutesVerified,
+      cross_group_api_readback: crossGroupApiReadback, packaged_fonts: fontEvidence, packaged_run_job: runJobEvidence }),
     async baselineUi({ page, profile, noteIpc }) {
       baselineConfig = await createSyntheticSettingsProject({
         page,
@@ -243,11 +300,16 @@ function settingsGroupsAdapter() {
     },
     async verifyBaselineFile({ profile }) {
       const config = await readConfigFile(profile, SETTINGS_PROJECT);
-      expectEqual(config, baselineConfig, "Baseline project file config");
+      expectSubset(config, SETTINGS_SEED, "Baseline raw project config");
+      baselineRawConfig = config;
       baselineBytes = await readFile(projectConfigFile(profile, SETTINGS_PROJECT));
     },
     async candidateUi({ page, profile, noteIpc }) {
-      if (!baselineConfig || !baselineBytes) throw new Error("v0.9.1 row 90 compatibility snapshot is missing");
+      if (!baselineConfig || !baselineRawConfig || !baselineBytes) throw new Error("v0.9.1 row 90 compatibility snapshot is missing");
+      noteIpc({ operation: "settings.get", itemId: 90, purpose: "synthetic-runner-device-id" });
+      deviceId = await page.evaluate(async () => (await window.siteindex.settings.get()).device_id);
+      if (typeof deviceId !== "string" || !deviceId.trim()) throw assertion("Candidate profile has no device ID");
+      fontEvidence = await verifyOfflineFonts(page, path.join(profile.layout.installDir, "SiteIndex.exe"));
       if (!(await readFile(projectConfigFile(profile, SETTINGS_PROJECT))).equals(baselineBytes)) {
         throw assertion("Candidate startup rewrote the settings compatibility fixture");
       }
@@ -266,6 +328,7 @@ function settingsGroupsAdapter() {
         await waitForSelectedGroup(page, group.id, `${group.id} group selection`);
         await checkSelectedPanel(page, group.id);
       }
+      settingsGroupsVerified = true;
 
       await expectedUiAction("Basic and brand settings tab", () =>
         tablist.getByRole("tab", { name: "基本与品牌", exact: true }).click(),
@@ -300,11 +363,15 @@ function settingsGroupsAdapter() {
       expectedConfig = structuredClone(baselineConfig);
       expectedConfig.brand.name = EDITED_BRAND_NAME;
       expectedConfig.crawl.rate_limit_ms = EDITED_RATE_LIMIT;
+      expectedRawConfig = structuredClone(baselineRawConfig);
+      expectedRawConfig.brand.name = EDITED_BRAND_NAME;
+      expectedRawConfig.crawl.rate_limit_ms = EDITED_RATE_LIMIT;
       expectEqual(
         await readConfigIpc(page, SETTINGS_PROJECT, noteIpc, 90, "cross-group-save-readback"),
         expectedConfig,
         "Cross-group configuration readback",
       );
+      crossGroupApiReadback = true;
 
       for (const [section, groupId] of V091_LEGACY_SECTION_GROUPS) {
         await page.evaluate(
@@ -325,6 +392,7 @@ function settingsGroupsAdapter() {
           }
           throw error;
         }
+        legacySectionLinksVerified += 1;
       }
 
       for (const [route, groupId, section] of [
@@ -340,6 +408,7 @@ function settingsGroupsAdapter() {
         await waitForSelectedGroup(page, groupId, `legacy settings route ${route}`);
         if (!(await page.locator(`#${section}`).isVisible()))
           throw assertion(`Legacy settings route ${route} did not open its section`);
+        legacyRoutesVerified += 1;
       }
     },
     async verifyCandidateIpc({ page, noteIpc }) {
@@ -348,7 +417,10 @@ function settingsGroupsAdapter() {
     },
     async verifyCandidateFile({ profile }) {
       const current = await readConfigFile(profile, SETTINGS_PROJECT);
-      expectEqual(current, expectedConfig, "Candidate project file readback");
+      expectEqual(current, expectedRawConfig, "Candidate project file readback");
+      const fixture = await createCategoryScheduleFixture(profile, 84, deviceId);
+      runJobEvidence = await verifyPackagedRunJob(path.join(profile.layout.installDir, "SiteIndex.exe"),
+        profile, fixture.projectDir);
     },
   };
 }

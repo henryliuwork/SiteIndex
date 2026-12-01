@@ -5,9 +5,10 @@ import path from "node:path";
 import { describe, it, vi } from "vitest";
 import { ACCEPTANCE_MATRICES, acceptanceHandlers, parseAcceptanceArgs, runFromManifest } from "../scripts/acceptance/run.mjs";
 import { V091_BASELINE_MODE, V091_FOCUSED_ITEMS, V091_FOCUSED_ITEM_IDS } from "../scripts/acceptance/v091-focused-items.mjs";
-import { V091_CONFIG_GROUPS, V091_LEGACY_SECTION_GROUPS } from "../scripts/acceptance/v091-settings-adapters.mjs";
+import { configDifferenceFields, V091_CONFIG_GROUPS, V091_LEGACY_SECTION_GROUPS } from "../scripts/acceptance/v091-settings-adapters.mjs";
 import { assertSkuSampleRowText } from "../scripts/acceptance/v091-sku-grouping-adapter.mjs";
-import { assertGuardHistory, assertLegacyGuardHistory, resetCompletionRecordingState } from "../scripts/acceptance/v091-force-retry-adapter.mjs";
+import { V091_SKU_GROUPING_CASES } from "../scripts/acceptance/v091-force-grouping-fixtures.mjs";
+import { assertExecutionHistoryLink, assertGuardHistory, assertLegacyGuardHistory, findDailyHistory, resetCompletionRecordingState } from "../scripts/acceptance/v091-force-retry-adapter.mjs";
 
 const args = (items: string) => ["--items", items, "--baseline", "v0.9.0", "--candidate", "c/version-0.9.1",
   "--manifest", "synthetic-pins.json", "--output-dir", "synthetic-out", "--matrix", "v091"];
@@ -36,6 +37,37 @@ describe("v0.9.1 focused installed acceptance skeleton", () => {
     assert.throws(() => assertLegacyGuardHistory({ ...legacy, exit_code: 3 }, runId), /legacy status\/errors/u);
     assert.doesNotThrow(() => assertGuardHistory({ ...legacy, exit_code: 3 }, runId));
     assert.throws(() => assertGuardHistory(legacy, runId), /exit code 3/u);
+  });
+
+  it("uses Core history IDs separately from Desktop execution IDs", () => {
+    const historyId = "2026-12-01-daily";
+    const executionId = historyId + "-synthetic-execution";
+    const row = { run_id: historyId, job: "daily", status: "failed", errors: ["Synthetic guard"] };
+    assert.equal(findDailyHistory([row], "failed", undefined), row);
+    assert.notEqual(executionId, row.run_id);
+    assert.doesNotThrow(() => assertExecutionHistoryLink(executionId, historyId));
+    assert.throws(() => assertExecutionHistoryLink(historyId, executionId), /not linked/u);
+    assert.throws(() => findDailyHistory([{ ...row, exit_code: 0 }], "failed", 3), /missing from Core history/u);
+    assert.throws(() => findDailyHistory([{ ...row, run_id: executionId }], "failed", undefined),
+      /missing from Core history/u);
+  });
+
+  it("uses the Core-defined unmatched count in all four grouping fixtures", () => {
+    assert.deepEqual(V091_SKU_GROUPING_CASES.map(({ expected }) =>
+      [expected.parents, expected.children, expected.unmatched, expected.collisions?.length ?? 0]),
+    [[1, 1, 1, 0], [1, 1, 0, 0], [1, 2, 0, 0], [0, 0, 3, 2]]);
+  });
+
+  it("reports configuration differences by field and type without values", () => {
+    const fields = configDifferenceFields(
+      { brand: { name: "SYNTHETIC_PRIVATE_A" }, removed: ["SYNTHETIC_PRIVATE_B"] },
+      { brand: { name: "SYNTHETIC_PRIVATE_C" }, removed: [] },
+    );
+    assert.deepEqual(fields, [
+      "brand.name expected string, actual string",
+      "removed[0] expected undefined, actual string",
+    ]);
+    assert.doesNotMatch(fields.join(" "), /SYNTHETIC_PRIVATE/u);
   });
 
   it("clears the completed candidate guard before force-retry assertions begin", () => {
