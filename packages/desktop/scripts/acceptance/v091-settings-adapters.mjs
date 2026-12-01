@@ -41,12 +41,8 @@ function expectEqual(actual, expected, label) {
   if (!isDeepStrictEqual(actual, expected)) throw assertion(`${label} did not match the synthetic expectation`);
 }
 
-async function expectedUiAction(label, action) {
-  try {
-    return await action();
-  } catch {
-    throw assertion(`${label} did not complete in the installed UI`);
-  }
+async function expectedUiAction(_label, action) {
+  return action();
 }
 
 function projectConfigFile(profile, projectId) {
@@ -104,7 +100,9 @@ async function waitForSaved(page, itemId) {
       { timeoutMs: 20_000, label: `v0.9.1 row ${itemId} config save` },
     );
   } catch (error) {
-    error.acceptanceStatus = "assertion_failed";
+    if (error?.message === `Timed out waiting for v0.9.1 row ${itemId} config save`) {
+      error.acceptanceStatus = "assertion_failed";
+    }
     throw error;
   }
 }
@@ -119,7 +117,9 @@ async function waitForSelectedGroup(page, groupId, label) {
       label,
     });
   } catch (error) {
-    error.acceptanceStatus = "assertion_failed";
+    if (error?.message === `Timed out waiting for ${label}`) {
+      error.acceptanceStatus = "assertion_failed";
+    }
     throw error;
   }
   return tab;
@@ -320,7 +320,9 @@ function settingsGroupsAdapter() {
             label: `legacy section ${section} visibility`,
           });
         } catch (error) {
-          error.acceptanceStatus = "assertion_failed";
+          if (error?.message === `Timed out waiting for legacy section ${section} visibility`) {
+            error.acceptanceStatus = "assertion_failed";
+          }
           throw error;
         }
       }
