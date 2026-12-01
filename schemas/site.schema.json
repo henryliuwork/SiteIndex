@@ -114,6 +114,20 @@
       },
       "required": ["mode"]
     },
+    "sku_grouping": {
+      "description": "向后兼容旧分组配置；仅校验 regex 新增的 case_insensitive 字段。",
+      "properties": {
+        "rule": {
+          "if": {
+            "properties": { "type": { "const": "regex" } },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": { "case_insensitive": { "type": "boolean" } }
+          }
+        }
+      }
+    },
     "seo": {
       "type": "object",
       "properties": {

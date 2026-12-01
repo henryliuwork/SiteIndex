@@ -30,7 +30,7 @@ export class SkuGroupingRuleError extends Error {
 
 type NormalizedRule =
   | { type: "suffix" | "separator"; value: string }
-  | { type: "regex"; value: string; expression: RegExp; parentSource: "derived" | "feed" };
+  | { type: "regex"; value: string; expression: RegExp; parentSource: "derived" | "feed"; caseInsensitive: boolean };
 
 function normalizeRule(input: unknown): NormalizedRule {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
@@ -47,8 +47,15 @@ function normalizeRule(input: unknown): NormalizedRule {
   if (candidate.parent_source !== undefined && candidate.parent_source !== "derived" && candidate.parent_source !== "feed") {
     throw new SkuGroupingRuleError("父 SKU 来源必须是 derived 或 feed。");
   }
+  if (candidate.case_insensitive !== undefined && typeof candidate.case_insensitive !== "boolean") {
+    throw new SkuGroupingRuleError("case_insensitive 必须是布尔值。");
+  }
   try {
-    return { type: "regex", value: candidate.value, expression: new RegExp(candidate.value), parentSource: candidate.parent_source ?? "derived" };
+    const caseInsensitive = candidate.case_insensitive === true;
+    return {
+      type: "regex", value: candidate.value, expression: new RegExp(candidate.value, caseInsensitive ? "i" : ""),
+      parentSource: candidate.parent_source ?? "derived", caseInsensitive,
+    };
   } catch {
     throw new SkuGroupingRuleError("正则表达式语法无效。");
   }
@@ -68,7 +75,8 @@ function deriveParentSku(sku: string, rule: NormalizedRule): string | null {
     const match = rule.expression.exec(sku);
     parent = match?.[1];
   }
-  if (!parent?.trim() || parent === sku) return null;
+  const caseInsensitive = rule.type === "regex" && rule.caseInsensitive;
+  if (!parent?.trim() || (caseInsensitive ? parent.toLowerCase() === sku.toLowerCase() : parent === sku)) return null;
   return parent;
 }
 
@@ -80,26 +88,48 @@ function deriveParentSku(sku: string, rule: NormalizedRule): string | null {
 export function groupSkuIds(skus: readonly string[], inputRule: SkuGroupingRule): SkuGroupingResult {
   const rule = normalizeRule(inputRule);
   const uniqueSkus = [...new Set(skus)].sort(compareKeys);
-  const skuSet = new Set(uniqueSkus);
-  const candidates = new Map<string, string[]>();
+  const caseInsensitive = rule.type === "regex" && rule.caseInsensitive;
+  const keyFor = (sku: string) => caseInsensitive ? sku.toLowerCase() : sku;
+  const feedSkusByKey = new Map<string, string[]>();
+  for (const sku of uniqueSkus) {
+    const key = keyFor(sku);
+    const rows = feedSkusByKey.get(key) ?? [];
+    rows.push(sku);
+    feedSkusByKey.set(key, rows);
+  }
+  const candidates = new Map<string, { parents: Set<string>; children: string[] }>();
 
   for (const sku of uniqueSkus) {
     const parent = deriveParentSku(sku, rule);
     if (!parent) continue;
-    const children = candidates.get(parent) ?? [];
-    children.push(sku);
-    candidates.set(parent, children);
+    const key = keyFor(parent);
+    const group = candidates.get(key) ?? { parents: new Set<string>(), children: [] };
+    group.parents.add(parent);
+    group.children.push(sku);
+    candidates.set(key, group);
   }
 
   const feedParents = rule.type === "regex" && rule.parentSource === "feed";
-  const groups = [...candidates]
-    .filter(([parent]) => feedParents ? skuSet.has(parent) : !skuSet.has(parent))
-    .map(([parent, children]) => ({ parent, children: [...children].sort(compareKeys) }))
-    .sort((left, right) => compareKeys(left.parent, right.parent));
-  const collisions = [...candidates]
-    .filter(([parent]) => !feedParents && skuSet.has(parent))
-    .map(([parent, children]) => ({ parent, children: [...children].sort(compareKeys) }))
-    .sort((left, right) => compareKeys(left.parent, right.parent));
+  const groups: SkuGroup[] = [];
+  const collisions: SkuGroup[] = [];
+  for (const [key, candidate] of candidates) {
+    const children = [...candidate.children].sort(compareKeys);
+    const derivedParents = [...candidate.parents].sort(compareKeys);
+    const matchingFeedParents = feedSkusByKey.get(key) ?? [];
+    if (feedParents) {
+      if (matchingFeedParents.length === 1) {
+        groups.push({ parent: matchingFeedParents[0]!, children });
+      } else if (matchingFeedParents.length > 1) {
+        for (const parent of matchingFeedParents) collisions.push({ parent, children });
+      }
+    } else if (matchingFeedParents.length > 0) {
+      for (const parent of matchingFeedParents) collisions.push({ parent, children });
+    } else {
+      groups.push({ parent: derivedParents[0]!, children });
+    }
+  }
+  groups.sort((left, right) => compareKeys(left.parent, right.parent));
+  collisions.sort((left, right) => compareKeys(left.parent, right.parent));
   const parentByChild = new Map<string, string>();
   for (const group of groups) for (const child of group.children) parentByChild.set(child, group.parent);
   const unmatched = uniqueSkus.filter((sku) => !parentByChild.has(sku));

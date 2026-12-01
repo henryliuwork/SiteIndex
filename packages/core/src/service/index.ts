@@ -2028,7 +2028,8 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
               job: req.job,
               status: daily.status,
               exitCode: daily.exitCode,
-              summary: daily.status === "failed" ? "每日同步失败。" : daily.status === "partial" ? "每日同步完成，包含库存未知项。" : `每日同步完成。${snapshot.warnings.join("；")}`,
+              summary: daily.status === "failed" ? `每日同步失败：${daily.errors.join("；") || "数据源未生成有效数据。"}`
+                : daily.status === "partial" ? "每日同步完成，包含库存未知项。" : `每日同步完成。${snapshot.warnings.join("；")}`,
               counts: dailyResultCounts(snapshot, daily),
               ...(daily.errors.length ? { errors: daily.errors } : {}),
             };
@@ -2196,6 +2197,7 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
             started_at: typeof existing?.started_at === "string" ? existing.started_at : startedAt,
             finished_at: zonedTimestamp(config.timezone),
             status: jobResult.status,
+            ...(jobResult.exitCode !== undefined && jobResult.exitCode !== EXIT.OK ? { exit_code: jobResult.exitCode } : {}),
             ...(jobResult.counts ? { counts: jobResult.counts } : {}),
             ...(jobResult.errors ? { errors: jobResult.errors } : {}),
             ...(req.job === "init" ? { steps: jobResult.steps ?? initSteps } : {}),
@@ -2266,7 +2268,7 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         const failureRecord = {
           run_id: runId, job: req.job, trigger: req.trigger,
           device_name: ctx.deviceName ?? "SiteIndex", started_at: startedAt,
-          finished_at: zonedTimestamp(config.timezone), status: "failed" as const, errors: [message],
+          finished_at: zonedTimestamp(config.timezone), status: "failed" as const, exit_code: exitCode, errors: [message],
           ...(failureSteps ? { steps: failureSteps } : {}),
         };
         await appendRunLog(projectPath, failureRecord);

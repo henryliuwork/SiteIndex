@@ -241,6 +241,30 @@ describe("product scenario queries", () => {
     expect((await api.products.groupFamily!("fixture", "MISSINGCP01")).data?.role).toBe("single");
   });
 
+  it.each(["legacy", "workspace"] as const)("keeps case-insensitive real-parent grouping in %s config reads", async (layout) => {
+    const { projectPath, paths } = await makeProject(layout, {
+      sku_grouping: { enabled: true, rule: {
+        type: "regex", value: "^(.*cp)\\d+$", parent_source: "feed", case_insensitive: true,
+      } },
+    });
+    const rows = [skuRecord("demoCP"), skuRecord("DEMOCP01")];
+    await Promise.all([
+      writeRows(projectPath, paths.skus, rows),
+      writeRows(projectPath, paths.skuStockView, rows.map((row) => stockView(row.sku))),
+      writeRows(projectPath, paths.runs, [runLog()]),
+    ]);
+
+    const family = await service(projectPath).products.groupFamily!("fixture", "DEMOCP01");
+    expect(family.data).toMatchObject({
+      parent_sku: "demoCP",
+      child_skus: ["DEMOCP01"],
+      members: [
+        { sku: "DEMOCP01", role: "child", stock: stockView("DEMOCP01") },
+        { sku: "demoCP", role: "parent", stock: stockView("demoCP") },
+      ],
+    });
+  });
+
   it.each(["legacy", "workspace"] as const)("keeps real family members and reports missing stock rows/sources in %s layout", async (layout) => {
     const { projectPath, paths } = await makeProject(layout, {
       sku_grouping: { enabled: true, rule: { type: "separator", value: "-" } },

@@ -38,6 +38,9 @@
         "skipped"
       ]
     },
+    "exit_code": {
+      "type": "integer"
+    },
     "counts": {
       "type": "object"
     },

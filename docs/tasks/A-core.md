@@ -247,3 +247,8 @@
 - [x] A-2a（B1）：weekly sitemap 按 `lastmod` 优先保留较新的 URL；记录 `sitemap_urls`、`crawled`、`truncated`，截断时返回 `partial` 和说明
 - [x] A-2b（B2）：daily Feed 丢弃计数写入运行记录
 - [x] A-4（P7）：weekly 对账 200 个合成产品页；完整 JSON-LD SKU/价格以 `source: "page"` 入 SKU 库并记为未知库存，缺字段生成高优先级 `catalog_gap`；daily 按 SKU 或归一化 URL 让 Feed 接管并保留旧历史
+
+### v0.9.1 · 抓取重试与 SKU 规则
+
+- [x] A1：daily 移除比例保护失败在 JobResult、最终进度与 runs.jsonl 中保留具体中文原因和结构化 `exit_code`；force 仍为单次请求且未改变阈值
+- [x] A2：regex 分组支持可选 `case_insensitive`（默认 false）；唯一真实父 SKU 保留 feed 拼写，大小写候选歧义输出 collisions；配置 schema、产品场景与 EDM 读取均保留该字段
