@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import type { InventorySummary, ListQuery, ProductFilters, ProductFull, ProductView, SkuStockFilters, SkuStockView } from "@siteindex/shared";
+import { EXIT, type InventorySummary, type JobResult, type ListQuery, type ProductFilters, type ProductFull, type ProductView, type SkuStockFilters, type SkuStockView } from "@siteindex/shared";
 import { createMockApi } from "../mock";
 import { formatInStockVariants, matchesFilteredStockRows, mergeProductAndStockRows, productManagementSortValue } from "./products/merged-rows";
 import { sortRows } from "../components/utils";
@@ -183,6 +183,7 @@ async function renderProductsPage(options: {
           <Routes>
             <Route path={inventoryRoute.path} element={inventoryRoute.element} />
             <Route path="/p/:id/products" element={<><ProductsPage /><CurrentLocation /></>} />
+            <Route path="*" element={<CurrentLocation />} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>
@@ -716,4 +717,22 @@ describe("合并后的产品管理表", () => {
     fireEvent.click(within(drawer).getByRole("button", { name: "父子归并建议" }));
     expect(await within(drawer).findByText("关联子 SKU：1 个")).toBeTruthy();
   }, 15_000);
+});
+
+describe("产品页每日同步保护提示", () => {
+  it("GUARD_ABORTED 可直达对应运行记录", async () => {
+    const mockApi = await renderProductsPage();
+    mockApi.jobs.run = vi.fn(async () => ({ runId: "demo-guarded-daily" }));
+    let finish: ((result: JobResult) => void) | undefined;
+    mockApi.jobs.onFinished = vi.fn((callback) => { finish = callback; return () => undefined; });
+
+    fireEvent.click(await screen.findByRole("button", { name: "立即同步" }));
+    expect(await screen.findByText("正在启动库存同步…")).toBeTruthy();
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    finish?.({ runId: "demo-guarded-daily", job: "daily", status: "failed", exitCode: EXIT.GUARD_ABORTED, summary: "商品消失比例保护已拦截本次同步" });
+
+    expect(await screen.findByText("每日同步被商品消失比例保护拦截")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "查看运行记录" }));
+    expect(screen.getByTestId("current-location").textContent).toBe("/p/demo/runs?run=demo-guarded-daily");
+  });
 });

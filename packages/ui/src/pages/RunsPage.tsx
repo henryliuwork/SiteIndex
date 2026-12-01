@@ -3,11 +3,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams, useSearchParams } from "react-router-dom";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
-import type { JobName, JobProgress, JobResult, JobSchedule, RunLog, RunLogStep, RunnerState, ScheduleConfig, ScheduleRuntimeStatus, SchedulableJob, Weekday } from "@siteindex/shared";
+import { EXIT, type JobName, type JobProgress, type JobResult, type JobSchedule, type RunLog, type RunLogStep, type RunnerState, type ScheduleConfig, type ScheduleRuntimeStatus, type SchedulableJob, type Weekday } from "@siteindex/shared";
 import { Activity, CalendarClock, ClipboardCheck, FileText, Palette, Pencil, RefreshCw, Square } from "lucide-react";
 import { api, apiErrorMessage } from "../api";
-import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, formatDateTime, InfoTooltip, Notice, PageFrame, Popover, ProjectHeader, ProjectTabPanel, useToast } from "../components";
+import { invalidateProjectDataQueries, invalidateProjectSummary, projectQueryKeys } from "../project-queries";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, formatDateTime, InfoTooltip, Notice, PageFrame, Popover, ProjectHeader, ProjectTabPanel, useToast } from "../components";
 import { getMediaRecoveryDisplay } from "./edm/media-recovery";
 import "./runs/page.css";
 
@@ -97,6 +97,10 @@ function statusTone(status: RunLog["status"]): "ok" | "warn" | "danger" | "neutr
   return status === "ok" ? "ok" : status === "partial" ? "warn" : status === "failed" ? "danger" : "neutral";
 }
 
+function canForceRetry(run: RunLog): boolean {
+  return run.job === "daily" && run.status === "failed" && run.exit_code === EXIT.GUARD_ABORTED;
+}
+
 function weekdaySummary(days: Weekday[] | undefined): string {
   const selected = weekdays.filter((day) => days?.includes(day.value)).map((day) => day.label).join("、");
   return selected ? `每周${selected}` : "未选择星期";
@@ -147,6 +151,9 @@ export function RunsPage() {
   const [reauthorizingSchedule, setReauthorizingSchedule] = useState(false);
   const [claimingRunner, setClaimingRunner] = useState(false);
   const [startingJob, setStartingJob] = useState(false);
+  const [forceRetryTargetId, setForceRetryTargetId] = useState<string | null>(null);
+  const [forceRetryRunId, setForceRetryRunId] = useState<string | null>(null);
+  const forceRetryRequestInFlight = useRef(false);
   const initializedRun = useRef(false);
 
   useEffect(() => { if (scheduleQuery.data) setDraft(cloneSchedule(scheduleQuery.data.config)); }, [scheduleQuery.data]);
@@ -171,14 +178,25 @@ export function RunsPage() {
       setStartingJob(false);
       if (result.status === "ok") toast.success(`${jobLabels[result.job]}已完成。`);
       else toast.error(result.summary);
+      const isForcedDailyRetry = forceRetryRunId === result.runId && result.job === "daily";
+      if (isForcedDailyRetry && result.status === "ok") {
+        void Promise.all([
+          invalidateProjectDataQueries(queryClient, id),
+          invalidateProjectSummary(queryClient, id),
+        ]);
+      }
+      if (isForcedDailyRetry) {
+        setForceRetryRunId(null);
+      }
       void queryClient.invalidateQueries({ queryKey: ["job-history", id] });
       void queryClient.invalidateQueries({ queryKey: ["running-job", id] });
     });
     return () => { stopProgress(); stopFinished(); };
-  }, [activeRun, id, queryClient, toast]);
+  }, [activeRun, forceRetryRunId, id, queryClient, toast]);
 
   const history = historyQuery.data ?? [];
   const lastByJob = useMemo(() => new Map(history.map((run) => [run.job, run])), [history]);
+  const forceRetryTarget = history.find((run) => run.run_id === forceRetryTargetId && canForceRetry(run));
 
   const startJob = async (job: JobName) => {
     if (!projectQuery.data || activeRun || startingJob) return;
@@ -194,6 +212,29 @@ export function RunsPage() {
     } catch (error) {
       setStartingJob(false);
       toast.error("启动失败：" + apiErrorMessage(error, "请稍后重试"));
+    }
+  };
+
+  const confirmForceRetry = async () => {
+    if (forceRetryRequestInFlight.current || activeRun || startingJob) return;
+    const sourceRun = history.find((run) => run.run_id === forceRetryTargetId && canForceRetry(run));
+    if (!projectQuery.data || !sourceRun) { setForceRetryTargetId(null); return; }
+    forceRetryRequestInFlight.current = true;
+    setStartingJob(true);
+    setProgress(null); setRunResult(null); setLogs([]);
+    try {
+      const run = await api.jobs.run({ projectPath: projectQuery.data.summary.path, job: "daily", force: true });
+      setActiveRun({ runId: run.runId, job: "daily" });
+      setForceRetryRunId(run.runId);
+      setLogs([{ runId: run.runId, projectPath: projectQuery.data.summary.path, job: "daily", pct: 0, step: "启动", level: "info", message: "每日同步强制重试已启动", at: new Date().toISOString() }]);
+      void queryClient.invalidateQueries({ queryKey: ["running-job", id] });
+      toast.info("每日同步强制重试已启动，正在执行。");
+    } catch (error) {
+      toast.error("强制重试启动失败：" + apiErrorMessage(error, "请稍后重试"));
+    } finally {
+      setStartingJob(false);
+      forceRetryRequestInFlight.current = false;
+      setForceRetryTargetId(null);
     }
   };
 
@@ -356,12 +397,13 @@ export function RunsPage() {
       <section className="si-runs-block si-runs-history">
         <div className="si-runs-block-heading"><div><h2>运行历史</h2></div><Button size="small" onClick={() => void historyQuery.refetch()}>刷新</Button></div>
         {historyQuery.isLoading ? <div className="si-query-loading" role="status">正在加载运行历史…</div> : historyQuery.isError ? <ApiErrorNotice label="运行历史加载失败。" error={historyQuery.error} onRetry={() => void historyQuery.refetch()} /> : history.length ? <div className="si-run-history-list">
-          {history.map((run) => <details className="si-run-history-item" key={`${run.run_id}:${focusedRunId ?? ""}`} open={run.run_id === focusedRunId ? true : undefined}>
+          {history.map((run) => <details className="si-run-history-item" data-testid={`runs-history-entry-${run.run_id}`} key={`${run.run_id}:${focusedRunId ?? ""}`} open={run.run_id === focusedRunId ? true : undefined}>
             <summary><span className="si-run-history-time">{formatDateTime(run.started_at)}</span><strong>{jobLabels[run.job]}</strong><span className="si-run-history-trigger">{triggerLabel(run.trigger)}</span><Chip tone={statusTone(run.status)}>{statusLabel(run.status)}</Chip><span className="si-run-history-duration">{runDuration(run)}</span><span className="si-run-history-summary">{runSummary(run)}</span></summary>
             <div className="si-run-history-detail"><div className="si-run-history-context"><span>执行设备：{run.device_name ?? "—"}</span><span>结束：{run.finished_at ? formatDateTime(run.finished_at) : "进行中"}</span></div>
               {feedDroppedSummary(run) && <div className="si-run-history-context"><span>{feedDroppedSummary(run)?.detail}</span></div>}
               {run.steps?.length ? <ol className="si-run-history-steps">{run.steps.map((step, index) => <li key={`${step.key}-${index}`} className={`is-${step.status}`}><span className="si-run-step-number">{index + 1}</span><div><strong>{stepLabel(step.key, index)}</strong>{step.message && <p>{step.message}</p>}</div><Chip tone={stepStatusTone(step.status)}>{stepStatusLabel(step.status)}</Chip></li>)}</ol> : <p className="si-run-history-empty">这条记录没有返回分步结果。</p>}
               {run.errors?.length ? <div className="si-run-history-errors"><strong>失败原因</strong>{run.errors.map((error, index) => <p key={index}>{error}</p>)}</div> : null}
+              {canForceRetry(run) && <Button size="small" disabled={Boolean(activeRun) || startingJob} onClick={() => setForceRetryTargetId(run.run_id)}>强制重试</Button>}
             </div>
           </details>)}
         </div> : <div className="si-run-history-empty-state"><strong>还没有运行记录</strong><span>手动执行或等待定时任务后，记录会显示在这里。</span></div>}
@@ -381,6 +423,16 @@ export function RunsPage() {
           <div className="si-runs-dialog-actions"><DialogPrimitive.Close asChild><Button type="button">取消</Button></DialogPrimitive.Close><Button variant="primary" disabled={savingSchedule || !scheduleDialogDraft} onClick={() => void saveScheduleFromDialog()}>{savingSchedule ? "保存中…" : "保存计划"}</Button></div>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
+      <ConfirmDialog
+        open={Boolean(forceRetryTarget)}
+        onOpenChange={(open) => { if (!open && !forceRetryRequestInFlight.current) setForceRetryTargetId(null); }}
+        title="确认强制重试？"
+        description="本次将忽略商品消失比例保护，可能按项目现有配置将商品记为缺货或下架。只重试当前项目的每日同步，其他校验和锁定仍会执行。"
+        cancelLabel="取消"
+        confirmLabel={startingJob ? "正在启动…" : "确认强制重试"}
+        tone="danger"
+        onConfirm={confirmForceRetry}
+      />
     </div>
     </PageFrame>
   </DialogPrimitive.Root>;

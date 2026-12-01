@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clipboard, FileCheck2, FileText, FolderOpen, RefreshCw } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
-import type { AttentionItem, OverviewData, SeoIssue } from "@siteindex/shared";
+import { EXIT, type AttentionItem, type OverviewData, type SeoIssue } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
 import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Notice, PageFrame, ProjectHeader, ProjectTabPanel, useToast } from "../components";
@@ -49,9 +49,10 @@ export function OverviewPage() {
   const [running, setRunning] = useState(false);
   const [syncMessage, setSyncMessage] = useState("");
   const [runId, setRunId] = useState<string | null>(null);
+  const [guardAbortRunId, setGuardAbortRunId] = useState<string | null>(null);
 
   useEffect(() => {
-    setSyncMessage(""); setRunId(null); setRunning(false);
+    setSyncMessage(""); setRunId(null); setRunning(false); setGuardAbortRunId(null);
   }, [id]);
 
   useEffect(() => {
@@ -63,7 +64,10 @@ export function OverviewPage() {
       if (result.runId !== runId) return;
       setRunId(null); setRunning(false); setSyncMessage("");
       if (result.status === "ok") toast.success("每日同步已完成。");
-      else toast.error(result.summary);
+      else {
+        if (result.job === "daily" && result.status === "failed" && result.exitCode === EXIT.GUARD_ABORTED) setGuardAbortRunId(result.runId);
+        toast.error(result.summary);
+      }
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: ["overview", id] }),
         queryClient.invalidateQueries({ queryKey: ["project-todos", id] }),
@@ -118,6 +122,7 @@ export function OverviewPage() {
 
   const runSync = async () => {
     if (!project || running) return;
+    setGuardAbortRunId(null);
     setRunning(true); setSyncMessage("正在启动每日同步…");
     try {
       const run = await api.jobs.run({ projectPath: project.summary.path, job: "daily" });
@@ -163,6 +168,7 @@ export function OverviewPage() {
     <ProjectTabPanel projectId={summary.id} tab="overview">
     <div className="si-overview-content">
     {running && <Notice tone="info" title="每日同步进行中">{syncMessage || "正在同步项目数据…"}</Notice>}
+    {guardAbortRunId && <Notice tone="warn" title="每日同步被商品消失比例保护拦截" action={<Button size="small" onClick={() => navigate(`/p/${id}/runs?run=${encodeURIComponent(guardAbortRunId)}`)}>查看运行记录</Button>}>本次同步未执行；可在运行记录中查看拦截原因。</Notice>}
     {summary.sync.state === "failed" && !running && <Notice tone="error" title="最近一次同步失败">请查看运行记录中的原因，或重新同步。</Notice>}
     <div className="si-overview-modules" aria-label="项目概览模块">
       <TodoModule id={id} available={hasTodos} query={todosQuery} />

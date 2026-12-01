@@ -4,7 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Download, ExternalLink, FileText, Filter, Image as ImageIcon, MoreHorizontal, Plus, RefreshCw, Settings2, Tag, Trash2, TrendingUp, X } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import type { HistoryRange, InventorySummary, ListQuery, ProductFilters, ProductFull, ProductVariantStock, ProductView, SkuGroupingRule, SkuRecord, SkuStockFilters, SkuStockView, StockStatus, TagStat } from "@siteindex/shared";
+import { EXIT, type HistoryRange, type InventorySummary, type ListQuery, type ProductFilters, type ProductFull, type ProductVariantStock, type ProductView, type SkuGroupingRule, type SkuRecord, type SkuStockFilters, type SkuStockView, type StockStatus, type TagStat } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
@@ -263,6 +263,7 @@ export function ProductsPage() {
   const [isSavingTags, setIsSavingTags] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [syncMessage, setSyncMessage] = useState("");
+  const [guardAbortRunId, setGuardAbortRunId] = useState<string | null>(null);
 
   const projectQuery = useQuery({ queryKey: projectQueryKeys.detail(id), queryFn: () => api.projects.get(id) });
   const parentOnly = Boolean(query.filters?.parent_only);
@@ -333,7 +334,7 @@ export function ProductsPage() {
   const drawerVariants = useMemo(() => detail ? buildDrawerVariants(detail, detailStockQuery.data?.rows ?? []) : [], [detail, detailStockQuery.data?.rows]);
 
   useEffect(() => {
-    setQuery(initialQuery()); setSelectedRow(null); setDrawerSegment("overview"); setSelectedHistorySku(""); setHistoryRange(30); setTrendSelection(null); setShowDefaultCategories(null); setCategoriesExpanded(false); setTrendDrawerOpen(false); setGroupingDrawerOpen(false); setTagDialogOpen(false); setReportOpen(false); setDeleteTag(null);
+    setQuery(initialQuery()); setSelectedRow(null); setDrawerSegment("overview"); setSelectedHistorySku(""); setHistoryRange(30); setTrendSelection(null); setShowDefaultCategories(null); setCategoriesExpanded(false); setTrendDrawerOpen(false); setGroupingDrawerOpen(false); setTagDialogOpen(false); setReportOpen(false); setDeleteTag(null); setGuardAbortRunId(null);
   }, [id]);
   useEffect(() => {
     if (!activeRunId) return;
@@ -348,7 +349,10 @@ export function ProductsPage() {
         queryClient.invalidateQueries({ queryKey: ["products-merged", id] }),
       ]);
       if (result.status === "ok") toast.success("库存同步已完成。");
-      else toast.error(result.summary || "库存同步失败。");
+      else {
+        if (result.job === "daily" && result.status === "failed" && result.exitCode === EXIT.GUARD_ABORTED) setGuardAbortRunId(result.runId);
+        toast.error(result.summary || "库存同步失败。");
+      }
     });
     return () => { unsubscribeProgress(); unsubscribeFinished(); };
   }, [activeRunId, id, queryClient, toast]);
@@ -396,6 +400,7 @@ export function ProductsPage() {
   };
   const runSync = async () => {
     if (!project) return;
+    setGuardAbortRunId(null);
     try { setSyncMessage("正在启动库存同步…"); const run = await api.jobs.run({ projectPath: project.path, job: "daily" }); setActiveRunId(run.runId); }
     catch (cause) { setSyncMessage(""); toast.error(apiErrorMessage(cause, "同步任务启动失败。")); }
   };
@@ -459,6 +464,7 @@ export function ProductsPage() {
     <div className="si-page si-products-page">
     <ProjectTabPanel projectId={project.id} tab="products">
       {syncMessage && <Notice tone="info" title="库存同步进行中">{syncMessage}</Notice>}
+      {guardAbortRunId && <Notice tone="warn" title="每日同步被商品消失比例保护拦截" action={<Button size="small" onClick={() => navigate(`/p/${id}/runs?run=${encodeURIComponent(guardAbortRunId)}`)}>查看运行记录</Button>}>本次同步未执行；可在运行记录中查看拦截原因。</Notice>}
       {feedlessCollectionConfigured && <Notice tone="info" title="无 Feed 自动采集已启用">首次及每日同步优先使用 WooCommerce Store API；失败时回退商品 Sitemap/HTML。</Notice>}
       {!groupingEnabled && <Notice tone="warn" title="父 SKU 分组尚未启用">当前按 Core 返回的独立 SKU 展示。启用规则后，产品表会显示父 SKU 汇总。<Button size="small" onClick={() => setGroupingDrawerOpen(true)}>查看规则预览</Button></Notice>}
       {productListQuery.isFetching && productListQuery.data && <div className="si-inventory-query-state" role="status">正在更新产品列表…</div>}
