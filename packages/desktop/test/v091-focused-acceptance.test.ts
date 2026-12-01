@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, it, vi } from "vitest";
+import { ACCEPTANCE_MATRICES, acceptanceHandlers, parseAcceptanceArgs, runFromManifest } from "../scripts/acceptance/run.mjs";
+import { V091_BASELINE_MODE, V091_FOCUSED_ITEMS, V091_FOCUSED_ITEM_IDS } from "../scripts/acceptance/v091-focused-items.mjs";
+import { V091_CONFIG_GROUPS, V091_LEGACY_SECTION_GROUPS } from "../scripts/acceptance/v091-settings-adapters.mjs";
+
+const args = (items: string) => ["--items", items, "--baseline", "v0.9.0", "--candidate", "c/version-0.9.1",
+  "--manifest", "synthetic-pins.json", "--output-dir", "synthetic-out", "--matrix", "v091"];
+
+const noop = async () => undefined;
+const completeHandler = () => ({ baselineUi: noop, verifyBaselineIpc: noop, verifyBaselineFile: noop,
+  candidateUi: noop, verifyCandidateIpc: noop, verifyCandidateFile: noop });
+
+describe("v0.9.1 focused installed acceptance skeleton", () => {
+  it("keeps the new matrix limited to four upgrade checks", () => {
+    assert.equal(V091_BASELINE_MODE, "compatibility-only");
+    assert.deepEqual(ACCEPTANCE_MATRICES.v091, { min: 87, max: 90, baselineRef: "v0.9.0" });
+    assert.deepEqual(V091_FOCUSED_ITEM_IDS, [87, 88, 89, 90]);
+    assert.deepEqual(V091_FOCUSED_ITEMS.map(({ key }) => key), [
+      "daily-force-retry", "simple-sku-grouping", "multiline-sitemap", "six-project-settings-groups",
+    ]);
+    assert.deepEqual(parseAcceptanceArgs(args("87-90")).itemIds, [87, 88, 89, 90]);
+    assert.throws(() => parseAcceptanceArgs(args("86")), /outside 87-90/u);
+    assert.throws(() => parseAcceptanceArgs(args("91")), /outside 87-90/u);
+    assert.equal(parseAcceptanceArgs(["--items", "1-83", "--baseline", "v0.8.4", "--candidate", "candidate",
+      "--manifest", "pins", "--output-dir", "out"]).itemIds.length, 83);
+  });
+
+  it("pins v0.9.0 only as a compatibility baseline and exposes four injectable adapters", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "siteindex-v091-entry-"));
+    try {
+      const manifest = path.join(root, "synthetic-pins.json");
+      await writeFile(manifest, JSON.stringify({ baseline: { ref: "v0.9.0", kind: "release" },
+        candidate: { ref: "c/version-0.9.1", kind: "run-artifact" } }));
+      const options = { ...parseAcceptanceArgs(args("87-90")), manifest, outputDir: path.join(root, "out") };
+      const run = vi.fn(async (_input: Record<string, unknown>) => ({ items: [], cleanup: { status: "passed" } }));
+      const extraHandlers = Object.fromEntries(V091_FOCUSED_ITEM_IDS.map((id) => [id, completeHandler()]));
+      await runFromManifest(options, { run, extraHandlers });
+      const submitted = run.mock.calls[0]![0] as {
+        itemIds: number[]; itemBounds: { min: number; max: number; baselineRef: string };
+        baseline: { ref: string }; handlers: Record<number, Record<string, unknown>>;
+      };
+      assert.deepEqual(submitted.itemIds, [87, 88, 89, 90]);
+      assert.deepEqual(submitted.itemBounds, { min: 87, max: 90, baselineRef: "v0.9.0" });
+      assert.equal(submitted.baseline.ref, "v0.9.0");
+      assert.deepEqual(Object.keys(submitted.handlers), ["87", "88", "89", "90"]);
+      await assert.rejects(() => runFromManifest({ ...options, baselineRef: "v0.8.5" }, { run, extraHandlers }), /do not match/u);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("connects packaged Sitemap and six-group rows without overriding the other pending rows", () => {
+    const handlers = acceptanceHandlers([89, 90], {});
+    for (const id of [89, 90]) {
+      for (const phase of ["baselineUi", "verifyBaselineIpc", "verifyBaselineFile",
+        "candidateUi", "verifyCandidateIpc", "verifyCandidateFile"]) {
+        assert.equal(typeof handlers[id]?.[phase], "function", `row ${id} ${phase}`);
+      }
+    }
+    assert.equal(handlers[87], undefined);
+    assert.equal(handlers[88], undefined);
+    assert.deepEqual(V091_CONFIG_GROUPS.map(({ id, label }) => [id, label]), [
+      ["basic-brand", "基本与品牌"], ["sources-crawl", "数据源与抓取"], ["products-categories", "产品与分类"],
+      ["content-marketing", "内容与营销"], ["integrations", "集成"], ["files", "本地文件"],
+    ]);
+    assert.equal(V091_LEGACY_SECTION_GROUPS.length, 12);
+    assert.deepEqual(V091_LEGACY_SECTION_GROUPS.find(([section]) => section === "files"), ["files", "files"]);
+  });
+
+  it("pins a Windows installed-package workflow to 89–90 and the v0.9.0 compatibility installer", async () => {
+    const workflow = await readFile(new URL("../../../.github/workflows/e-windows-v091-settings-acceptance.yml", import.meta.url), "utf8");
+    assert.match(workflow, /workflow_dispatch/u);
+    assert.match(workflow, /v0\.9\.0 baseline EXE SHA256 mismatch/u);
+    assert.match(workflow, /9e4ea826d5454fcd68b7a43cef49e478ac79b37c4008d5f2e9a88a69b89ec420/u);
+    assert.match(workflow, /runId = 46377046802; artifactId = 811696629/u);
+    assert.match(workflow, /--matrix v091 --items 89-90 --baseline v0\.9\.0/u);
+    assert.match(workflow, /\$completed -ne 2/u);
+    assert.doesNotMatch(workflow, /--matrix v085|--items 1-83/u);
+    assert.match(workflow, /actions\/upload-artifact@v4/u);
+  });
+});
