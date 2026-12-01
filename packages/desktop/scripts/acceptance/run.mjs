@@ -15,6 +15,7 @@ import { parseItemRange, runAcceptance } from "./runner.mjs";
 export const ACCEPTANCE_MATRICES = Object.freeze({
   v085: { min: 1, max: 83, baselineRef: "v0.8.4" },
   v090: { min: 84, max: 86, baselineRef: "v0.8.5" },
+  v091: { min: 87, max: 90, baselineRef: "v0.9.0" },
 });
 const REQUIRED_PHASES = ["baselineUi", "verifyBaselineIpc", "verifyBaselineFile",
   "candidateUi", "verifyCandidateIpc", "verifyCandidateFile"];
