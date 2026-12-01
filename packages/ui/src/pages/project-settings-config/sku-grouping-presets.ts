@@ -14,7 +14,7 @@ export interface SimpleSkuGroupingSetting {
 }
 
 export const simpleSkuGroupingKindOptions = [
-  { value: "letter-suffix", label: "父 SKU 以指定字母结尾" },
+  { value: "letter-suffix", label: "父 SKU 以指定字母后缀结尾" },
   { value: "separator", label: "首个分隔符前为父 SKU" },
 ] as const;
 

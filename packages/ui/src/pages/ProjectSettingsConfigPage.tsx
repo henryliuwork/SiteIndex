@@ -453,7 +453,7 @@ export function ProjectSettingsConfigPage() {
                 applySimpleSkuGrouping({ ...simpleSkuGrouping, kind, value: kind === "letter-suffix" ? "CP" : "-" });
               }} />
               <TextField
-                label={simpleSkuGrouping.kind === "letter-suffix" ? "父 SKU 末尾字母" : "分隔符"}
+                label={simpleSkuGrouping.kind === "letter-suffix" ? "父 SKU 字母后缀" : "分隔符"}
                 value={simpleSkuGrouping.value}
                 placeholder={simpleSkuGrouping.kind === "letter-suffix" ? "例如 CP" : "例如 -"}
                 onChange={(value) => applySimpleSkuGrouping({ ...simpleSkuGrouping, value })}

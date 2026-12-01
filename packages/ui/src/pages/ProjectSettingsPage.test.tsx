@@ -199,7 +199,7 @@ describe("项目设置单页区块", () => {
 
     fireEvent.change(editorMode, { target: { value: "simple" } });
     const kind = await screen.findByLabelText("分组方式") as HTMLSelectElement;
-    expect((screen.getByLabelText("父 SKU 末尾字母") as HTMLInputElement).value).toBe("CP");
+    expect((screen.getByLabelText("父 SKU 字母后缀") as HTMLInputElement).value).toBe("CP");
     expect((screen.getByLabelText("父项来源") as HTMLSelectElement).value).toBe("feed");
     expect((screen.getByLabelText("大小写不敏感") as HTMLInputElement).checked).toBe(true);
     await waitFor(() => expect(previewGrouping).toHaveBeenLastCalledWith("demo2", {
