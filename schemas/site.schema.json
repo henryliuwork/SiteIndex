@@ -115,35 +115,18 @@
       "required": ["mode"]
     },
     "sku_grouping": {
-      "type": "object",
+      "description": "向后兼容旧分组配置；仅校验 regex 新增的 case_insensitive 字段。",
       "properties": {
-        "enabled": { "type": "boolean" },
         "rule": {
-          "oneOf": [
-            {
-              "type": "object",
-              "properties": { "type": { "const": "suffix" }, "value": { "type": "string", "minLength": 1 } },
-              "required": ["type", "value"]
-            },
-            {
-              "type": "object",
-              "properties": { "type": { "const": "separator" }, "value": { "type": "string", "minLength": 1 } },
-              "required": ["type", "value"]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "type": { "const": "regex" },
-                "value": { "type": "string", "minLength": 1 },
-                "parent_source": { "enum": ["derived", "feed"] },
-                "case_insensitive": { "type": "boolean" }
-              },
-              "required": ["type", "value"]
-            }
-          ]
+          "if": {
+            "properties": { "type": { "const": "regex" } },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": { "case_insensitive": { "type": "boolean" } }
+          }
         }
-      },
-      "required": ["enabled", "rule"]
+      }
     },
     "seo": {
       "type": "object",

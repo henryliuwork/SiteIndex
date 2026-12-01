@@ -1398,6 +1398,39 @@ describe("createCoreService initial namespaces", () => {
     expect((await api.projects.get("fixture")).config.sku_grouping?.rule).toEqual(persisted.sku_grouping?.rule);
   }, 30_000);
 
+  it("keeps legacy grouping shapes readable and only validates the new regex option", async () => {
+    const { projectPath } = await makeProject();
+    const configPath = path.join(projectPath, PATHS.site);
+    const api = service(projectPath);
+    const legacyGroupings: unknown[] = [
+      { enabled: false },
+      { enabled: true, rule: {} },
+    ];
+
+    for (const grouping of legacyGroupings) {
+      const site = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+      site.sku_grouping = grouping;
+      await writeFile(configPath, `${JSON.stringify(site, null, 2)}\n`, "utf8");
+      api.invalidate(projectPath);
+
+      const loaded = await api.projects.get("fixture");
+      expect(loaded.config.sku_grouping).toEqual(grouping);
+      expect((await api.files.validate("fixture")).files.find((file) => file.path === PATHS.site))
+        .toMatchObject({ status: "ok" });
+      await api.projects.updateConfig("fixture", { brand: loaded.config.brand });
+      expect(JSON.parse(await readFile(configPath, "utf8")).sku_grouping).toEqual(grouping);
+    }
+
+    const site = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+    site.sku_grouping = { enabled: true, rule: {
+      type: "regex", value: "^(.*cp)\\d+$", case_insensitive: "not-a-boolean",
+    } };
+    await writeFile(configPath, `${JSON.stringify(site, null, 2)}\n`, "utf8");
+    api.invalidate(projectPath);
+    expect((await api.files.validate("fixture")).files.find((file) => file.path === PATHS.site))
+      .toMatchObject({ status: "error", rule: "schema" });
+  }, 30_000);
+
   it("passes SKU grouping collisions through the Core service preview", async () => {
     const { projectPath } = await makeProject();
     await writeJsonl(path.join(projectPath, PATHS.skus), [
