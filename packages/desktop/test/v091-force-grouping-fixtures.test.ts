@@ -31,6 +31,7 @@ function withFakeWindow<T>(value: unknown, action: () => Promise<T>): Promise<T>
 describe("v0.9.1 force and SKU acceptance fixtures", () => {
   it("keeps daily guard samples and fixture paths synthetic", () => {
     assert.equal(V091_DAILY_FIXTURE.projectId, "synthetic-v091-daily-87");
+    assert.deepEqual(Object.keys(V091_DAILY_FIXTURE), ["projectId", "allSkus"]);
     assert.equal(V091_DAILY_FIXTURE.allSkus.length, 4);
     assert.ok(V091_DAILY_FIXTURE.allSkus.every((sku) => sku.startsWith("SYN-ITEM-")));
     assert.deepEqual(V091_GUARD_OUTPUTS, [
@@ -207,7 +208,7 @@ describe("v0.9.1 force and SKU acceptance fixtures", () => {
     }
   });
 
-  it("routes a force retry and grouping preview through the installed API bridge", async () => {
+  it("passes a force request through the API bridge without inventing a retry date", async () => {
     const onFinished = vi.fn();
     const run = vi.fn(async (request: Record<string, unknown>) => {
       queueMicrotask(() => onFinished({ runId: "synthetic-run-87", job: "daily", status: "ok",
@@ -232,14 +233,12 @@ describe("v0.9.1 force and SKU acceptance fixtures", () => {
       projectPath: "C:\\synthetic\\projects\\daily",
       job: "daily",
       force: true,
-      date: V091_DAILY_FIXTURE.forceDate,
     }, 87, noteIpc, { timeoutMs: 500 });
     assert.equal(result.exitCode, 0);
     assert.deepEqual(run.mock.calls[0]![0], {
       projectPath: "C:\\synthetic\\projects\\daily",
       job: "daily",
       force: true,
-      date: V091_DAILY_FIXTURE.forceDate,
     });
     assert.deepEqual(noteIpc.mock.calls[0]![0], { operation: "jobs.run", itemId: 87, job: "daily", force: true });
 
@@ -248,5 +247,23 @@ describe("v0.9.1 force and SKU acceptance fixtures", () => {
     assert.equal(preview.parents, 1);
     assert.deepEqual(previewGrouping.mock.calls[0], [expected.projectId, expected.rule]);
     assert.deepEqual(noteIpc.mock.calls[1]![0], { operation: "sku.previewGrouping", itemId: 88, synthetic: true });
+  });
+
+  it("holds an installed-test Feed response until the acceptance releases it", async () => {
+    const feed = await createSyntheticGmcFeedServer([V091_DAILY_FIXTURE.allSkus[0]]);
+    try {
+      feed.setResponsesHeld(true);
+      let completed = false;
+      const responsePromise = fetch(feed.feedUrl).then((response) => response.text());
+      void responsePromise.then(() => { completed = true; });
+      await feed.waitForRequestCount(1);
+      assert.equal(completed, false);
+      feed.setResponsesHeld(false);
+      const body = await responsePromise;
+      assert.match(body, /SYN-ITEM-A/u);
+      assert.equal(feed.requestCount(), 1);
+    } finally {
+      await feed.close();
+    }
   });
 });

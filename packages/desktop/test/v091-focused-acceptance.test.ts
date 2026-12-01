@@ -7,6 +7,7 @@ import { ACCEPTANCE_MATRICES, acceptanceHandlers, parseAcceptanceArgs, runFromMa
 import { V091_BASELINE_MODE, V091_FOCUSED_ITEMS, V091_FOCUSED_ITEM_IDS } from "../scripts/acceptance/v091-focused-items.mjs";
 import { V091_CONFIG_GROUPS, V091_LEGACY_SECTION_GROUPS } from "../scripts/acceptance/v091-settings-adapters.mjs";
 import { assertSkuSampleRowText } from "../scripts/acceptance/v091-sku-grouping-adapter.mjs";
+import { assertGuardHistory, assertLegacyGuardHistory, resetCompletionRecordingState } from "../scripts/acceptance/v091-force-retry-adapter.mjs";
 
 const args = (items: string) => ["--items", items, "--baseline", "v0.9.0", "--candidate", "c/version-0.9.1",
   "--manifest", "synthetic-pins.json", "--output-dir", "synthetic-out", "--matrix", "v091"];
@@ -26,6 +27,28 @@ describe("v0.9.1 focused installed acceptance skeleton", () => {
       "SYN-PARENT-CP\n2 个：SYN-PARENT-CP01",
       expected,
     ), /every expected child SKU/u);
+  });
+
+  it("separates legacy baseline guard records from candidate exit-code history", () => {
+    const runId = `${new Date().toISOString().slice(0, 10)}-daily`;
+    const legacy = { run_id: runId, job: "daily", status: "failed", errors: ["Synthetic removal threshold"] };
+    assert.doesNotThrow(() => assertLegacyGuardHistory(legacy, runId));
+    assert.throws(() => assertLegacyGuardHistory({ ...legacy, exit_code: 3 }, runId), /legacy status\/errors/u);
+    assert.doesNotThrow(() => assertGuardHistory({ ...legacy, exit_code: 3 }, runId));
+    assert.throws(() => assertGuardHistory(legacy, runId), /exit code 3/u);
+  });
+
+  it("clears the completed candidate guard before force-retry assertions begin", () => {
+    const runtime = globalThis as unknown as { window?: { __v091FinishedResults: unknown[] } };
+    const originalWindow = runtime.window;
+    runtime.window = { __v091FinishedResults: [{ status: "failed", runId: "synthetic-daily" }] };
+    try {
+      resetCompletionRecordingState();
+      assert.deepEqual(runtime.window.__v091FinishedResults, []);
+    } finally {
+      if (originalWindow) runtime.window = originalWindow;
+      else delete runtime.window;
+    }
   });
 
   it("keeps the new matrix limited to four upgrade checks", () => {
@@ -64,15 +87,14 @@ describe("v0.9.1 focused installed acceptance skeleton", () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
-  it("connects packaged SKU grouping, Sitemap and six-group rows without overriding pending rows", () => {
-    const handlers = acceptanceHandlers([88, 89, 90], {});
-    for (const id of [88, 89, 90]) {
+  it("connects the real force-retry UI row and the three settings rows", () => {
+    const handlers = acceptanceHandlers([87, 88, 89, 90], {});
+    for (const id of [87, 88, 89, 90]) {
       for (const phase of ["baselineUi", "verifyBaselineIpc", "verifyBaselineFile",
         "candidateUi", "verifyCandidateIpc", "verifyCandidateFile"]) {
         assert.equal(typeof handlers[id]?.[phase], "function", `row ${id} ${phase}`);
       }
     }
-    assert.equal(handlers[87], undefined);
     assert.deepEqual(V091_CONFIG_GROUPS.map(({ id, label }) => [id, label]), [
       ["basic-brand", "基本与品牌"], ["sources-crawl", "数据源与抓取"], ["products-categories", "产品与分类"],
       ["content-marketing", "内容与营销"], ["integrations", "集成"], ["files", "本地文件"],
@@ -81,14 +103,14 @@ describe("v0.9.1 focused installed acceptance skeleton", () => {
     assert.deepEqual(V091_LEGACY_SECTION_GROUPS.find(([section]) => section === "files"), ["files", "files"]);
   });
 
-  it("pins a Windows installed-package workflow to 89–90 and the v0.9.0 compatibility installer", async () => {
+  it("pins a Windows installed-package workflow to 87–90 and the v0.9.0 compatibility installer", async () => {
     const workflow = await readFile(new URL("../../../.github/workflows/e-windows-v091-settings-acceptance.yml", import.meta.url), "utf8");
     assert.match(workflow, /workflow_dispatch/u);
     assert.match(workflow, /v0\.9\.0 baseline EXE SHA256 mismatch/u);
     assert.match(workflow, /9e4ea826d5454fcd68b7a43cef49e478ac79b37c4008d5f2e9a88a69b89ec420/u);
     assert.match(workflow, /runId = 46377046802; artifactId = 811696629/u);
-    assert.match(workflow, /--matrix v091 --items 89-90 --baseline v0\.9\.0/u);
-    assert.match(workflow, /\$completed -ne 2/u);
+    assert.match(workflow, /--matrix v091 --items 87-90 --baseline v0\.9\.0/u);
+    assert.match(workflow, /\$completed -ne 4/u);
     assert.doesNotMatch(workflow, /--matrix v085|--items 1-83/u);
     assert.match(workflow, /actions\/upload-artifact@v4/u);
   });
