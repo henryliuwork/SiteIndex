@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { EXIT, type JobResult, type RunLog } from "@siteindex/shared";
 import { createMockApi } from "../mock";
 
@@ -23,7 +23,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-async function renderRunsPage(history: RunLog[], initialPath = "/p/demo/runs") {
+async function renderRunsPage(history: RunLog[], initialPath = "/p/demo/runs", allowProjectSwitch = false) {
   const mockApi = createMockApi();
   const project = await mockApi.projects.get("demo");
   mockApi.projects.get = vi.fn(async (id) => ({ ...project, summary: { ...project.summary, id } }));
@@ -36,8 +36,12 @@ async function renderRunsPage(history: RunLog[], initialPath = "/p/demo/runs") {
   }));
   const [{ RunsPage }, { ToastProvider }] = await Promise.all([import("./RunsPage"), import("../components")]);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
+  function ProjectSwitchControl() {
+    const navigate = useNavigate();
+    return <button data-testid="switch-runs-project" type="button" onClick={() => navigate("/p/demo-other/runs")}>切换项目</button>;
+  }
   render(<ToastProvider><QueryClientProvider client={queryClient}>
-    <MemoryRouter initialEntries={[initialPath]}><Routes><Route path="/p/:id/runs" element={<RunsPage />} /></Routes></MemoryRouter>
+    <MemoryRouter initialEntries={[initialPath]}><Routes><Route path="/p/:id/runs" element={<RunsPage />} /></Routes>{allowProjectSwitch && <ProjectSwitchControl />}</MemoryRouter>
   </QueryClientProvider></ToastProvider>);
   return { mockApi, queryClient };
 }
@@ -178,6 +182,25 @@ describe("RunsPage 媒体任务历史", () => {
     await waitFor(() => expect(finish).toBeTypeOf("function"));
     finish?.({ runId: "demo-forced-retry", job: "daily", status: "ok", exitCode: 0, summary: "每日同步已完成" });
     await waitFor(() => expect(queryClient.getQueryState(["products-merged", "demo"])?.isInvalidated).toBe(true));
+  });
+
+  it("确认目标绑定项目；切到同 run_id 的另一项目后不发请求", async () => {
+    const sourceRun: RunLog = {
+      run_id: "demo-shared-run-id", job: "daily", started_at: "2026-11-20T08:00:00Z",
+      finished_at: "2026-11-20T08:01:00Z", status: "failed", exit_code: EXIT.GUARD_ABORTED,
+    };
+    const { mockApi } = await renderRunsPage([sourceRun], "/p/demo/runs?run=demo-shared-run-id", true);
+    mockApi.jobs.run = vi.fn(async () => ({ runId: "must-not-start" }));
+    const historyEntry = await screen.findByTestId("runs-history-entry-demo-shared-run-id");
+    fireEvent.click(within(historyEntry).getByRole("button", { name: "强制重试" }));
+    await screen.findByRole("dialog", { name: "确认强制重试？" });
+
+    fireEvent.click(screen.getByTestId("switch-runs-project"));
+    await waitFor(() => expect(mockApi.jobs.history).toHaveBeenCalledWith("demo-other", 30));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "确认强制重试？" })).toBeNull());
+    const staleDialog = screen.queryByRole("dialog", { name: "确认强制重试？" });
+    if (staleDialog) fireEvent.click(within(staleDialog).getByRole("button", { name: "确认强制重试" }));
+    expect(mockApi.jobs.run).not.toHaveBeenCalled();
   });
 
   it("任务卡片与展开详情不重复显示历史列表的开始时间", async () => {

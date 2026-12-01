@@ -151,12 +151,13 @@ export function RunsPage() {
   const [reauthorizingSchedule, setReauthorizingSchedule] = useState(false);
   const [claimingRunner, setClaimingRunner] = useState(false);
   const [startingJob, setStartingJob] = useState(false);
-  const [forceRetryTargetId, setForceRetryTargetId] = useState<string | null>(null);
-  const [forceRetryRunId, setForceRetryRunId] = useState<string | null>(null);
+  const [forceRetryTarget, setForceRetryTarget] = useState<{ projectId: string; runId: string } | null>(null);
+  const [forceRetryRun, setForceRetryRun] = useState<{ projectId: string; runId: string } | null>(null);
   const forceRetryRequestInFlight = useRef(false);
   const initializedRun = useRef(false);
 
   useEffect(() => { if (scheduleQuery.data) setDraft(cloneSchedule(scheduleQuery.data.config)); }, [scheduleQuery.data]);
+  useEffect(() => { setForceRetryTarget(null); }, [id]);
   useEffect(() => {
     if (initializedRun.current || !runningQuery.isSuccess) return;
     initializedRun.current = true;
@@ -178,25 +179,27 @@ export function RunsPage() {
       setStartingJob(false);
       if (result.status === "ok") toast.success(`${jobLabels[result.job]}已完成。`);
       else toast.error(result.summary);
-      const isForcedDailyRetry = forceRetryRunId === result.runId && result.job === "daily";
+      const isForcedDailyRetry = forceRetryRun?.runId === result.runId && result.job === "daily";
       if (isForcedDailyRetry && result.status === "ok") {
         void Promise.all([
-          invalidateProjectDataQueries(queryClient, id),
-          invalidateProjectSummary(queryClient, id),
+          invalidateProjectDataQueries(queryClient, forceRetryRun.projectId),
+          invalidateProjectSummary(queryClient, forceRetryRun.projectId),
         ]);
       }
       if (isForcedDailyRetry) {
-        setForceRetryRunId(null);
+        setForceRetryRun(null);
       }
       void queryClient.invalidateQueries({ queryKey: ["job-history", id] });
       void queryClient.invalidateQueries({ queryKey: ["running-job", id] });
     });
     return () => { stopProgress(); stopFinished(); };
-  }, [activeRun, forceRetryRunId, id, queryClient, toast]);
+  }, [activeRun, forceRetryRun, id, queryClient, toast]);
 
   const history = historyQuery.data ?? [];
   const lastByJob = useMemo(() => new Map(history.map((run) => [run.job, run])), [history]);
-  const forceRetryTarget = history.find((run) => run.run_id === forceRetryTargetId && canForceRetry(run));
+  const forceRetryTargetRun = forceRetryTarget?.projectId === id
+    ? history.find((run) => run.run_id === forceRetryTarget.runId && canForceRetry(run))
+    : undefined;
 
   const startJob = async (job: JobName) => {
     if (!projectQuery.data || activeRun || startingJob) return;
@@ -217,24 +220,29 @@ export function RunsPage() {
 
   const confirmForceRetry = async () => {
     if (forceRetryRequestInFlight.current || activeRun || startingJob) return;
-    const sourceRun = history.find((run) => run.run_id === forceRetryTargetId && canForceRetry(run));
-    if (!projectQuery.data || !sourceRun) { setForceRetryTargetId(null); return; }
+    const target = forceRetryTarget;
+    const sourceRun = target?.projectId === id
+      ? history.find((run) => run.run_id === target.runId && canForceRetry(run))
+      : undefined;
+    if (!target || target.projectId !== id || !projectQuery.data || !sourceRun) { setForceRetryTarget(null); return; }
+    const projectId = target.projectId;
+    const projectPath = projectQuery.data.summary.path;
     forceRetryRequestInFlight.current = true;
     setStartingJob(true);
     setProgress(null); setRunResult(null); setLogs([]);
     try {
-      const run = await api.jobs.run({ projectPath: projectQuery.data.summary.path, job: "daily", force: true });
+      const run = await api.jobs.run({ projectPath, job: "daily", force: true });
       setActiveRun({ runId: run.runId, job: "daily" });
-      setForceRetryRunId(run.runId);
-      setLogs([{ runId: run.runId, projectPath: projectQuery.data.summary.path, job: "daily", pct: 0, step: "启动", level: "info", message: "每日同步强制重试已启动", at: new Date().toISOString() }]);
-      void queryClient.invalidateQueries({ queryKey: ["running-job", id] });
+      setForceRetryRun({ projectId, runId: run.runId });
+      setLogs([{ runId: run.runId, projectPath, job: "daily", pct: 0, step: "启动", level: "info", message: "每日同步强制重试已启动", at: new Date().toISOString() }]);
+      void queryClient.invalidateQueries({ queryKey: ["running-job", projectId] });
       toast.info("每日同步强制重试已启动，正在执行。");
     } catch (error) {
       toast.error("强制重试启动失败：" + apiErrorMessage(error, "请稍后重试"));
     } finally {
       setStartingJob(false);
       forceRetryRequestInFlight.current = false;
-      setForceRetryTargetId(null);
+      setForceRetryTarget(null);
     }
   };
 
@@ -403,7 +411,7 @@ export function RunsPage() {
               {feedDroppedSummary(run) && <div className="si-run-history-context"><span>{feedDroppedSummary(run)?.detail}</span></div>}
               {run.steps?.length ? <ol className="si-run-history-steps">{run.steps.map((step, index) => <li key={`${step.key}-${index}`} className={`is-${step.status}`}><span className="si-run-step-number">{index + 1}</span><div><strong>{stepLabel(step.key, index)}</strong>{step.message && <p>{step.message}</p>}</div><Chip tone={stepStatusTone(step.status)}>{stepStatusLabel(step.status)}</Chip></li>)}</ol> : <p className="si-run-history-empty">这条记录没有返回分步结果。</p>}
               {run.errors?.length ? <div className="si-run-history-errors"><strong>失败原因</strong>{run.errors.map((error, index) => <p key={index}>{error}</p>)}</div> : null}
-              {canForceRetry(run) && <Button size="small" disabled={Boolean(activeRun) || startingJob} onClick={() => setForceRetryTargetId(run.run_id)}>强制重试</Button>}
+              {canForceRetry(run) && <Button size="small" disabled={Boolean(activeRun) || startingJob} onClick={() => setForceRetryTarget({ projectId: id, runId: run.run_id })}>强制重试</Button>}
             </div>
           </details>)}
         </div> : <div className="si-run-history-empty-state"><strong>还没有运行记录</strong><span>手动执行或等待定时任务后，记录会显示在这里。</span></div>}
@@ -424,8 +432,8 @@ export function RunsPage() {
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
       <ConfirmDialog
-        open={Boolean(forceRetryTarget)}
-        onOpenChange={(open) => { if (!open && !forceRetryRequestInFlight.current) setForceRetryTargetId(null); }}
+        open={Boolean(forceRetryTargetRun)}
+        onOpenChange={(open) => { if (!open && !forceRetryRequestInFlight.current) setForceRetryTarget(null); }}
         title="确认强制重试？"
         description="本次将忽略商品消失比例保护，可能按项目现有配置将商品记为缺货或下架。只重试当前项目的每日同步，其他校验和锁定仍会执行。"
         cancelLabel="取消"
