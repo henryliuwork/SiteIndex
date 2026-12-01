@@ -21,6 +21,8 @@ export type SkuGroupingRule =
        * without that real parent, matching children remain ungrouped.
        */
       parent_source?: "derived" | "feed";
+      /** 可选不区分大小写；省略或 false 保持旧行为。 */
+      case_insensitive?: boolean;
     };
 
 export const SCHEMA_VERSION = "1.1" as const;
@@ -659,6 +661,8 @@ export interface RunLog {
   started_at: ISODateTime;
   finished_at: ISODateTime | null;
   status: "ok" | "partial" | "failed" | "skipped";
+  /** 可选任务退出码；旧历史记录可省略。 */
+  exit_code?: number;
   counts?: Record<string, number>;
   errors?: string[];
   steps?: RunLogStep[];
