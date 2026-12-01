@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
-import type { AttentionItem, JobResult } from "@siteindex/shared";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { EXIT, type AttentionItem, type JobResult } from "@siteindex/shared";
 import { createMockApi } from "../mock";
 import { recentBlogCount } from "./overview/secondary-modules";
 import type { BlogPost } from "@siteindex/shared";
@@ -35,7 +35,11 @@ async function renderOverview(mockApi: ReturnType<typeof createMockApi>) {
   }));
   const [{ OverviewPage }, { ToastProvider }] = await Promise.all([import("./OverviewPage"), import("../components")]);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><OverviewPage /></MemoryRouter></QueryClientProvider></ToastProvider>);
+  function CurrentLocation() {
+    const location = useLocation();
+    return <output data-testid="current-location">{location.pathname}{location.search}{location.hash}</output>;
+  }
+  render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><OverviewPage /><CurrentLocation /></MemoryRouter></QueryClientProvider></ToastProvider>);
   return queryClient;
 }
 
@@ -304,6 +308,23 @@ describe("OverviewPage 布局和操作", () => {
     expect(invalidateQueries).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["job-history", "demo"] }));
     expect(invalidateQueries).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["projects", "demo"], exact: true }));
     expect(invalidateQueries).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["projects"], exact: true }));
+  });
+
+  it("GUARD_ABORTED 提示可直达对应运行记录", async () => {
+    const mockApi = createMockApi();
+    mockApi.jobs.run = vi.fn(async () => ({ runId: "demo-overview-guarded-daily" }));
+    let finish: ((result: JobResult) => void) | undefined;
+    mockApi.jobs.onFinished = vi.fn((callback) => { finish = callback; return () => undefined; });
+    await renderOverview(mockApi);
+
+    fireEvent.click(await screen.findByRole("button", { name: "立即同步" }));
+    expect(await screen.findByText("正在启动每日同步…")).toBeTruthy();
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    finish?.({ runId: "demo-overview-guarded-daily", job: "daily", status: "failed", exitCode: EXIT.GUARD_ABORTED, summary: "商品消失比例保护已拦截本次同步" });
+
+    expect(await screen.findByText("每日同步被商品消失比例保护拦截")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "查看运行记录" }));
+    expect(screen.getByTestId("current-location").textContent).toBe("/p/demo/runs?run=demo-overview-guarded-daily");
   });
 });
 
