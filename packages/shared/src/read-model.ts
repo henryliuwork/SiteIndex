@@ -126,3 +126,22 @@ export interface ProjectTodosResult {
 export type UpdateTodoManualInput =
   | { dedupe_key: string; status: TodoManualStatus; note?: string | null }
   | { dedupe_key: string; status?: never; note: string | null };
+
+export type TodoRuleModule = "products" | "seo" | "blog" | "edm" | "runs" | "custom";
+
+/** A built-in or user-defined todo detection rule shown in the Todo rule configuration drawer. */
+export interface TodoRuleConfigItem {
+  id: string;
+  name: string;
+  module: TodoRuleModule;
+  description?: string;
+  severity: Severity;
+  builtin: boolean;
+  enabled: boolean;
+}
+
+/** Payload persisted to project todoRules JSON. Built-in rules can be toggled; custom rules can be created/edited/deleted. */
+export interface SaveTodoRulesInput {
+  disabled_builtin_ids: string[];
+  custom_rules: Omit<TodoRuleConfigItem, "builtin">[];
+}

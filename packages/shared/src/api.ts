@@ -44,11 +44,13 @@ import type { ProjectPaths } from "./paths";
 import type { JobProgress, JobRequest, JobResult, SchedulableJob } from "./jobs";
 import type {
   ProjectTodosResult,
+  SaveTodoRulesInput,
   ScenarioAnomaly,
   ScenarioDataQuality,
   ScenarioQueryResult,
   TodoManualHistoryEntry,
   TodoManualState,
+  TodoRuleConfigItem,
   UpdateTodoManualInput,
 } from "./read-model";
 
@@ -602,6 +604,8 @@ export interface EdmCommandInput {
   theme: string;
   count: number;
   promo_code?: string;
+  /** Optional target SKUs selected or filtered in the EDM page. */
+  skus?: string[];
 }
 
 /** Deterministic product-data filters for the EDM candidate pool; no AI ranking or external lookup is implied. */
@@ -867,6 +871,10 @@ export interface SiteIndexApi {
     update(id: ProjectId, input: UpdateTodoManualInput): Promise<TodoManualState>;
     /** Returns append-only manual and rule-reopen events for one stable dedupe key. */
     history(id: ProjectId, dedupeKey: string): Promise<TodoManualHistoryEntry[]>;
+    /** Returns built-in and custom todo detection rules for the project. */
+    listRules?(id: ProjectId): Promise<TodoRuleConfigItem[]>;
+    /** Persists built-in rule toggles and user-defined custom rules for the project. */
+    saveRules?(id: ProjectId, input: SaveTodoRulesInput): Promise<TodoRuleConfigItem[]>;
   };
   projects: {
     list(): Promise<ProjectSummary[]>;
