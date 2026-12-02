@@ -28,6 +28,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @siteindex/ui mock:build
       - run: pnpm test -- --shard=${{ matrix.shard }}/2
 
   build:
