@@ -19,6 +19,8 @@ SiteIndex 是一个本地桌面软件（Windows 为主，兼容 macOS，下载�
 - **不要直接 push 到 `main`，不要合并自己的 PR**：提交 PR 后由审核者合并（WORKSTREAMS §3）
 - 每个 PR：Windows、macOS 两系统 CI 全部通过（本地通过不算）；不再要求 Ubuntu 开发与验收；改了依赖就同时提交 `pnpm-lock.yaml`；勾选任务清单；标题前缀 `[A]`/`[B]`/`[C]`/`[D]`/`[contract]`/`[docs]`
 - 每个 PR 基于最新 `main` 开分支，不要叠在自己未合并的分支上
+- **分支与 worktree 清理纪律**：不要随意新建 worktree 和 branch，仅按需新建；单个任务处理完毕并合并到 `main` 后，立即切回 `main`、快进同步并删除已合并的本地与远端任务分支（以及不再需要的 worktree 与临时验收/截图产物），避免过多遗留目录和分支占用磁盘空间
+- **分层验证效率**：开发迭代期优先跑受影响的单测文件（`pnpm test -- <file>`）与单包类型检查（`pnpm --filter <pkg> typecheck`），UI 调试时可按路由/视口定向跑 `ui:check`；提交 PR 前本地完整跑 1 次全量 `pnpm typecheck`、`pnpm test` 与不带过滤的全量 `pnpm --filter @siteindex/ui ui:check`，减少无效推送与 CI 往返
 - 小步提交，PR ≤ 600 行改动为宜；开工前 `git pull --rebase origin main`
 - **仓库公开**：禁止提交密钥、token、Webhook、真实客户或订单数据
 - 界面文案为中文；代码注释中文或英文均可

@@ -18,14 +18,14 @@ if (!hostApi) {
   }
 }
 
-export const api: SiteIndexApi = hostApi ?? mock!;
-export const isMockApi = Boolean(mock);
+const defaultApi: SiteIndexApi = hostApi ?? mock!;
+const defaultIsMockApi = Boolean(mock);
 export interface ApiErrorDetails {
   message: string;
   code?: string;
 }
 
-export const apiErrorDetails = (error: unknown): ApiErrorDetails | null => {
+const defaultApiErrorDetails = (error: unknown): ApiErrorDetails | null => {
   if (!isSiteIndexError(error) || typeof error.message !== "string") return null;
   return {
     message: error.message,
@@ -33,6 +33,47 @@ export const apiErrorDetails = (error: unknown): ApiErrorDetails | null => {
   };
 };
 
-export const apiErrorMessage = (error: unknown, fallback: string): string =>
+const defaultApiErrorMessage = (error: unknown, fallback: string): string =>
   apiErrorDetails(error)?.message ?? fallback;
+
+let activeApi: SiteIndexApi = defaultApi;
+export let isMockApi = defaultIsMockApi;
+export let apiErrorDetails = defaultApiErrorDetails;
+export let apiErrorMessage = defaultApiErrorMessage;
+
+export const api: SiteIndexApi = new Proxy({} as SiteIndexApi, {
+  get(_target, property, receiver) {
+    return Reflect.get(activeApi, property, receiver);
+  },
+  has(_target, property) {
+    return Reflect.has(activeApi, property);
+  },
+  ownKeys() {
+    return Reflect.ownKeys(activeApi);
+  },
+  getOwnPropertyDescriptor(_target, property) {
+    return Reflect.getOwnPropertyDescriptor(activeApi, property);
+  },
+});
+
+export interface TestApiOverrides {
+  api?: SiteIndexApi;
+  isMockApi?: boolean;
+  apiErrorDetails?: (error: unknown) => ApiErrorDetails | null;
+  apiErrorMessage?: (error: unknown, fallback: string) => string;
+}
+
+export function setTestApiOverrides(overrides: TestApiOverrides): void {
+  if (overrides.api !== undefined) activeApi = overrides.api;
+  if (overrides.isMockApi !== undefined) isMockApi = overrides.isMockApi;
+  if (overrides.apiErrorDetails !== undefined) apiErrorDetails = overrides.apiErrorDetails;
+  if (overrides.apiErrorMessage !== undefined) apiErrorMessage = overrides.apiErrorMessage;
+}
+
+export function resetTestApiOverrides(): void {
+  activeApi = defaultApi;
+  isMockApi = defaultIsMockApi;
+  apiErrorDetails = defaultApiErrorDetails;
+  apiErrorMessage = defaultApiErrorMessage;
+}
 if (typeof window !== "undefined" && !window.siteindex && mock) window.siteindex = mock;

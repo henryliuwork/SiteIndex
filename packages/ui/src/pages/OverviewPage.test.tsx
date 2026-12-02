@@ -4,7 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { EXIT, type AttentionItem, type JobResult } from "@siteindex/shared";
+import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
+import { OverviewPage } from "./OverviewPage";
+import { ToastProvider } from "../components";
 import { recentBlogCount } from "./overview/secondary-modules";
 import type { BlogPost } from "@siteindex/shared";
 
@@ -18,22 +21,20 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  vi.doUnmock("../api");
+  resetTestApiOverrides();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  vi.resetModules();
 });
 
 async function renderOverview(mockApi: ReturnType<typeof createMockApi>) {
-  vi.doMock("../api", () => ({
+  setTestApiOverrides({
     api: mockApi,
     apiErrorDetails: (error: unknown) => error instanceof Error ? { message: error.message } : null,
     apiErrorMessage: (error: unknown, fallback: string) =>
       typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
         ? error.message
         : fallback,
-  }));
-  const [{ OverviewPage }, { ToastProvider }] = await Promise.all([import("./OverviewPage"), import("../components")]);
+  });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   function CurrentLocation() {
     const location = useLocation();

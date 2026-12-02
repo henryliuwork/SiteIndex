@@ -15,3 +15,4 @@ __pycache__/
 .vscode/*
 !.vscode/extensions.json
 packages/cli/dist/
+*.tsbuildinfo

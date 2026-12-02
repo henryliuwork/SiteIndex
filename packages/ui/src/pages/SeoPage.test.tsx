@@ -3,7 +3,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
+import { SeoPage } from "./SeoPage";
+import { ToastProvider } from "../components/overlays";
+
+vi.mock("../components/table", () => ({
+  DataTable: ({ rows, columns, tableId, selectable, onSelectionChange, toolbar }: {
+    rows: Array<Record<string, unknown>>;
+    columns: Array<{ id?: string; accessorKey?: string; cell?: (context: never) => React.ReactNode }>;
+    tableId: string;
+    selectable?: boolean;
+    onSelectionChange?: (rows: Array<Record<string, unknown>>) => void;
+    toolbar?: React.ReactNode;
+  }) => <div aria-label={`${tableId} 数据表`} role="table">
+    {toolbar}
+    {rows.slice(0, 1).map((row, rowIndex) => <div role="row" key={`${tableId}-${rowIndex}`}>
+      {selectable && <input type="checkbox" aria-label={`选择第 ${rowIndex + 1} 行`} onChange={() => onSelectionChange?.([row])} />}
+      {columns.map((column, columnIndex) => <div role="cell" key={column.id ?? column.accessorKey ?? columnIndex}>
+        {column.cell ? column.cell({ row: { original: row, index: rowIndex } } as never) : String(row[column.accessorKey ?? ""] ?? "")}
+      </div>)}
+    </div>)}
+  </div>,
+}));
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -17,10 +39,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  vi.doUnmock("../api");
-  vi.doUnmock("../components/table");
+  resetTestApiOverrides();
   vi.restoreAllMocks();
-  vi.resetModules();
 });
 
 async function typeSearchAt100ms(input: HTMLInputElement, value: string) {
@@ -46,32 +66,13 @@ function SearchProbe() {
 
 async function renderSeoPage(mockApi: ReturnType<typeof createMockApi>, route = "/p/demo/seo", pageTable = false) {
   if (!pageTable) delete mockApi.seo.listPageRows;
-  vi.doMock("../api", () => ({
+  setTestApiOverrides({
     api: mockApi,
     apiErrorMessage: (error: unknown, fallback: string) =>
       typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
         ? error.message
         : fallback,
-  }));
-  vi.doMock("../components/table", () => ({
-    DataTable: ({ rows, columns, tableId, selectable, onSelectionChange, toolbar }: {
-      rows: Array<Record<string, unknown>>;
-      columns: Array<{ id?: string; accessorKey?: string; cell?: (context: never) => React.ReactNode }>;
-      tableId: string;
-      selectable?: boolean;
-      onSelectionChange?: (rows: Array<Record<string, unknown>>) => void;
-      toolbar?: React.ReactNode;
-    }) => <div aria-label={`${tableId} 数据表`} role="table">
-      {toolbar}
-      {rows.slice(0, 1).map((row, rowIndex) => <div role="row" key={`${tableId}-${rowIndex}`}>
-        {selectable && <input type="checkbox" aria-label={`选择第 ${rowIndex + 1} 行`} onChange={() => onSelectionChange?.([row])} />}
-        {columns.map((column, columnIndex) => <div role="cell" key={column.id ?? column.accessorKey ?? columnIndex}>
-          {column.cell ? column.cell({ row: { original: row, index: rowIndex } } as never) : String(row[column.accessorKey ?? ""] ?? "")}
-        </div>)}
-      </div>)}
-    </div>,
-  }));
-  const [{ SeoPage }, { ToastProvider }] = await Promise.all([import("./SeoPage"), import("../components/overlays")]);
+  });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
@@ -97,7 +98,7 @@ describe("SeoPage 问题处理", () => {
 
   it("待处理问题数列按高优先级问题数排序", async () => {
     const [{ DataTable }, { seoPageTableColumns }] = await Promise.all([
-      import("../components/table"),
+      vi.importActual<typeof import("../components/table")>("../components/table"),
       import("./seo/page-table"),
     ]);
     const page = await createMockApi().seo.listPageRows!("demo", { page: 1, pageSize: 50 });

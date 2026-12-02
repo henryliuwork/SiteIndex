@@ -4,7 +4,27 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import type { EdmSkuIndexExportResult, JobProgress, JobResult, RunLog, SiteIndexApi, SkuImageRow } from "@siteindex/shared";
+import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
+import { EdmPage } from "./EdmPage";
+import { ToastProvider } from "../components";
+import { resetEdmMediaJobMonitorForTest } from "./edm/media-job-monitor";
+import { resetEdmExportRetryStateForTest } from "./edm/export-retry-state";
+
+const pendingHandlersBox = vi.hoisted(() => ({
+  value: [] as string[],
+  defaults: [] as string[],
+}));
+
+vi.mock("@siteindex/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@siteindex/shared")>();
+  pendingHandlersBox.defaults = [...actual.PENDING_HANDLERS];
+  pendingHandlersBox.value.splice(0, pendingHandlersBox.value.length, ...actual.PENDING_HANDLERS);
+  return {
+    ...actual,
+    PENDING_HANDLERS: pendingHandlersBox.value,
+  };
+});
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -20,10 +40,11 @@ afterEach(() => {
   cleanup();
   window.localStorage.clear();
   window.history.replaceState(null, "", "/");
-  vi.doUnmock("../api");
-  vi.doUnmock("@siteindex/shared");
+  pendingHandlersBox.value.splice(0, pendingHandlersBox.value.length, ...pendingHandlersBox.defaults);
+  resetEdmMediaJobMonitorForTest();
+  resetEdmExportRetryStateForTest();
+  resetTestApiOverrides();
   vi.restoreAllMocks();
-  vi.resetModules();
 });
 
 function LocationProbe() {
@@ -115,10 +136,7 @@ async function renderEdmPage(groupingEnabled: boolean, mockMode = true, imageRow
   let activeProgressSubscriptions = 0;
   let activeFinishedSubscriptions = 0;
   if (mediaReady || options.exportReady || options.pendingHandlers !== undefined) {
-    vi.doMock("@siteindex/shared", async () => {
-      const actual = await vi.importActual<typeof import("@siteindex/shared")>("@siteindex/shared");
-      return { ...actual, PENDING_HANDLERS: options.pendingHandlers ?? [] };
-    });
+    pendingHandlersBox.value.splice(0, pendingHandlersBox.value.length, ...(options.pendingHandlers ?? []));
     if (mediaReady || options.exportReady) {
       mockApi.media = { prepare: mediaPrepare };
       mockApi.jobs.onProgress = (callback) => {
@@ -141,7 +159,7 @@ async function renderEdmPage(groupingEnabled: boolean, mockMode = true, imageRow
   }));
   mockApi.sku = { previewGrouping };
 
-  vi.doMock("../api", () => ({
+  setTestApiOverrides({
     api: mockApi,
     isMockApi: mockMode,
     apiErrorMessage: (error: unknown, fallback: string) =>
@@ -149,8 +167,7 @@ async function renderEdmPage(groupingEnabled: boolean, mockMode = true, imageRow
         ? error.message
         : fallback,
     apiErrorDetails: () => null,
-  }));
-  const [{ EdmPage }, { ToastProvider }] = await Promise.all([import("./EdmPage"), import("../components")]);
+  });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: options.queryStaleTime ?? 0 } } });
   render(
     <ToastProvider>

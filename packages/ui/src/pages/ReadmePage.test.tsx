@@ -3,12 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
+import { ReadmePage } from "./ReadmePage";
+import { ToastProvider } from "../components/overlays";
 
 afterEach(() => {
   cleanup();
-  vi.doUnmock("../api");
-  vi.resetModules();
+  resetTestApiOverrides();
 });
 
 describe("ReadmePage missing user sections", () => {
@@ -25,8 +27,7 @@ describe("ReadmePage missing user sections", () => {
       await saveBlocks(id, blocks);
       missing = false;
     });
-    vi.doMock("../api", () => ({ api: mockApi, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ ReadmePage }, { ToastProvider }] = await Promise.all([import("./ReadmePage"), import("../components/overlays")]);
+    setTestApiOverrides({ api: mockApi, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={queryClient}><ToastProvider><MemoryRouter initialEntries={["/p/demo/readme"]}>
       <Routes><Route path="/p/:id/readme" element={<ReadmePage />} /></Routes>

@@ -4,7 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import type { AppSettings, AppSettingsSnapshot } from "@siteindex/shared";
+import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
+import { AppSettingsPage } from "./AppSettingsPage";
+import { ToastProvider } from "../components/overlays";
 
 type CredentialState = "configured" | "not_configured" | "needs_reentry" | "unavailable";
 interface CredentialBridgeMock {
@@ -30,8 +33,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(window, "siteindexWindow");
-  vi.doUnmock("../api");
-  vi.resetModules();
+  resetTestApiOverrides();
 });
 
 async function renderSettings(options: { settings?: AppSettings; wordpress?: boolean; bridge?: CredentialBridgeInput | null } = {}) {
@@ -55,7 +57,7 @@ async function renderSettings(options: { settings?: AppSettings; wordpress?: boo
   if (options.bridge) {
     Object.defineProperty(window, "siteindexWindow", { configurable: true, value: { wordpressCredentials: options.bridge } });
   }
-  vi.doMock("../api", () => ({
+  setTestApiOverrides({
     api: mockApi,
     isMockApi: true,
     apiErrorMessage: (error: unknown, fallback: string) => typeof error === "object" && error !== null && "message" in error ? String(error.message) : fallback,
@@ -64,11 +66,7 @@ async function renderSettings(options: { settings?: AppSettings; wordpress?: boo
       const value = error as { message: string; code?: unknown };
       return { message: value.message, ...(typeof value.code === "string" ? { code: value.code } : {}) };
     },
-  }));
-  const [{ AppSettingsPage }, { ToastProvider }] = await Promise.all([
-    import("./AppSettingsPage"),
-    import("../components/overlays"),
-  ]);
+  });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>

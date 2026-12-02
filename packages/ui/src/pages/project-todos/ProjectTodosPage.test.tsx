@@ -4,7 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { ProjectTodosResult, SiteIndexApi } from "@siteindex/shared";
+import { resetTestApiOverrides, setTestApiOverrides } from "../../api";
 import { createMockApi } from "../../mock";
+import { ProjectTodosPage } from "../ProjectTodosPage";
+import { ToastProvider } from "../../components/overlays";
 
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
@@ -24,8 +27,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  vi.doUnmock("../../api");
-  vi.resetModules();
+  resetTestApiOverrides();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -34,16 +36,12 @@ async function renderTodos(configure?: (todos: NonNullable<SiteIndexApi["todos"]
   const mockApi = createMockApi();
   if (configure && mockApi.todos) configure(mockApi.todos);
   if (omitTodos) mockApi.todos = undefined;
-  vi.doMock("../../api", () => ({
+  setTestApiOverrides({
     api: mockApi,
     isMockApi: true,
     apiErrorMessage: (_error: unknown, fallback: string) => fallback,
     apiErrorDetails: (error: unknown) => error instanceof Error ? { message: error.message } : null,
-  }));
-  const [{ ProjectTodosPage }, { ToastProvider }] = await Promise.all([
-    import("../ProjectTodosPage"),
-    import("../../components/overlays"),
-  ]);
+  });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <ToastProvider>

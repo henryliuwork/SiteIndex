@@ -1,10 +1,47 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const scriptDirectory = dirname(fileURLToPath(import.meta.url));
+const scriptPath = fileURLToPath(import.meta.url);
+const scriptDirectory = dirname(scriptPath);
 const repositoryRoot = resolve(scriptDirectory, "../../..");
 const indexDirectory = resolve(repositoryRoot, "fixtures/expected/project/index");
+const outputPath = resolve(scriptDirectory, "../src/mock/data.json");
+const sourceRelativePaths = [
+  "catalog/skus.jsonl",
+  "views/products.jsonl",
+  "inventory/latest.jsonl",
+  "catalog/categories.json",
+  "inventory/events/2026-10.jsonl",
+  "catalog/pages.jsonl",
+  "content/blog_index.jsonl",
+  "content/keywords.jsonl",
+  "logs/runs.jsonl",
+] as const;
+
+const reportDirectory = resolve(indexDirectory, "reports/daily");
+const reportFiles = (await readdir(reportDirectory)).filter((name) => name.endsWith(".md")).sort();
+
+async function isOutputUpToDate(): Promise<boolean> {
+  if (process.env.SITEINDEX_FORCE_MOCK_BUILD === "1") return false;
+  try {
+    const outputStat = await stat(outputPath);
+    if (outputStat.size === 0) return false;
+    const inputPaths = [
+      scriptPath,
+      ...sourceRelativePaths.map((relativePath) => resolve(indexDirectory, relativePath)),
+      ...reportFiles.map((name) => resolve(reportDirectory, name)),
+    ];
+    const inputStats = await Promise.all(inputPaths.map((filePath) => stat(filePath)));
+    return inputStats.every((fileStat) => fileStat.mtimeMs <= outputStat.mtimeMs);
+  } catch {
+    return false;
+  }
+}
+
+if (await isOutputUpToDate()) {
+  process.exit(0);
+}
 
 async function readJson<T>(relativePath: string): Promise<T> {
   return JSON.parse(await readFile(resolve(indexDirectory, relativePath), "utf8")) as T;
@@ -14,9 +51,6 @@ async function readJsonl<T>(relativePath: string): Promise<T[]> {
   const source = await readFile(resolve(indexDirectory, relativePath), "utf8");
   return source.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line) as T);
 }
-
-const reportDirectory = resolve(indexDirectory, "reports/daily");
-const reportFiles = (await readdir(reportDirectory)).filter((name) => name.endsWith(".md")).sort();
 const generatedSkuCountPerProject = 10_000;
 const demoDomain = "demo-store.example.test";
 const demoBaseUrl = `https://${demoDomain}`;
@@ -150,5 +184,5 @@ if (mockData.skus.length === 0 || mockData.products.length === 0) {
   throw new Error("UI mock source data is empty; cannot build demo mock data.");
 }
 
-await writeFile(resolve(scriptDirectory, "../src/mock/data.json"), `${JSON.stringify(mockData, null, 2)}\n`, "utf8");
+await writeFile(outputPath, `${JSON.stringify(mockData, null, 2)}\n`, "utf8");
 console.log(`Built anonymized UI mock data (${mockData.skus.length} synthetic seed SKUs, ${generatedSkuCountPerProject.toLocaleString("en-US")} generated SKU slots per project).`);

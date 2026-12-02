@@ -4,23 +4,30 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { JobResult, SiteIndexApi } from "@siteindex/shared";
+import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
+import { NewProjectWizardPage } from "./NewProjectWizardPage";
+import { WizardDraftProvider } from "./wizard-state";
+import { ToastProvider } from "../components/overlays";
 
 const pendingWizardHandlers = [
   "workspace.check",
   "workspace.create",
 ];
 let removeTestFinishedListener: (() => void) | undefined;
+let pendingHandlersOverride: readonly string[] | undefined;
+
+vi.mock("./workspace-capabilities", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./workspace-capabilities")>();
+  return {
+    ...actual,
+    getWorkspaceCapabilities: (api: SiteIndexApi, isMockApi: boolean, pending?: readonly string[]) =>
+      actual.getWorkspaceCapabilities(api, isMockApi, pendingHandlersOverride ?? pending),
+  };
+});
 
 function mockWorkspaceCapabilities(pendingHandlers: readonly string[]) {
-  vi.doMock("./workspace-capabilities", async () => {
-    const actual = await vi.importActual<typeof import("./workspace-capabilities")>("./workspace-capabilities");
-    return {
-      ...actual,
-      getWorkspaceCapabilities: (api: SiteIndexApi, isMockApi: boolean) =>
-        actual.getWorkspaceCapabilities(api, isMockApi, pendingHandlers),
-    };
-  });
+  pendingHandlersOverride = pendingHandlers;
 }
 
 afterEach(() => {
@@ -28,9 +35,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   removeTestFinishedListener?.();
   removeTestFinishedListener = undefined;
-  vi.doUnmock("../api");
-  vi.doUnmock("./workspace-capabilities");
-  vi.resetModules();
+  pendingHandlersOverride = undefined;
+  resetTestApiOverrides();
 });
 
 function LocationProbe() {
@@ -43,10 +49,7 @@ describe("NewProjectWizardPage workspace step", () => {
     mockApi.workspace = undefined;
     const createProject = vi.spyOn(mockApi.projects, "create");
     const updateConfig = vi.spyOn(mockApi.projects, "updateConfig");
-    vi.doMock("../api", () => ({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ NewProjectWizardPage }, { WizardDraftProvider }, { ToastProvider }] = await Promise.all([
-      import("./NewProjectWizardPage"), import("./wizard-state"), import("../components/overlays"),
-    ]);
+    setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><WizardDraftProvider>
       <MemoryRouter initialEntries={["/new/url"]}><Routes><Route path="/new/*" element={<NewProjectWizardPage />} /></Routes><LocationProbe /></MemoryRouter>
@@ -89,10 +92,7 @@ describe("NewProjectWizardPage workspace step", () => {
   it("explains the supported no-Feed collection path in the Woo tooltip", async () => {
     const mockApi = createMockApi();
     mockApi.workspace = undefined;
-    vi.doMock("../api", () => ({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ NewProjectWizardPage }, { WizardDraftProvider }, { ToastProvider }] = await Promise.all([
-      import("./NewProjectWizardPage"), import("./wizard-state"), import("../components/overlays"),
-    ]);
+    setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><WizardDraftProvider>
       <MemoryRouter initialEntries={["/new/url"]}><Routes><Route path="/new/*" element={<NewProjectWizardPage />} /></Routes></MemoryRouter>
@@ -113,18 +113,15 @@ describe("NewProjectWizardPage workspace step", () => {
     const createProject = vi.spyOn(mockApi.projects, "create");
     const inspectFeed = vi.spyOn(mockApi.projects, "inspectFeed");
     const checkWorkspace = vi.spyOn(mockApi.workspace!, "check");
-    vi.doMock("../api", () => ({
+    setTestApiOverrides({
       api: mockApi,
       isMockApi: false,
       apiErrorMessage: (error: unknown, fallback: string) =>
         typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
           ? error.message
           : fallback,
-    }));
+    });
     mockWorkspaceCapabilities([]);
-    const [{ NewProjectWizardPage }, { WizardDraftProvider }, { ToastProvider }] = await Promise.all([
-      import("./NewProjectWizardPage"), import("./wizard-state"), import("../components/overlays"),
-    ]);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <ToastProvider>
@@ -182,10 +179,7 @@ describe("NewProjectWizardPage workspace step", () => {
     });
     const createProject = vi.spyOn(mockApi.projects, "create");
     const inspectFeed = vi.spyOn(mockApi.projects, "inspectFeed");
-    vi.doMock("../api", () => ({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ NewProjectWizardPage }, { WizardDraftProvider }, { ToastProvider }] = await Promise.all([
-      import("./NewProjectWizardPage"), import("./wizard-state"), import("../components/overlays"),
-    ]);
+    setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <ToastProvider>
@@ -242,10 +236,7 @@ describe("NewProjectWizardPage workspace step", () => {
   it("keeps the workspace step hidden when the optional API is absent", async () => {
     const mockApi = createMockApi();
     mockApi.workspace = undefined;
-    vi.doMock("../api", () => ({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ NewProjectWizardPage }, { WizardDraftProvider }, { ToastProvider }] = await Promise.all([
-      import("./NewProjectWizardPage"), import("./wizard-state"), import("../components/overlays"),
-    ]);
+    setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><WizardDraftProvider><MemoryRouter initialEntries={["/new/url"]}><Routes><Route path="/new/*" element={<NewProjectWizardPage />} /></Routes></MemoryRouter></WizardDraftProvider></QueryClientProvider></ToastProvider>);
 
@@ -266,11 +257,8 @@ describe("NewProjectWizardPage workspace step", () => {
   it("keeps a pending Desktop workspace stub unavailable and explains the limitation", async () => {
     const mockApi = createMockApi();
     mockApi.jobs.history = vi.fn(async () => []);
-    vi.doMock("../api", () => ({ api: mockApi, isMockApi: false, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
+    setTestApiOverrides({ api: mockApi, isMockApi: false, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     mockWorkspaceCapabilities(pendingWizardHandlers);
-    const [{ NewProjectWizardPage }, { WizardDraftProvider }, { ToastProvider }] = await Promise.all([
-      import("./NewProjectWizardPage"), import("./wizard-state"), import("../components/overlays"),
-    ]);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><WizardDraftProvider><MemoryRouter initialEntries={["/new/url"]}><Routes><Route path="/new/*" element={<NewProjectWizardPage />} /></Routes></MemoryRouter></WizardDraftProvider></QueryClientProvider></ToastProvider>);
 

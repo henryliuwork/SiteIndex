@@ -4,7 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { SiteConfig } from "@siteindex/shared";
+import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
+import { ProjectSettingsConfigPage } from "./ProjectSettingsConfigPage";
+import { ToastProvider } from "../components/overlays";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe(): void {} unobserve(): void {} disconnect(): void {} });
@@ -13,9 +16,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  vi.doUnmock("../api");
+  resetTestApiOverrides();
   vi.restoreAllMocks();
-  vi.resetModules();
 });
 
 function LocationProbe() {
@@ -58,16 +60,11 @@ async function renderSettings(initialEntry: string, omitGsc = false, initialGscP
     return result;
   });
   const validateFiles = vi.spyOn(mockApi.files, "validate");
-  vi.doMock("../api", () => ({
+  setTestApiOverrides({
     api: mockApi,
     isMockApi: true,
     apiErrorMessage: (error: unknown, fallback: string) => (error as { message?: string } | null)?.message ?? fallback,
-  }));
-
-  const [{ ProjectSettingsConfigPage }, { ToastProvider }] = await Promise.all([
-    import("./ProjectSettingsConfigPage"),
-    import("../components/overlays"),
-  ]);
+  });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
