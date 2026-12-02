@@ -143,6 +143,7 @@ import {
   replaceReadmeAutoBlocks,
   scanWorkspaceAssets,
 } from "../readme";
+import { readTodoRules, saveTodoRules } from "../todos/rules-store";
 
 export interface CoreServiceContext {
   resolveProject(id: ProjectId): string;
@@ -3037,9 +3038,32 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       }, { deviceId: ctx.deviceId, deviceName: ctx.deviceName, job: "edm-set-manual-image" });
     },
     buildCommand: async (id, input: EdmCommandInput) => {
+      const projectPath = resolve(id);
+      const snapshot = await load(projectPath);
+      const paths = await pathsForProject(projectPath);
       const quote = (value: string) => `"${value.replace(/"/g, '\\"')}"`;
-      const command = `siteindex edm render ${quote(id)} ${quote("<用户指定的活动目录>")}`;
-      return input.promo_code ? `${command} --promo-code ${quote(input.promo_code)}` : command;
+      const brandName = snapshot.config.brand.name || id;
+      const theme = input.theme.trim() || "当前 EDM 活动";
+      const requestedSkus = (input.skus ?? []).map((sku) => sku.trim()).filter(Boolean);
+      const fallbackSkus = snapshot.skuStock
+        .filter((row) => row.stock_status === "in_stock")
+        .slice(0, Math.max(1, Math.min(input.count || 12, 20)))
+        .map((row) => row.sku);
+      const targetSkus = requestedSkus.length ? requestedSkus : fallbackSkus;
+      const baseCmd = `siteindex edm render ${quote(id)} ${quote("<用户指定的活动目录>")}`;
+      const renderCmd = input.promo_code ? `${baseCmd} --promo-code ${quote(input.promo_code)}` : baseCmd;
+      const lines = [
+        `请使用 edm-builder 技能为「${brandName}」准备并生成 EDM 邮件：`,
+        `- 项目目录：${projectPath}`,
+        `- 活动主题：${theme}`,
+        `- 目标商品（${targetSkus.length || input.count} 个）：${targetSkus.length ? targetSkus.slice(0, 30).join(", ") : "按库存有货且可推广商品筛选"}`,
+      ];
+      if (input.promo_code) lines.push(`- 优惠码：${input.promo_code}`);
+      lines.push(
+        `- 参考数据：先阅读 ${paths.readme}、${paths.contextBrief}、${paths.skuMedia} 与 ${paths.designBrand}`,
+        `- 渲染命令：${renderCmd}`,
+      );
+      return lines.join("\n");
     },
   };
 
@@ -3092,6 +3116,20 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       markdown = replaceReadmeSection(markdown, "当前重点", blocks.focus);
       markdown = replaceReadmeSection(markdown, "工作规则与偏好", blocks.rules);
       await atomicWrite(readmePath, markdown);
+      const reread = await readFile(readmePath, "utf8");
+      const persisted = readmeUserBlocks(reread);
+      const expected = {
+        overview: blocks.overview.trim(),
+        focus: blocks.focus.trim(),
+        rules: blocks.rules.trim(),
+      };
+      if (
+        persisted.overview !== expected.overview ||
+        persisted.focus !== expected.focus ||
+        persisted.rules !== expected.rules
+      ) {
+        throw siteError("WRITE_FAILED", "README 用户区块写入后回读校验不一致，请检查 README.md 权限与内容。", readmePath);
+      }
       invalidate(projectPath);
     }),
     refresh: async (id) => withOperationError("readme.refresh", async (setProjectPath) => {
@@ -3275,18 +3313,28 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
             generated = null;
           }
 
+          const { disabledIds } = await readTodoRules(projectPath);
           const scan: TodoRuleScanSummary = generated?.scan ?? { status: "failed", evaluated_at: observedAt };
-          const findings = generated ? mergeTodoFindings(previous, generated.findings, scan) : previous;
+          const filteredGenerated = generated
+            ? generated.findings.filter((finding) => !disabledIds.has(finding.rule_id))
+            : null;
+          const findings = filteredGenerated ? mergeTodoFindings(previous, filteredGenerated, scan) : previous;
           if (generated && scan.status !== "not_run") await writeTodoFindings(projectPath, findings);
+          const visibleFindings = findings.filter((finding) => !disabledIds.has(finding.rule_id));
           const states = generated
             ? await reconcileTodoManualStates(projectPath, findings, scan)
             : await readTodoManualStates(projectPath);
-          return { items: projectTodoItems(findings, states), scan };
+          return { items: projectTodoItems(visibleFindings, states), scan };
         }, lockOptions);
       } catch (error) {
         if (isSiteIndexError(error) && (error.code === "LOCKED" || error.code === "PROJECT_CLOUD_SYNC_UNSUPPORTED")) {
-          const [findings, states] = await Promise.all([readTodoFindings(projectPath), readTodoManualStates(projectPath)]);
-          return { items: projectTodoItems(findings, states), scan: { status: "not_run", evaluated_at: null } };
+          const [findings, states, { disabledIds }] = await Promise.all([
+            readTodoFindings(projectPath),
+            readTodoManualStates(projectPath),
+            readTodoRules(projectPath),
+          ]);
+          const visibleFindings = findings.filter((finding) => !disabledIds.has(finding.rule_id));
+          return { items: projectTodoItems(visibleFindings, states), scan: { status: "not_run", evaluated_at: null } };
         }
         throw setError(error);
       }
@@ -3306,6 +3354,22 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       try { return await readTodoManualHistory(resolve(id), dedupeKey); }
       catch (error) { throw setError(error); }
     },
+    listRules: async (id) => withOperationError("todos.listRules", async (setProjectPath) => {
+      const projectPath = resolve(id);
+      setProjectPath(projectPath);
+      const { rules } = await readTodoRules(projectPath);
+      return rules;
+    }),
+    saveRules: async (id, input) => withOperationError("todos.saveRules", async (setProjectPath) => {
+      const projectPath = resolve(id);
+      setProjectPath(projectPath);
+      await assertProjectStorageLocal(projectPath);
+      return withLock(projectPath, async () => {
+        const rules = await saveTodoRules(projectPath, input);
+        invalidate(projectPath);
+        return rules;
+      }, { deviceId: ctx.deviceId, deviceName: ctx.deviceName, job: "todos-rules-save" });
+    }),
   };
 
   const validateProject = async (id: ProjectId, selectedPath?: string, trigger: ValidationReport["trigger"] = "manual"): Promise<ValidationReport> => {

@@ -204,6 +204,38 @@ export interface CreatedProject {
   config: SiteConfig;
 }
 
+export const PROJECT_ENV_TEMPLATE = [
+  "# 项目环境变量（API Key、Webhook 等私密配置，供本地 Agent 按需读取）",
+  "# 请勿将本文件提交到 Git 或公开分享；.gitignore 已默认忽略 .env",
+  "",
+  "# OPENAI_API_KEY=",
+  "# ANTHROPIC_API_KEY=",
+  "# GOOGLE_API_KEY=",
+  "# SITE_API_KEY=",
+  "",
+].join("\n");
+
+async function ensureProjectEnvAndGitignore(projectPath: string): Promise<void> {
+  const envPath = path.join(projectPath, ".env");
+  try {
+    await access(envPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    await atomicWrite(envPath, PROJECT_ENV_TEMPLATE);
+  }
+  const gitignorePath = path.join(projectPath, ".gitignore");
+  try {
+    const content = await readFile(gitignorePath, "utf8");
+    if (!/^\s*\.env\s*$/mu.test(content)) {
+      const suffix = content.endsWith("\n") || !content ? "" : "\n";
+      await atomicWrite(gitignorePath, `${content}${suffix}.env\n`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    await atomicWrite(gitignorePath, ".env\n*.key\n*.pem\n");
+  }
+}
+
 /** 按 DATA_SPEC 1.1 初始化项目目录，不覆盖已存在的项目文件。 */
 export async function createProjectFiles(
   input: CreateProjectInput,
@@ -253,6 +285,7 @@ export async function createProjectFiles(
     }
     const template = await templateDirectory(templatePath);
     await copyTemplate(template, projectPath, input, detected);
+    await ensureProjectEnvAndGitignore(projectPath);
     const config = createConfig(input, detected);
     await initializeProjectData(projectPath, config);
     await copySkills(template, projectPath);
