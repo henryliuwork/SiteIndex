@@ -47,6 +47,19 @@ function previewForSimpleRule(setting: SimpleSkuGroupingSetting): SkuGroupingPre
   const groupedChildren = setting.caseInsensitive ? [childOne, childTwo] : [childOne];
   const unmatchedCaseChild = setting.caseInsensitive ? [] : [childTwo];
 
+  if (setting.parentSource === "auto") {
+    const virtualParent = setting.kind === "letter-suffix" ? `DEMO124${setting.value}` : "DEMO124";
+    return {
+      parents: 2,
+      children: groupedChildren.length + 1,
+      unmatched: 1 + unmatchedCaseChild.length,
+      samples: [
+        { parent, children: groupedChildren },
+        { parent: virtualParent, children: [missingParentChild] },
+      ],
+    };
+  }
+
   if (setting.parentSource === "feed") return {
     parents: 1,
     children: groupedChildren.length,

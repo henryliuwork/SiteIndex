@@ -8,7 +8,7 @@ import { EXIT, type HistoryRange, type InventorySummary, type ListQuery, type Pr
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, FilterBar, FilterCheckbox, FilterField, FilterGroup, FilterPopover, formatDateTime, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, Select, SummaryLine, useToast, stockTone } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, FilterBar, FilterCheckbox, FilterField, FilterGroup, FilterPopover, formatDateTime, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, Select, SummaryLine, TableToolbar, useToast, stockTone } from "../components";
 import { formatInventoryDetailDuration, formatInventoryTableDuration, InventoryHistoryCell, InventoryRateCell } from "./inventory/table-cells";
 import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-settings-config/sku-grouping-preview";
 import { hasFeedlessProductCollection } from "./project-settings-config/product-source";
@@ -471,24 +471,33 @@ export function ProductsPage() {
       {productListQuery.isError && <ApiErrorNotice className="si-inventory-query-state" label="产品列表更新失败。" error={productListQuery.error} onRetry={() => void productListQuery.refetch()} />}
       {inventoryListQuery.isError && <ApiErrorNotice className="si-inventory-query-state" label="库存指标加载失败。" error={inventoryListQuery.error} onRetry={() => void inventoryListQuery.refetch()} />}
       {filteredStockMismatch && <Notice tone="warn" title="筛选结果暂不可显示">产品行与库存筛选结果不一致，请同步后重试。</Notice>}
+      <div className="si-products-summary-row">
+        {summaryQuery.isLoading ? <span className="si-products-summary-state" role="status">正在加载产品管理摘要…</span> : summaryQuery.isError || !summary ? <ApiErrorNotice label="产品管理摘要加载失败。" error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : summaryItems.length ? <>
+          <SummaryLine items={summaryItems} ariaLabel="产品管理摘要" />
+          {summaryItems.length < 4 && <span className="si-products-summary-state" role="status">历史数据不足，部分摘要指标暂不可用。</span>}
+        </> : <span className="si-products-summary-state" role="status">{!productManagement ? "当前运行环境未提供产品管理摘要。" : productManagement.as_of ? "历史数据不足，产品管理摘要暂不可用。" : "尚无产品管理业务日期，摘要暂不可用。"}</span>}
+      </div>
       {productListQuery.isLoading || inventoryListQuery.isLoading ? <div className="si-query-loading" role="status">正在加载产品与库存数据…</div> : <div className="si-products-table-frame">
         <DataTable tableId="products.merged" scopeId={id} rows={tableIsUpdating ? [] : tableRows} total={filteredStockMismatch ? 0 : sortedRows.length} columns={columns} query={query} onQueryChange={onTableQueryChange} onRowClick={(row) => { setSelectedRow(row); setDrawerSegment("overview"); }} getRowId={(row) => row.id} height="fill" rowHeight={52} emptyTitle={tableIsUpdating ? "正在更新产品与库存…" : filteredStockMismatch ? "产品与库存行尚未对齐" : "没有匹配的产品或 SKU"} emptyDescription={tableIsUpdating ? "" : filteredStockMismatch ? "请同步后重试；当前不展示不准确的筛选结果。" : query.filters?.watched_only ? "关注分类中没有符合当前筛选条件的 SKU。" : "请修改搜索文字或筛选条件。"}
-          toolbar={<div className="si-products-toolbar">
-            <div className="si-products-summary-inline">{summaryQuery.isLoading ? <span className="si-products-summary-state" role="status">正在加载产品管理摘要…</span> : summaryQuery.isError || !summary ? <ApiErrorNotice label="产品管理摘要加载失败。" error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : summaryItems.length ? <><SummaryLine items={summaryItems} ariaLabel="产品管理摘要" />
-              {summaryItems.length < 4 && <span className="si-products-summary-state" role="status">历史数据不足，部分摘要指标暂不可用。</span>}</> : <span className="si-products-summary-state" role="status">{!productManagement ? "当前运行环境未提供产品管理摘要。" : productManagement.as_of ? "历史数据不足，产品管理摘要暂不可用。" : "尚无产品管理业务日期，摘要暂不可用。"}</span>}</div>
-            <SearchInput value={query.search ?? ""} onSearch={onSearch} label="搜索产品与 SKU" placeholder="搜索 SKU、产品、变体、分类或标签" />
-            <FilterBar className="si-products-filter-conditions"><FilterPopover label="产品筛选" trigger={<Button icon={<Filter size={14} />}>筛选</Button>}>
-              <FilterGroup>
-                <FilterField label="库存状态"><Select value={query.filters?.status ?? "all"} onValueChange={(value) => onFilter("status", !value || value === "all" ? undefined : value as SkuStockFilters["status"])} options={stockOptions} /></FilterField>
-                <FilterField label="分类"><Select value={query.filters?.category ?? "all"} onValueChange={(value) => onFilter("category", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部分类" }, ...categoryOptions.map((value) => ({ value, label: value }))]} /></FilterField>
-                <FilterField label="价格变动"><Select value={query.filters?.price_changed_within?.toString() ?? "none"} onValueChange={(value) => onFilter("price_changed_within", value === "none" ? undefined : value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={priceOptions} /></FilterField>
-                <FilterField label="标签"><Select value={query.filters?.tag ?? "all"} onValueChange={(value) => onFilter("tag", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部标签" }, ...(tagsQuery.data ?? []).map((item) => ({ value: item.tag, label: item.tag }))]} /></FilterField>
-              </FilterGroup>
-              <FilterCheckbox label="仅关注分类" checked={Boolean(query.filters?.watched_only)} onCheckedChange={(checked) => onFilter("watched_only", checked || undefined)} />
-            </FilterPopover></FilterBar>
-            <div className="si-products-toolbar-right"><Segmented value={parentOnly ? "parent" : "child"} options={[{ value: "parent", label: "仅父 SKU" }, { value: "child", label: "显示子 SKU" }]} onChange={onViewChange} ariaLabel="SKU 展示模式" /><span className="si-products-result-count">显示 {tableRows.length} / {sortedRows.length} 条</span></div>
-            {tagsQuery.isError && <ApiErrorNotice label="标签筛选加载失败。" error={tagsQuery.error} onRetry={() => void tagsQuery.refetch()} />}
-          </div>}
+          toolbar={<TableToolbar className="si-products-toolbar"
+            left={<>
+              <SearchInput value={query.search ?? ""} onSearch={onSearch} label="搜索产品与 SKU" placeholder="搜索 SKU、产品、变体、分类或标签" />
+              <FilterBar className="si-products-filter-conditions"><FilterPopover label="产品筛选" trigger={<Button icon={<Filter size={14} />}>筛选</Button>}>
+                <FilterGroup>
+                  <FilterField label="库存状态"><Select value={query.filters?.status ?? "all"} onValueChange={(value) => onFilter("status", !value || value === "all" ? undefined : value as SkuStockFilters["status"])} options={stockOptions} /></FilterField>
+                  <FilterField label="分类"><Select value={query.filters?.category ?? "all"} onValueChange={(value) => onFilter("category", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部分类" }, ...categoryOptions.map((value) => ({ value, label: value }))]} /></FilterField>
+                  <FilterField label="价格变动"><Select value={query.filters?.price_changed_within?.toString() ?? "none"} onValueChange={(value) => onFilter("price_changed_within", value === "none" ? undefined : value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={priceOptions} /></FilterField>
+                  <FilterField label="标签"><Select value={query.filters?.tag ?? "all"} onValueChange={(value) => onFilter("tag", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部标签" }, ...(tagsQuery.data ?? []).map((item) => ({ value: item.tag, label: item.tag }))]} /></FilterField>
+                </FilterGroup>
+                <FilterCheckbox label="仅关注分类" checked={Boolean(query.filters?.watched_only)} onCheckedChange={(checked) => onFilter("watched_only", checked || undefined)} />
+              </FilterPopover></FilterBar>
+              {tagsQuery.isError && <ApiErrorNotice label="标签筛选加载失败。" error={tagsQuery.error} onRetry={() => void tagsQuery.refetch()} />}
+            </>}
+            right={<>
+              <Segmented value={parentOnly ? "parent" : "child"} options={[{ value: "parent", label: "仅父 SKU" }, { value: "child", label: "显示子 SKU" }]} onChange={onViewChange} ariaLabel="SKU 展示模式" />
+              <span className="si-table-result-count">显示 {tableRows.length} / {sortedRows.length} 条</span>
+            </>}
+          />}
         />
       </div>}
     </ProjectTabPanel>

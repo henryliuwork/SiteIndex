@@ -7,7 +7,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { EdmCommandInput, EdmSkuIndexExportResult, JobResult, ListQuery, MediaPrepareSkuResult, RunLog, SkuGroupingRule, SkuImageFilters, SkuImageRow, StockStatus } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, DetailPanel, Drawer, FilterBar, FilterCheckbox, FilterPill, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, stockTone, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, DetailPanel, Drawer, FilterBar, FilterCheckbox, FilterPill, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
 import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-settings-config/sku-grouping-preview";
 import { getEdmMediaCapability } from "./edm/media-capability";
 import { getEdmDiscountTierCapability, type EdmDiscountTierCapability } from "./edm/discount-tier-capability";
@@ -727,19 +727,20 @@ export function EdmPage() {
       query={query} onQueryChange={setQuery} onRowClick={setSelected} getRowId={(row) => row.sku} height="fill" rowHeight={48}
       selectable={isMockApi || mediaCapability.available} onSelectionChange={isMockApi || mediaCapability.available ? setSelectedRows : undefined}
       emptyTitle={listQuery.isFetching && !listQuery.data?.rows.length ? "正在更新 SKU 图片…" : "没有 SKU 图片记录"} emptyDescription={listQuery.isFetching ? "" : "检查产品目录与 Feed 图片地址。"}
-      toolbar={<div className="si-edm-toolbar">
-        <div className="si-edm-toolbar-left"><SearchInput value={query.search ?? ""} onSearch={setSearch} label="搜索 SKU 图片" placeholder="搜索 SKU、标题" />
+      toolbar={<TableToolbar className="si-edm-toolbar"
+        left={<>
+          <SearchInput value={query.search ?? ""} onSearch={setSearch} label="搜索 SKU 图片" placeholder="搜索 SKU、标题" />
           <FilterBar className="si-edm-filterbar">{viewOptions.map((item) => <FilterPill key={item.value} currentValue={currentView} value={item.value} onValueChange={(value) => setView(value || "all")}>{item.value === "none" && missingImageCount !== undefined ? `缺图 ${missingImageCount}` : item.label}</FilterPill>)}</FilterBar>
-        </div>
-        <div className="si-edm-toolbar-right">
+        </>}
+        right={<>
           {missingImageCount !== undefined && <div className="si-edm-summary">
             <span className="si-edm-info-item"><span>首图</span><InfoTooltip label="首图选择规则" content="优先使用抓取首图；手动地址用于补充且不会被同步覆盖；两者都没有时显示缺图。" /></span>
             {(discountTiers.length === 0 || !discountTierCapability.available) && <span className="si-edm-info-item"><span>折扣</span><InfoTooltip label="折扣档位说明" content={discountTiers.length === 0 ? "当前项目未配置折扣档位；配置可选百分比后即可逐行选择。" : `折扣档位暂时只读。${discountTierCapability.message}`} /></span>}
           </div>}
           <FilterCheckbox label="仅展示父 SKU" checked={Boolean(query.filters?.parent_only && groupingEnabled)} onCheckedChange={onParentOnlyChange} />
-          <span className="si-content-total">显示 {listQuery.data?.rows.length ?? 0} / {listQuery.data?.total ?? 0} 条</span>
-        </div>
-      </div>}
+          <span className="si-table-result-count">显示 {listQuery.data?.rows.length ?? 0} / {listQuery.data?.total ?? 0} 条</span>
+        </>}
+      />}
     />
     </>}
     <DetailPanel open={Boolean(selected)} onClose={() => setSelected(null)} title={selected?.title ?? "SKU 图片详情"}>

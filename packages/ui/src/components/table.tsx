@@ -42,6 +42,21 @@ declare module "@tanstack/react-table" {
   }
 }
 
+export interface TableToolbarProps {
+  left?: ReactNode;
+  right?: ReactNode;
+  className?: string;
+}
+
+export function TableToolbar({ left, right, className }: TableToolbarProps) {
+  return (
+    <div className={className ? `si-table-toolbar-layout ${className}` : "si-table-toolbar-layout"}>
+      <div className="si-table-toolbar-left">{left}</div>
+      {right && <div className="si-table-toolbar-right">{right}</div>}
+    </div>
+  );
+}
+
 export interface DataTableProps<T, F = Record<string, unknown>> {
   tableId: string;
   scopeId?: string;

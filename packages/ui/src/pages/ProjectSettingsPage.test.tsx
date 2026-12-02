@@ -80,7 +80,7 @@ async function renderSettings(initialEntry: string, omitGsc = false, initialGscP
 }
 
 describe("项目设置单页区块", () => {
-  it("六组只显示当前分区，切组保留站点地图草稿且保存会解析仍聚焦的文本", async () => {
+  it("左侧悬停分组保留站点地图草稿且保存会解析仍聚焦的文本", async () => {
     const { updateConfig } = await renderSettings("/p/demo2/settings/config?section=crawl");
     const sitemap = await screen.findByRole("textbox", { name: "站点地图（每行一个地址）" }) as HTMLTextAreaElement;
     expect(sitemap.tagName).toBe("TEXTAREA");
@@ -88,12 +88,11 @@ describe("项目设置单页区块", () => {
     fireEvent.focus(sitemap);
     fireEvent.change(sitemap, { target: { value: "https://demo.example.test/sitemap-main.xml\n\nhttps://demo.example.test/sitemap-extra.xml\n" } });
 
-    fireEvent.click(screen.getByRole("tab", { name: "内容与营销" }));
+    fireEvent.click(screen.getByRole("button", { name: "内容与集成" }));
     const keywords = await screen.findByRole("textbox", { name: "核心关键词（每行一项）" }) as HTMLTextAreaElement;
-    expect(screen.queryByRole("textbox", { name: "站点地图（每行一个地址）" })).toBeNull();
     fireEvent.change(keywords, { target: { value: "demo search term" } });
 
-    fireEvent.click(screen.getByRole("tab", { name: "数据源与抓取" }));
+    fireEvent.click(screen.getByRole("button", { name: "数据源与抓取" }));
     const restoredSitemap = await screen.findByRole("textbox", { name: "站点地图（每行一个地址）" }) as HTMLTextAreaElement;
     expect(restoredSitemap.value).toBe("https://demo.example.test/sitemap-main.xml\n\nhttps://demo.example.test/sitemap-extra.xml\n");
     fireEvent.focus(restoredSitemap);
@@ -110,32 +109,25 @@ describe("项目设置单页区块", () => {
     expect(options?.dirty_paths).toEqual(expect.arrayContaining(["sitemaps", "seo.core_keywords"]));
   }, 20_000);
 
-  it("六个设置组复用 Tabs 的双向关联与键盘焦点", async () => {
+  it("五个左侧悬停设置分组使用单层按钮导航并定位对应区块", async () => {
     await renderSettings("/p/demo/settings/config");
-    await screen.findByRole("tablist", { name: "项目设置分组" });
+    const nav = await screen.findByRole("navigation", { name: "项目设置分组" });
+    expect(nav.querySelectorAll("button")).toHaveLength(5);
     const groups = [
-      ["基本与品牌", "config-group-panel-basic-brand"],
-      ["数据源与抓取", "config-group-panel-sources-crawl"],
-      ["产品与分类", "config-group-panel-products-categories"],
-      ["内容与营销", "config-group-panel-content-marketing"],
-      ["集成", "config-group-panel-integrations"],
-      ["本地文件", "config-group-panel-files"],
+      ["基本与品牌", "basic"],
+      ["数据源与抓取", "source"],
+      ["产品与分类", "sku-grouping"],
+      ["内容与集成", "seo"],
+      ["本地文件", "files"],
     ] as const;
 
-    for (const [label, panelId] of groups) {
-      const tab = screen.getByRole("tab", { name: label });
-      fireEvent.click(tab);
-      await waitFor(() => expect(tab.getAttribute("aria-selected")).toBe("true"));
-      expect(tab.getAttribute("aria-controls")).toBe(panelId);
-      expect(document.getElementById(panelId)?.getAttribute("aria-labelledby")).toBe(tab.id);
+    for (const [label, targetId] of groups) {
+      const button = screen.getByRole("button", { name: label });
+      fireEvent.click(button);
+      await waitFor(() => expect(button.getAttribute("aria-current")).toBe("location"));
+      expect(button.getAttribute("aria-controls")).toBe(targetId);
+      expect(document.getElementById(targetId)).toBeTruthy();
     }
-
-    const firstTab = screen.getByRole("tab", { name: "基本与品牌" });
-    fireEvent.click(firstTab);
-    fireEvent.keyDown(firstTab, { key: "ArrowRight" });
-    const nextTab = screen.getByRole("tab", { name: "数据源与抓取" });
-    await waitFor(() => expect(nextTab.getAttribute("aria-selected")).toBe("true"));
-    await waitFor(() => expect(document.activeElement).toBe(nextTab));
   }, 20_000);
 
   it("关键词草稿保留内部与末尾空格、回车和重复空行，失焦后保存为去重词组", async () => {
@@ -197,10 +189,10 @@ describe("项目设置单页区块", () => {
     fireEvent.change(editorMode, { target: { value: "simple" } });
     const kind = await screen.findByLabelText("分组方式") as HTMLSelectElement;
     expect((screen.getByLabelText("父 SKU 字母后缀") as HTMLInputElement).value).toBe("CP");
-    expect((screen.getByLabelText("父项来源") as HTMLSelectElement).value).toBe("feed");
+    expect((screen.getByLabelText("父项来源") as HTMLSelectElement).value).toBe("auto");
     expect((screen.getByLabelText("大小写不敏感") as HTMLInputElement).checked).toBe(true);
     await waitFor(() => expect(previewGrouping).toHaveBeenLastCalledWith("demo2", {
-      type: "regex", value: "^(.+CP)(.+)$", parent_source: "feed", case_insensitive: true,
+      type: "regex", value: "^(.+CP)(.+)$", parent_source: "auto", case_insensitive: true,
     }));
 
     fireEvent.change(kind, { target: { value: "separator" } });
@@ -249,10 +241,10 @@ describe("项目设置单页区块", () => {
   }, 20_000);
 
   it.each([
-    ["/p/demo/settings/categories", "categories", "分类设置", "产品与分类", 3],
-    ["/p/demo/settings/files", "files", "本地文件校验", "本地文件", 1],
-    ["/p/demo/settings/config?section=categories", "categories", "分类设置", "产品与分类", 3],
-  ] as const)("旧入口 %s 仍落到统一设置页的 %s 区块", async (entry, section, heading, group, sectionCount) => {
+    ["/p/demo/settings/categories", "categories", "分类设置", "产品与分类"],
+    ["/p/demo/settings/files", "files", "本地文件校验", "本地文件"],
+    ["/p/demo/settings/config?section=categories", "categories", "分类设置", "产品与分类"],
+  ] as const)("旧入口 %s 仍落到统一设置页的 %s 区块", async (entry, section, heading, group) => {
     await renderSettings(entry);
 
     expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
@@ -260,9 +252,8 @@ describe("项目设置单页区块", () => {
     expect(frame?.querySelector(".si-page-frame-header .si-project-header-single")).toBeTruthy();
     expect(frame?.querySelector(".si-page-frame-body .si-project-config-page .si-tab-panel")).toBeTruthy();
     expect(document.getElementById(section)).toBeTruthy();
-    expect(screen.getByRole("tablist", { name: "项目设置分组" }).querySelectorAll('[role="tab"]')).toHaveLength(6);
-    expect(screen.getByRole("tab", { name: group }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("navigation", { name: `${group}配置区块` }).querySelectorAll("button")).toHaveLength(sectionCount);
+    expect(screen.getByRole("navigation", { name: "项目设置分组" }).querySelectorAll("button")).toHaveLength(5);
+    expect(screen.getByRole("button", { name: group }).getAttribute("aria-current")).toBe("location");
     await waitFor(() => expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "start" }));
     expect(screen.getByTestId("location").textContent).toBe(entry);
   }, 20_000);
@@ -288,7 +279,7 @@ describe("项目设置单页区块", () => {
     const { mockApi, updateConfig, saveCategories, validateFiles } = await renderSettings("/p/demo/settings/config");
     const domain = await screen.findByLabelText("域名") as HTMLInputElement;
     fireEvent.change(domain, { target: { value: "saved.example.test" } });
-    fireEvent.click(screen.getByRole("tab", { name: "产品与分类" }));
+    fireEvent.click(screen.getByRole("button", { name: "产品与分类" }));
     fireEvent.change(screen.getByPlaceholderText("例如：户外灯具"), { target: { value: "自定义关注分类" } });
     fireEvent.change(screen.getByPlaceholderText("例如：outdoor-lights"), { target: { value: "demo-watched-category" } });
     fireEvent.change(screen.getByPlaceholderText("https://example.com/collections/lights"), { target: { value: "https://demo-store.example.test/collections/demo-watched-category" } });
@@ -308,10 +299,10 @@ describe("项目设置单页区块", () => {
     fireEvent.change(screen.getByPlaceholderText("https://example.com/collections/lights"), { target: { value: "https://demo-store.example.test/collections/unsaved-watched-category" } });
     fireEvent.click(screen.getByRole("button", { name: "添加关注分类" }));
 
-    fireEvent.click(screen.getByRole("tab", { name: "基本与品牌" }));
+    fireEvent.click(screen.getByRole("button", { name: "基本与品牌" }));
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "尚未保存的品牌草稿" } });
 
-    fireEvent.click(screen.getByRole("tab", { name: "产品与分类" }));
+    fireEvent.click(screen.getByRole("button", { name: "产品与分类" }));
     fireEvent.click(await screen.findByRole("button", { name: "保存并重新归类" }));
     await waitFor(() => expect(saveCategories).toHaveBeenCalledOnce());
     await waitFor(async () => expect((await mockApi.projects.get("demo")).config.categories.watched).toEqual(expect.arrayContaining([expect.objectContaining({ slug: "demo-watched-category" })])));
@@ -323,7 +314,7 @@ describe("项目设置单页区块", () => {
     expect(screen.getByText("未保存关注分类")).toBeTruthy();
     expect((screen.getByLabelText("一句话定位") as HTMLInputElement).value).toBe("尚未保存的品牌草稿");
 
-    fireEvent.click(screen.getByRole("tab", { name: "本地文件" }));
+    fireEvent.click(screen.getByRole("button", { name: "本地文件" }));
     fireEvent.click(await screen.findByRole("button", { name: "一键校验全部" }));
     await waitFor(() => expect(validateFiles).toHaveBeenCalledWith("demo"));
   }, 20_000);
@@ -332,7 +323,7 @@ describe("项目设置单页区块", () => {
     const { updateConfig } = await renderSettings("/p/demo/settings/config?section=integrations", true);
 
     expect(await screen.findByText("暂未开放")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "基本与品牌" }));
+    fireEvent.click(screen.getByRole("button", { name: "基本与品牌" }));
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "本地设置仍可使用" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
 
@@ -351,7 +342,7 @@ describe("项目设置单页区块", () => {
 
     expect(await screen.findByText("暂未开放")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Search Console 属性" })).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: "基本与品牌" }));
+    fireEvent.click(screen.getByRole("button", { name: "基本与品牌" }));
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "保留的未保存草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
 
@@ -369,7 +360,7 @@ describe("项目设置单页区块", () => {
     updateConfig.mockImplementation(async (_id, config) => config as SiteConfig);
 
     expect(await screen.findByText("暂未开放")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "基本与品牌" }));
+    fireEvent.click(screen.getByRole("button", { name: "基本与品牌" }));
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "清除后保留的草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
 

@@ -5,7 +5,7 @@ export const recommendedSkuGroupingPattern = "^(.+[A-Za-z])\\d{2}[A-Za-z]{0,3}$"
 export const cpParentSkuPattern = "^(.+CP).+$";
 
 export type SimpleSkuGroupingKind = "letter-suffix" | "separator";
-export type SimpleSkuParentSource = "feed" | "derived";
+export type SimpleSkuParentSource = "auto" | "feed" | "derived";
 export interface SimpleSkuGroupingSetting {
   kind: SimpleSkuGroupingKind;
   value: string;
@@ -19,8 +19,9 @@ export const simpleSkuGroupingKindOptions = [
 ] as const;
 
 export const simpleSkuParentSourceOptions = [
-  { value: "feed", label: "实际父 SKU（必须存在于 Feed）" },
+  { value: "auto", label: "自动（优先实际父 SKU，无则虚拟归组）" },
   { value: "derived", label: "虚拟父 SKU（由子 SKU 推导）" },
+  { value: "feed", label: "实际父 SKU（必须存在于 Feed）" },
 ] as const;
 
 function escapeRegexLiteral(value: string): string {
@@ -52,7 +53,7 @@ export function simpleSkuGroupingRuleForSetting(setting: SimpleSkuGroupingSettin
 }
 
 export function simpleSkuGroupingSettingForRule(rule: SkuGroupingRule): SimpleSkuGroupingSetting | null {
-  if (rule.type !== "regex" || (rule.parent_source !== "feed" && rule.parent_source !== "derived") || typeof rule.case_insensitive !== "boolean") return null;
+  if (rule.type !== "regex" || (rule.parent_source !== "auto" && rule.parent_source !== "feed" && rule.parent_source !== "derived") || typeof rule.case_insensitive !== "boolean") return null;
   const common = { parentSource: rule.parent_source, caseInsensitive: rule.case_insensitive };
   const letterPrefix = "^(.+";
   const letterSuffix = ")(.+)$";

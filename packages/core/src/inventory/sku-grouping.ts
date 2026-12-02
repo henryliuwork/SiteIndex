@@ -30,7 +30,7 @@ export class SkuGroupingRuleError extends Error {
 
 type NormalizedRule =
   | { type: "suffix" | "separator"; value: string }
-  | { type: "regex"; value: string; expression: RegExp; parentSource: "derived" | "feed"; caseInsensitive: boolean };
+  | { type: "regex"; value: string; expression: RegExp; parentSource: "derived" | "feed" | "auto"; caseInsensitive: boolean };
 
 function normalizeRule(input: unknown): NormalizedRule {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
@@ -44,8 +44,8 @@ function normalizeRule(input: unknown): NormalizedRule {
     throw new SkuGroupingRuleError("规则值不能为空。");
   }
   if (candidate.type !== "regex") return { type: candidate.type, value: candidate.value };
-  if (candidate.parent_source !== undefined && candidate.parent_source !== "derived" && candidate.parent_source !== "feed") {
-    throw new SkuGroupingRuleError("父 SKU 来源必须是 derived 或 feed。");
+  if (candidate.parent_source !== undefined && candidate.parent_source !== "derived" && candidate.parent_source !== "feed" && candidate.parent_source !== "auto") {
+    throw new SkuGroupingRuleError("父 SKU 来源必须是 auto、derived 或 feed。");
   }
   if (candidate.case_insensitive !== undefined && typeof candidate.case_insensitive !== "boolean") {
     throw new SkuGroupingRuleError("case_insensitive 必须是布尔值。");
@@ -109,18 +109,26 @@ export function groupSkuIds(skus: readonly string[], inputRule: SkuGroupingRule)
     candidates.set(key, group);
   }
 
-  const feedParents = rule.type === "regex" && rule.parentSource === "feed";
+  const parentSource = rule.type === "regex" ? rule.parentSource : "derived";
   const groups: SkuGroup[] = [];
   const collisions: SkuGroup[] = [];
   for (const [key, candidate] of candidates) {
     const children = [...candidate.children].sort(compareKeys);
     const derivedParents = [...candidate.parents].sort(compareKeys);
     const matchingFeedParents = feedSkusByKey.get(key) ?? [];
-    if (feedParents) {
+    if (parentSource === "feed") {
       if (matchingFeedParents.length === 1) {
         groups.push({ parent: matchingFeedParents[0]!, children });
       } else if (matchingFeedParents.length > 1) {
         for (const parent of matchingFeedParents) collisions.push({ parent, children });
+      }
+    } else if (parentSource === "auto") {
+      if (matchingFeedParents.length === 1) {
+        groups.push({ parent: matchingFeedParents[0]!, children });
+      } else if (matchingFeedParents.length > 1) {
+        for (const parent of matchingFeedParents) collisions.push({ parent, children });
+      } else {
+        groups.push({ parent: derivedParents[0]!, children });
       }
     } else if (matchingFeedParents.length > 0) {
       for (const parent of matchingFeedParents) collisions.push({ parent, children });
