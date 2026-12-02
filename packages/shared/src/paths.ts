@@ -49,6 +49,8 @@ export const PATHS = {
   todoStates: "index/todos/manual-state.jsonl",
   /** Append-only manual review and rule-reopen history. */
   todoHistory: "index/todos/history.jsonl",
+  /** User-configurable todo rule enable/disable overrides and custom rule definitions. */
+  todoRules: "index/todos/rules.json",
 
   blogIndex: "index/content/blog_index.jsonl",
   keywords: "index/content/keywords.jsonl",
@@ -110,6 +112,7 @@ const WORKSPACE_PATHS: ProjectPaths = {
   todos: "_site-index/todos/findings.jsonl",
   todoStates: "_site-index/todos/manual-state.jsonl",
   todoHistory: "_site-index/todos/history.jsonl",
+  todoRules: "_site-index/todos/rules.json",
   blogIndex: "_site-index/content/blog_index.jsonl",
   keywords: "_site-index/content/keywords.jsonl",
   skuMedia: "_site-index/ledgers/sku_media.csv",

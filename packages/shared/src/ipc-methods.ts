@@ -19,6 +19,8 @@ export const API_INVOKE_METHODS = [
   "todos.list",
   "todos.update",
   "todos.history",
+  "todos.listRules",
+  "todos.saveRules",
   "projects.list",
   "projects.get",
   "projects.detect",
@@ -129,6 +131,8 @@ export const API_EVENT_METHODS = [
 ] as const;
 
 export const PENDING_HANDLERS: readonly string[] = [
+  "todos.listRules",
+  "todos.saveRules",
   "gsc.status",
   "gsc.connect",
   "gsc.disconnect",

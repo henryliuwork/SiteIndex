@@ -6,8 +6,9 @@ import { API_INVOKE_METHODS, PENDING_HANDLERS } from "../src/ipc-methods";
 import { CSV_HEADERS, pathsFor } from "../src/paths";
 
 describe("shared IPC method contract", () => {
-  it("keeps only the six GSC methods pending after the SEO page table handler is registered", () => {
+  it("tracks pending IPC handlers for unimplemented GSC and v0.9.3 todo rules methods", () => {
     expect(PENDING_HANDLERS).toEqual([
+      "todos.listRules", "todos.saveRules",
       "gsc.status", "gsc.connect", "gsc.disconnect", "gsc.listProperties", "gsc.selectProperty", "gsc.sync",
     ]);
   });
