@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { configGroupForSection, configSectionGroups, configSectionIds, isConfigSectionId, scrollToConfigSection } from "./section-navigation";
 
 describe("项目配置区块导航", () => {
-  it("接受配置页的十二个稳定区块 ID", () => {
-    expect(configSectionIds).toHaveLength(12);
+  it("接受配置页的十三个稳定区块 ID（含合并后的 README）", () => {
+    expect(configSectionIds).toHaveLength(13);
     expect(configSectionGroups).toHaveLength(5);
+    expect(configGroupForSection("readme")).toBe("basic-brand");
     expect(configGroupForSection("blog-recognition")).toBe("sources-crawl");
     expect(configGroupForSection("categories")).toBe("products-categories");
     expect(configGroupForSection("integrations")).toBe("content-integrations");
