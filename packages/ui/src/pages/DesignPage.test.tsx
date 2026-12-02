@@ -4,6 +4,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { DesignTokens, SiteIndexApi } from "@siteindex/shared";
+import { resetTestApiOverrides, setTestApiOverrides } from "../api";
+import { DesignPage } from "./DesignPage";
+import { ToastProvider } from "../components";
 
 const tokensFixture: DesignTokens = {
   extracted_at: "2026-11-10T10:00:00Z",
@@ -55,10 +58,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  vi.doUnmock("../api");
+  resetTestApiOverrides();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  vi.resetModules();
 });
 
 function createDesignApi(
@@ -80,14 +82,13 @@ function createDesignApi(
 }
 
 async function renderDesignPage(api: SiteIndexApi) {
-  vi.doMock("../api", () => ({
+  setTestApiOverrides({
     api,
     apiErrorMessage: (error: unknown, fallback: string) =>
       typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
         ? error.message
         : fallback,
-  }));
-  const [{ DesignPage }, { ToastProvider }] = await Promise.all([import("./DesignPage"), import("../components")]);
+  });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <ToastProvider>

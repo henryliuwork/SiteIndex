@@ -6,7 +6,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { EXIT, type JobResult, type RunLog } from "@siteindex/shared";
+import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
+import { RunsPage } from "./RunsPage";
+import { ToastProvider } from "../components";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class {
@@ -19,8 +22,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  vi.doUnmock("../api");
-  vi.resetModules();
+  resetTestApiOverrides();
 });
 
 async function renderRunsPage(history: RunLog[], initialPath = "/p/demo/runs", allowProjectSwitch = false) {
@@ -29,12 +31,11 @@ async function renderRunsPage(history: RunLog[], initialPath = "/p/demo/runs", a
   mockApi.projects.get = vi.fn(async (id) => ({ ...project, summary: { ...project.summary, id } }));
   mockApi.jobs.history = vi.fn(async () => history);
   mockApi.jobs.running = vi.fn(async () => null);
-  vi.doMock("../api", () => ({
+  setTestApiOverrides({
     api: mockApi,
     isMockApi: true,
     apiErrorMessage: (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback,
-  }));
-  const [{ RunsPage }, { ToastProvider }] = await Promise.all([import("./RunsPage"), import("../components")]);
+  });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
   function ProjectSwitchControl() {
     const navigate = useNavigate();
@@ -64,8 +65,7 @@ async function renderRunsPageWithLogState(status: "running" | "ok" | "failed") {
     if (status !== "running") queueMicrotask(() => callback({ runId: "demo-active-run", job: "daily", status, exitCode: status === "ok" ? 0 : 1, summary: status === "ok" ? "演示任务完成" : "演示任务失败" }));
     return () => {};
   });
-  vi.doMock("../api", () => ({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-  const [{ RunsPage }, { ToastProvider }] = await Promise.all([import("./RunsPage"), import("../components")]);
+  setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
   render(<ToastProvider><QueryClientProvider client={queryClient}>
     <MemoryRouter initialEntries={["/p/demo/runs"]}><Routes><Route path="/p/:id/runs" element={<RunsPage />} /></Routes></MemoryRouter>

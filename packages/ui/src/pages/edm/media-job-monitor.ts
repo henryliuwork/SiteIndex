@@ -245,4 +245,8 @@ export function createEdmMediaJobMonitor(): EdmMediaJobMonitor {
   };
 }
 
-export const edmMediaJobMonitor = createEdmMediaJobMonitor();
+export let edmMediaJobMonitor = createEdmMediaJobMonitor();
+
+export function resetEdmMediaJobMonitorForTest(): void {
+  edmMediaJobMonitor = createEdmMediaJobMonitor();
+}

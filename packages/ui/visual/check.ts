@@ -83,6 +83,23 @@ const viewports: Viewport[] = [
 const mockModeOverride = process.env.SITEINDEX_UI_CHECK_MOCK_MODE;
 const mockModeRoute = process.env.SITEINDEX_UI_CHECK_MOCK_ROUTE ?? "/p/demo/design";
 
+function parseFilterValues(flagName: string, envName: string): string[] {
+  const values: string[] = [];
+  const envValue = process.env[envName];
+  if (envValue) values.push(...envValue.split(","));
+  const args = process.argv.slice(2);
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === flagName && args[index + 1]) {
+      values.push(...args[index + 1]!.split(","));
+      index += 1;
+    } else if (arg?.startsWith(`${flagName}=`)) {
+      values.push(...arg.slice(flagName.length + 1).split(","));
+    }
+  }
+  return values.map((item) => item.trim()).filter(Boolean);
+}
+
 function asErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -914,6 +931,7 @@ async function main(): Promise<void> {
   await mkdir(shotsDir, { recursive: true });
   let server: ViteDevServer | undefined;
   let browser: Browser | undefined;
+  let selectedViewports = viewports;
   const reports: CheckReport[] = [];
   const allTimeWarnings = new Set<string>();
   const styleFindings = await scanUiStyles(path.join(uiRoot, "src"));
@@ -968,21 +986,36 @@ async function main(): Promise<void> {
     const unknownSpacingKeys = Object.keys(spacingBaseline.checks).filter((key) => !spacingKeys.has(key));
     if (unknownSpacingKeys.length) throw new Error(`间距基线包含已不存在的路由/视口：${unknownSpacingKeys.join("、")}`);
 
-    console.log(`ui:check: ${routes.length} routes × ${viewports.length} viewports; project=${projectId}`);
+    const routeFilters = parseFilterValues("--route", "SITEINDEX_UI_CHECK_ROUTES");
+    const viewportFilters = parseFilterValues("--viewport", "SITEINDEX_UI_CHECK_VIEWPORTS");
+    const selectedRoutes = routeFilters.length
+      ? routes.filter((route) => routeFilters.some((pattern) => route.name.includes(pattern) || route.path.includes(pattern)))
+      : routes;
+    selectedViewports = viewportFilters.length
+      ? viewports.filter((viewport) => viewportFilters.some((pattern) => viewportLabel(viewport).includes(pattern) || `${viewport.width}x${viewport.height}`.includes(pattern)))
+      : viewports;
+    if (!selectedRoutes.length) throw new Error(`未匹配到任何路由过滤条件：${routeFilters.join(", ")}`);
+    if (!selectedViewports.length) throw new Error(`未匹配到任何视口过滤条件：${viewportFilters.join(", ")}`);
+    if (routeFilters.length || viewportFilters.length) {
+      console.log(`ui:check filtered run (dev only): routes=${selectedRoutes.length}/${routes.length}, viewports=${selectedViewports.length}/${viewports.length}`);
+    }
+    console.log(`ui:check: ${selectedRoutes.length} routes × ${selectedViewports.length} viewports (parallel viewports); project=${projectId}`);
     if (mockModeOverride) console.log(`ui:check mock override: ${mockModeOverride} on ${mockModeRoute}`);
-    for (const viewport of viewports) {
-      const context = await browser.newContext({
+    const viewportReports = await Promise.all(selectedViewports.map(async (viewport) => {
+      const context = await browser!.newContext({
         viewport: { width: viewport.width, height: viewport.height },
         deviceScaleFactor: viewport.deviceScaleFactor,
       });
       const page = await context.newPage();
+      const localReports: RouteReport[] = [];
       let currentConsoleErrors: string[] | null = null;
       page.on("console", (message) => {
         if (message.type() === "error") currentConsoleErrors?.push(message.text());
       });
       page.on("pageerror", (error) => currentConsoleErrors?.push(error.message));
 
-      for (const route of routes) {
+      try {
+        for (const route of selectedRoutes) {
         const failures: CheckFailure[] = [];
         const consoleErrors: string[] = [];
         let heading: string | null = null;
@@ -1174,13 +1207,17 @@ async function main(): Promise<void> {
           failures.push(...await inspectProductVariantSku(page));
         }
         for (const error of consoleErrors) failures.push({ rule: "console-error", message: error });
-        reports.push({ route: route.path, routeName: route.name, viewport, heading, metrics, failures, consoleErrors, timeWarnings, sectionPageFindings, frameStatus, spacingFindings, spacingLegacyCount, spacingResolvedKeys });
+        localReports.push({ route: route.path, routeName: route.name, viewport, heading, metrics, failures, consoleErrors, timeWarnings, sectionPageFindings, frameStatus, spacingFindings, spacingLegacyCount, spacingResolvedKeys });
         const state = failures.length ? `FAIL ${failures.length}` : frameStatus === "legacy" ? "LEGACY FRAME" : "PASS";
         const terminalState = typeof metrics.dataSurfaceState === "string" ? ` (${metrics.dataSurfaceState})` : "";
         console.log(`[${state}] ${route.path} @ ${viewportLabel(viewport)}${terminalState}`);
+        }
+      } finally {
+        await context.close();
       }
-      await context.close();
-    }
+      return localReports;
+    }));
+    reports.push(...viewportReports.flat());
   } finally {
     await browser?.close();
     await server?.close();
@@ -1188,7 +1225,7 @@ async function main(): Promise<void> {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    viewportSet: viewports,
+    viewportSet: selectedViewports,
     routeCount: new Set(reports.map(({ routeName }) => routeName)).size,
     checkCount: reports.length,
     failureCount: reports.reduce((count, item) => count + item.failures.length, 0) + stylePolicy.introduced.length,

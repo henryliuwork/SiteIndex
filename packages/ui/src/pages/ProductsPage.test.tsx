@@ -4,7 +4,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { EXIT, type InventorySummary, type JobResult, type ListQuery, type ProductFilters, type ProductFull, type ProductView, type SkuStockFilters, type SkuStockView } from "@siteindex/shared";
+import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
+import { ToastProvider } from "../components";
+import { ProductsPage } from "./ProductsPage";
+import { route as inventoryRoute } from "./inventory/route";
 import { formatInStockVariants, matchesFilteredStockRows, mergeProductAndStockRows, productManagementSortValue } from "./products/merged-rows";
 import { sortRows } from "../components/utils";
 
@@ -21,10 +25,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  vi.doUnmock("../api");
+  resetTestApiOverrides();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  vi.resetModules();
 });
 
 function makeProduct(overrides: Partial<ProductView> & Pick<ProductView, "handle" | "title">): ProductView {
@@ -168,9 +171,7 @@ async function renderProductsPage(options: {
     return { rows, total: rows.length };
   });
   if (options.detail) mockApi.products.get = vi.fn(async () => options.detail!);
-  vi.doMock("../api", () => ({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback, apiErrorDetails: () => null }));
-  const [{ ToastProvider }, { ProductsPage }] = await Promise.all([import("../components"), import("./ProductsPage")]);
-  const { route: inventoryRoute } = await import("./inventory/route");
+  setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback, apiErrorDetails: () => null });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   function CurrentLocation() {
     const location = useLocation();

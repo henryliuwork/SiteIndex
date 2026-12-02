@@ -4,14 +4,16 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import type { ProjectSummary, RunLog, ScheduleState, SiteIndexError } from "@siteindex/shared";
+import { resetTestApiOverrides, setTestApiOverrides } from "../../api";
 import { createMockApi } from "../../mock";
+import { SchedulesPage } from "../SchedulesPage";
+import { ToastProvider } from "../../components/overlays";
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  vi.doUnmock("../../api");
-  vi.resetModules();
+  resetTestApiOverrides();
 });
 
 beforeEach(() => {
@@ -83,14 +85,13 @@ async function renderSchedules(options: { failProjectList?: boolean; failSchedul
     finished_at: id === "cedar" ? "2026-10-22T03:01:00Z" : "2026-10-21T02:01:00Z",
   } satisfies RunLog]);
 
-  vi.doMock("../../api", () => ({
+  setTestApiOverrides({
     api: mockApi,
     apiErrorDetails: (error: unknown) => typeof error === "object" && error !== null && "message" in error
       ? { message: String(error.message), ...( "code" in error ? { code: String(error.code) } : {}) }
       : null,
     apiErrorMessage: (_error: unknown, fallback: string) => fallback,
-  }));
-  const [{ SchedulesPage }, { ToastProvider }] = await Promise.all([import("../SchedulesPage"), import("../../components/overlays")]);
+  });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><SchedulesPage /><LocationProbe /></MemoryRouter></QueryClientProvider></ToastProvider>);
   return { mockApi, projects, verifySpy, removeOrphanSpy, listSystemTasksSpy };

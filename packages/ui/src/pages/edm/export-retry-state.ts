@@ -156,3 +156,7 @@ export function resolveEdmExportAttempt(
     return false;
   }
 }
+
+export function resetEdmExportRetryStateForTest(): void {
+  inMemoryAttempts.clear();
+}

@@ -4,31 +4,36 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import type { ProjectDetail, ProjectSummary, SeoIssue, SiteIndexApi, SiteIndexError } from "@siteindex/shared";
+import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
+import { ProjectCenterPage } from "./ProjectCenterPage";
+import { ToastProvider } from "../components/overlays";
 
 const pendingEmptyWorkspaceHandlers = [
   "projects.createWorkspaceOnly",
   "workspace.check",
 ];
 const pendingImportHandlers = ["workspace.importCheck"];
+let pendingHandlersOverride: readonly string[] | undefined;
+
+vi.mock("./workspace-capabilities", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./workspace-capabilities")>();
+  return {
+    ...actual,
+    getWorkspaceCapabilities: (api: SiteIndexApi, isMockApi: boolean, pending?: readonly string[]) =>
+      actual.getWorkspaceCapabilities(api, isMockApi, pendingHandlersOverride ?? pending),
+  };
+});
 
 function mockWorkspaceCapabilities(pendingHandlers: readonly string[]) {
-  vi.doMock("./workspace-capabilities", async () => {
-    const actual = await vi.importActual<typeof import("./workspace-capabilities")>("./workspace-capabilities");
-    return {
-      ...actual,
-      getWorkspaceCapabilities: (api: SiteIndexApi, isMockApi: boolean) =>
-        actual.getWorkspaceCapabilities(api, isMockApi, pendingHandlers),
-    };
-  });
+  pendingHandlersOverride = pendingHandlers;
 }
 
 afterEach(() => {
   cleanup();
-  vi.doUnmock("../api");
-  vi.doUnmock("./workspace-capabilities");
+  pendingHandlersOverride = undefined;
+  resetTestApiOverrides();
   vi.unstubAllGlobals();
-  vi.resetModules();
 });
 
 function LocationProbe() {
@@ -81,15 +86,14 @@ describe("ProjectCenterPage add existing project flow", () => {
     mockApi.schedule.verify = verify;
     mockApi.jobs.history = vi.fn(async () => []);
 
-    vi.doMock("../api", () => ({
+    setTestApiOverrides({
       api: mockApi,
       isMockApi: true,
       apiErrorMessage: (error: unknown, fallback: string) =>
         typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
           ? error.message
           : fallback,
-    }));
-    const [{ ProjectCenterPage }, { ToastProvider }] = await Promise.all([import("./ProjectCenterPage"), import("../components/overlays")]);
+    });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <ToastProvider>
@@ -195,15 +199,14 @@ describe("ProjectCenterPage attention list", () => {
     mockApi.seo.setIssueStatus = setIssueStatus;
     if (options.withoutStatus) delete mockApi.seo.setIssueStatus;
 
-    vi.doMock("../api", () => ({
+    setTestApiOverrides({
       api: mockApi,
       isMockApi: true,
       apiErrorMessage: (error: unknown, fallback: string) =>
         typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
           ? error.message
           : fallback,
-    }));
-    const [{ ProjectCenterPage }, { ToastProvider }] = await Promise.all([import("./ProjectCenterPage"), import("../components/overlays")]);
+    });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(["seo", "summary", sourceProjects[0]!.id], await mockApi.seo.summary(sourceProjects[0]!.id));
     render(
@@ -301,16 +304,15 @@ describe("ProjectCenterPage create empty workspace flow", () => {
     const mockApi = createMockApi();
     mockApi.jobs.history = vi.fn(async () => []);
     const createWorkspaceOnly = vi.spyOn(mockApi.projects, "createWorkspaceOnly");
-    vi.doMock("../api", () => ({
+    setTestApiOverrides({
       api: mockApi,
       isMockApi: false,
       apiErrorMessage: (error: unknown, fallback: string) =>
         typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
           ? error.message
           : fallback,
-    }));
+    });
     mockWorkspaceCapabilities([]);
-    const [{ ProjectCenterPage }, { ToastProvider }] = await Promise.all([import("./ProjectCenterPage"), import("../components/overlays")]);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <ToastProvider>
@@ -346,8 +348,7 @@ describe("ProjectCenterPage create empty workspace flow", () => {
     const mockApi = createMockApi();
     delete mockApi.projects.createWorkspaceOnly;
     mockApi.jobs.history = vi.fn(async () => []);
-    vi.doMock("../api", () => ({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ ProjectCenterPage }, { ToastProvider }] = await Promise.all([import("./ProjectCenterPage"), import("../components/overlays")]);
+    setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><ProjectCenterPage /></MemoryRouter></QueryClientProvider></ToastProvider>);
 
@@ -358,9 +359,8 @@ describe("ProjectCenterPage create empty workspace flow", () => {
   it("hides a Desktop workspace stub while its handler is pending and explains why", async () => {
     const mockApi = createMockApi();
     mockApi.jobs.history = vi.fn(async () => []);
-    vi.doMock("../api", () => ({ api: mockApi, isMockApi: false, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
+    setTestApiOverrides({ api: mockApi, isMockApi: false, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     mockWorkspaceCapabilities(pendingEmptyWorkspaceHandlers);
-    const [{ ProjectCenterPage }, { ToastProvider }] = await Promise.all([import("./ProjectCenterPage"), import("../components/overlays")]);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><ProjectCenterPage /></MemoryRouter></QueryClientProvider></ToastProvider>);
 
@@ -381,15 +381,14 @@ describe("ProjectCenterPage workspace import check", () => {
     const importCheck = mockApi.workspace?.importCheck;
     if (!importCheck) throw new Error("workspace import-check mock is missing");
     const importCheckSpy = vi.spyOn(mockApi.workspace!, "importCheck");
-    vi.doMock("../api", () => ({
+    setTestApiOverrides({
       api: mockApi,
       isMockApi: true,
       apiErrorMessage: (error: unknown, fallback: string) =>
         typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
           ? error.message
           : fallback,
-    }));
-    const [{ ProjectCenterPage }, { ToastProvider }] = await Promise.all([import("./ProjectCenterPage"), import("../components/overlays")]);
+    });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><ProjectCenterPage /></MemoryRouter></QueryClientProvider></ToastProvider>);
 
@@ -474,9 +473,8 @@ describe("ProjectCenterPage workspace import check", () => {
     });
     const mockApi = createMockApi();
     mockApi.jobs.history = vi.fn(async () => []);
-    vi.doMock("../api", () => ({ api: mockApi, isMockApi: false, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
+    setTestApiOverrides({ api: mockApi, isMockApi: false, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     mockWorkspaceCapabilities(pendingImportHandlers);
-    const [{ ProjectCenterPage }, { ToastProvider }] = await Promise.all([import("./ProjectCenterPage"), import("../components/overlays")]);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><ProjectCenterPage /></MemoryRouter></QueryClientProvider></ToastProvider>);
 
@@ -498,15 +496,14 @@ describe("ProjectCenterPage workspace import check", () => {
     const importCheckSpy = vi.fn(importCheck);
     importCheckSpy.mockRejectedValueOnce({ code: "PROJECT_UNREADABLE", message: "无法读取工作区数据目录。" });
     mockApi.workspace!.importCheck = importCheckSpy;
-    vi.doMock("../api", () => ({
+    setTestApiOverrides({
       api: mockApi,
       isMockApi: true,
       apiErrorMessage: (error: unknown, fallback: string) =>
         typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
           ? error.message
           : fallback,
-    }));
-    const [{ ProjectCenterPage }, { ToastProvider }] = await Promise.all([import("./ProjectCenterPage"), import("../components/overlays")]);
+    });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><ProjectCenterPage /></MemoryRouter></QueryClientProvider></ToastProvider>);
 
@@ -528,8 +525,7 @@ describe("ProjectCenterPage workspace import check", () => {
     });
     const mockApi = createMockApi();
     mockApi.jobs.history = vi.fn(async () => []);
-    vi.doMock("../api", () => ({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ ProjectCenterPage }, { ToastProvider }] = await Promise.all([import("./ProjectCenterPage"), import("../components/overlays")]);
+    setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><ProjectCenterPage /></MemoryRouter></QueryClientProvider></ToastProvider>);
 
@@ -555,15 +551,14 @@ describe("ProjectCenterPage project removal", () => {
     const removeSpy = vi.fn(remove);
     mockApi.projects.remove = removeSpy;
     mockApi.jobs.history = vi.fn(async () => []);
-    vi.doMock("../api", () => ({
+    setTestApiOverrides({
       api: mockApi,
       isMockApi: true,
       apiErrorMessage: (error: unknown, fallback: string) =>
         typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
           ? error.message
           : fallback,
-    }));
-    const [{ ProjectCenterPage }, { ToastProvider }] = await Promise.all([import("./ProjectCenterPage"), import("../components/overlays")]);
+    });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><ProjectCenterPage /></MemoryRouter></QueryClientProvider></ToastProvider>);
 
@@ -588,15 +583,14 @@ describe("ProjectCenterPage project removal", () => {
     const mockApi = createMockApi();
     delete mockApi.projects.remove;
     mockApi.jobs.history = vi.fn(async () => []);
-    vi.doMock("../api", () => ({
+    setTestApiOverrides({
       api: mockApi,
       isMockApi: true,
       apiErrorMessage: (error: unknown, fallback: string) =>
         typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
           ? error.message
           : fallback,
-    }));
-    const [{ ProjectCenterPage }, { ToastProvider }] = await Promise.all([import("./ProjectCenterPage"), import("../components/overlays")]);
+    });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><ProjectCenterPage /></MemoryRouter></QueryClientProvider></ToastProvider>);
 
@@ -625,15 +619,14 @@ describe("ProjectCenterPage local-storage policy", () => {
     mockApi.projects.list = vi.fn(async () => sourceProjects.map((project) => project.id === "demo"
       ? { ...project, storage_location: "known_cloud_sync" as const, attention: 0, warnings: [], sync: { ...project.sync, state: "ok" as const, at: "2026-11-12T09:00:00.000Z", job: "daily" } }
       : project.id === "demo2" ? { ...project, storage_location: "known_cloud_sync" as const, attention: 1 } : project));
-    vi.doMock("../api", () => ({
+    setTestApiOverrides({
       api: mockApi,
       isMockApi: true,
       apiErrorMessage: (error: unknown, fallback: string) =>
         typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
           ? error.message
           : fallback,
-    }));
-    const [{ ProjectCenterPage }, { ToastProvider }] = await Promise.all([import("./ProjectCenterPage"), import("../components/overlays")]);
+    });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><ProjectCenterPage /></MemoryRouter></QueryClientProvider></ToastProvider>);
 
@@ -676,12 +669,11 @@ describe("ProjectCenterPage dialog keyboard focus", () => {
   it("returns focus to each dialog opener after Escape closes it", async () => {
     const mockApi = createMockApi();
     mockApi.jobs.history = vi.fn(async () => []);
-    vi.doMock("../api", () => ({
+    setTestApiOverrides({
       api: mockApi,
       isMockApi: true,
       apiErrorMessage: (_error: unknown, fallback: string) => fallback,
-    }));
-    const [{ ProjectCenterPage }, { ToastProvider }] = await Promise.all([import("./ProjectCenterPage"), import("../components/overlays")]);
+    });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><ProjectCenterPage /></MemoryRouter></QueryClientProvider></ToastProvider>);
 

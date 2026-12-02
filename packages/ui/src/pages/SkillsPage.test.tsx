@@ -3,19 +3,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
+import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
+import { SkillsPage } from "./SkillsPage";
+import { ToastProvider } from "../components/overlays";
 
 afterEach(() => {
   cleanup();
-  vi.doUnmock("../api");
-  vi.resetModules();
+  resetTestApiOverrides();
 });
 
 describe("SkillsPage skill catalog", () => {
   it("lists the manual image Skill and keeps media writes out of sku-media-enrich", async () => {
     const mockApi = createMockApi();
-    vi.doMock("../api", () => ({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ SkillsPage }, { ToastProvider }] = await Promise.all([import("./SkillsPage"), import("../components/overlays")]);
+    setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={queryClient}><ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
 
@@ -37,8 +38,7 @@ describe("SkillsPage skill catalog", () => {
   it("renders a top-level empty state when the Skills API returns no items", async () => {
     const mockApi = createMockApi();
     vi.spyOn(mockApi.skills, "list").mockResolvedValue([]);
-    vi.doMock("../api", () => ({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ SkillsPage }, { ToastProvider }] = await Promise.all([import("./SkillsPage"), import("../components/overlays")]);
+    setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { container } = render(<QueryClientProvider client={queryClient}><ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
 
@@ -51,15 +51,11 @@ describe("SkillsPage skill catalog", () => {
   it("labels retired edm-builder, retains its Agents directory copy, and offers no install action", async () => {
     const mockApi = createMockApi();
     const install = vi.spyOn(mockApi.skills, "install");
-    vi.doMock("../api", () => ({
+    setTestApiOverrides({
       api: mockApi,
       isMockApi: true,
       apiErrorMessage: (_error: unknown, fallback: string) => fallback,
-    }));
-    const [{ SkillsPage }, { ToastProvider }] = await Promise.all([
-      import("./SkillsPage"),
-      import("../components/overlays"),
-    ]);
+    });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
@@ -88,8 +84,7 @@ describe("SkillsPage skill catalog", () => {
   it("shows a newer local version without offering an overwrite action", async () => {
     const mockApi = createMockApi();
     const install = vi.spyOn(mockApi.skills, "install");
-    vi.doMock("../api", () => ({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ SkillsPage }, { ToastProvider }] = await Promise.all([import("./SkillsPage"), import("../components/overlays")]);
+    setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={queryClient}><ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
 

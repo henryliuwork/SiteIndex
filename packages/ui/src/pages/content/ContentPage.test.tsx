@@ -4,7 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { JobProgress, JobResult } from "@siteindex/shared";
+import { resetTestApiOverrides, setTestApiOverrides } from "../../api";
 import { createMockApi } from "../../mock";
+import { ContentPage } from "../ContentPage";
+import { ToastProvider } from "../../components";
 
 function SettingsRouteMarker() {
   const location = useLocation();
@@ -13,8 +16,7 @@ function SettingsRouteMarker() {
 
 afterEach(() => {
   cleanup();
-  vi.doUnmock("../../api");
-  vi.resetModules();
+  resetTestApiOverrides();
   vi.unstubAllGlobals();
 });
 
@@ -50,8 +52,7 @@ describe("ContentPage 博客重新抓取", () => {
       return originalListBlog(projectId, query);
     });
     mockApi.content.listBlog = listBlog;
-    vi.doMock("../../api", () => ({ api: mockApi, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ ContentPage }, { ToastProvider }] = await Promise.all([import("../ContentPage"), import("../../components")]);
+    setTestApiOverrides({ api: mockApi, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider>
       <MemoryRouter initialEntries={["/p/demo/content"]}><Routes><Route path="/p/:id/content" element={<ContentPage />} /></Routes></MemoryRouter>
     </ToastProvider></QueryClientProvider>);
@@ -76,8 +77,7 @@ describe("ContentPage 博客重新抓取", () => {
       ? new Promise<{ rows: never[]; total: number }>(() => {})
       : { rows: [], total: 0 });
     mockApi.content.listBlog = listBlog;
-    vi.doMock("../../api", () => ({ api: mockApi, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ ContentPage }, { ToastProvider }] = await Promise.all([import("../ContentPage"), import("../../components")]);
+    setTestApiOverrides({ api: mockApi, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider>
       <MemoryRouter initialEntries={["/p/demo/content"]}><Routes><Route path="/p/:id/content" element={<ContentPage />} /></Routes></MemoryRouter>
     </ToastProvider></QueryClientProvider>);
@@ -98,8 +98,7 @@ describe("ContentPage 博客重新抓取", () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     const mockApi = createMockApi();
     const listBlog = vi.spyOn(mockApi.content, "listBlog");
-    vi.doMock("../../api", () => ({ api: mockApi, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ ContentPage }, { ToastProvider }] = await Promise.all([import("../ContentPage"), import("../../components")]);
+    setTestApiOverrides({ api: mockApi, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={queryClient}><ToastProvider>
       <MemoryRouter initialEntries={["/p/demo/content?issue=no_schema"]}>
@@ -134,11 +133,10 @@ describe("ContentPage 博客重新抓取", () => {
     mockApi.jobs.onProgress = (callback) => { progressHandler = callback; return () => { progressHandler = undefined; }; };
     mockApi.jobs.onFinished = (callback) => { finishedHandler = callback; return () => { finishedHandler = undefined; }; };
 
-    vi.doMock("../../api", () => ({
+    setTestApiOverrides({
       api: mockApi,
       apiErrorMessage: (_error: unknown, fallback: string) => fallback,
-    }));
-    const [{ ContentPage }, { ToastProvider }] = await Promise.all([import("../ContentPage"), import("../../components")]);
+    });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();
 
@@ -213,8 +211,7 @@ describe("ContentPage DataTable 列契约", () => {
       return query.pageSize === 0 ? { rows: sorted, total: sorted.length } : { rows: sorted.slice(start, start + query.pageSize), total: sorted.length };
     });
     mockApi.content.listBlog = listBlog;
-    vi.doMock("../../api", () => ({ api: mockApi, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
-    const [{ ContentPage }, { ToastProvider }] = await Promise.all([import("../ContentPage"), import("../../components")]);
+    setTestApiOverrides({ api: mockApi, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider>
       <MemoryRouter initialEntries={["/p/demo/content"]}><Routes><Route path="/p/:id/content" element={<ContentPage />} /></Routes></MemoryRouter>
     </ToastProvider></QueryClientProvider>);
@@ -228,7 +225,7 @@ describe("ContentPage DataTable 列契约", () => {
 
   it("标题和关键词必显，只有当前结果整列缺值时才标记为空", async () => {
     const mockApi = createMockApi();
-    vi.doMock("../../api", () => ({ api: mockApi, apiErrorMessage: (_error: unknown, fallback: string) => fallback }));
+    setTestApiOverrides({ api: mockApi, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const { blogColumns, keywordColumns } = await import("../ContentPage");
     const blogResult = await mockApi.content.listBlog("demo", { page: 1, pageSize: 50 });
     const keywordResult = await mockApi.content.listKeywords("demo", { page: 1, pageSize: 50 });
