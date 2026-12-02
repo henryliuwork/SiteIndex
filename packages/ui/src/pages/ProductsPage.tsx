@@ -14,7 +14,7 @@ import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-s
 import { hasFeedlessProductCollection } from "./project-settings-config/product-source";
 import { CategoryPanel, GroupingPreview, historyRanges, requestInventorySummary, stockNames, TrendChart } from "./products/inventory-widgets";
 import { formatInStockVariants, formatProductPrice, matchesFilteredStockRows, matchesProductManagementSearch, mergeProductAndStockRows, productManagementSortValue, type ProductManagementRow } from "./products/merged-rows";
-import { ProductScenarioSection, productScenarioOptions, type ProductScenarioTab } from "./products/drawer/scenario-sections";
+import { ProductScenarioSection } from "./products/drawer/scenario-sections";
 
 const stockOptions = [
   { value: "all", label: "全部" }, { value: "in_stock", label: "有货" }, { value: "out_of_stock", label: "缺货" },
@@ -26,7 +26,7 @@ const priceOptions = [
 ] as const;
 type ProductManagementFilters = ProductFilters & Pick<SkuStockFilters, "status" | "watched_only" | "price_changed_within">;
 type ProductManagementQuery = ListQuery<ProductManagementFilters>;
-type DrawerSegment = "overview" | "variants" | "history" | ProductScenarioTab;
+type DrawerSegment = "overview" | "variants" | "history";
 type DrawerVariant = { sku: string; title: string; stock: SkuStockView | null; record: SkuRecord | null; variant: ProductVariantStock | null };
 type SummaryMetric = NonNullable<SkuStockFilters["summary_metric"]>;
 const summaryMetrics: readonly SummaryMetric[] = ["in_stock", "changed", "out_of_stock_7d", "fluctuating_30d"];
@@ -188,30 +188,57 @@ function ProductOverview({ detail, row, tags, isSaving, onAddTag, onCreateAndAdd
   </div>;
 }
 
-function HistoryContent({ row, variants, selectedSku, onSelectedSkuChange, loading, error, onRetry }: {
+function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuChange, defaultRange = 90, loading, error, onRetry }: {
+  projectId: string;
   row: ProductManagementRow;
   variants: DrawerVariant[];
   selectedSku: string;
   onSelectedSkuChange: (sku: string) => void;
+  defaultRange?: HistoryRange;
   loading: boolean;
   error: unknown;
   onRetry: () => void;
 }) {
-  const [range, setRange] = useState<HistoryRange>(30);
+  const [range, setRange] = useState<HistoryRange>(defaultRange);
+  useEffect(() => { setRange(defaultRange); }, [defaultRange, row.id]);
   const selectedVariant = variants.find((item) => item.sku === selectedSku);
   const pricePoints = selectedVariant?.stock?.price_history ?? [];
   const latestPriceDate = pricePoints.at(-1)?.date;
   const cutoff = range === "all" || !latestPriceDate ? null : Date.parse(latestPriceDate) - Number(range) * 86_400_000;
   const visiblePrices = pricePoints.filter((point) => cutoff === null || Date.parse(point.date) >= cutoff).map((point) => ({ date: point.date.slice(5), price: point.price }));
+  const inStockChildren = variants.filter((item) => (item.stock?.stock_status ?? item.variant?.stock_status) === "in_stock").length;
+  const outStockChildren = variants.filter((item) => (item.stock?.stock_status ?? item.variant?.stock_status) === "out_of_stock").length;
   return <div className="si-product-history">
-    {row.stock ? <section className="si-product-history-section"><h4>库存历史 · {row.sku ?? "产品"}</h4><div className="si-product-history-facts"><span>当前状态持续：{formatInventoryDetailDuration(row.stock)}</span><span>7 天在线率：{row.stock.online_rate_7d == null ? "—" : `${(row.stock.online_rate_7d * 100).toFixed(0)}%`}</span><span>30 天在线率：{row.stock.online_rate_30d == null ? "—" : `${(row.stock.online_rate_30d * 100).toFixed(0)}%`}</span><span>30 天状态变化：{row.stock.changes_30d} 次</span><span>最近变化：{row.stock.last_change ?? "无变化"}</span><span>最近变化日期：{row.stock.last_change_at ?? "—"}</span></div><InventoryHistoryCell row={row.stock} /></section> : <p className="si-muted">Core 尚未返回该 SKU 的库存历史。</p>}
     <section className="si-product-history-section">
-      <div className="si-stock-chart-heading"><h3>子 SKU 价格历史</h3><Select ariaLabel="价格历史 SKU" value={selectedSku} options={variants.map((item) => ({ value: item.sku, label: item.sku }))} onValueChange={onSelectedSkuChange} />
+      <div className="si-stock-chart-heading">
+        <h4>库存监控 · {row.sku ?? "产品"}</h4>
+        {variants.length > 1 && <span className="si-muted">子 SKU：{inStockChildren} 有货 / {outStockChildren} 缺货（共 {variants.length} 个）</span>}
+      </div>
+      {row.stock ? <>
+        <div className="si-product-history-facts">
+          <span>当前状态持续：{formatInventoryDetailDuration(row.stock)}</span>
+          <span>7 天在线率：{row.stock.online_rate_7d == null ? "—" : `${(row.stock.online_rate_7d * 100).toFixed(0)}%`}</span>
+          <span>30 天在线率：{row.stock.online_rate_30d == null ? "—" : `${(row.stock.online_rate_30d * 100).toFixed(0)}%`}</span>
+          <span>30 天状态变化：{row.stock.changes_30d} 次</span>
+          <span>最近变化：{row.stock.last_change ?? "无变化"}</span>
+          <span>最近变化日期：{row.stock.last_change_at ?? "—"}</span>
+        </div>
+        <InventoryHistoryCell row={row.stock} />
+      </> : <p className="si-muted">Core 尚未返回该 SKU 的库存历史。</p>}
+    </section>
+    <section className="si-product-history-section">
+      <div className="si-stock-chart-heading">
+        <h4>子 SKU 价格监控</h4>
+        <Select ariaLabel="价格历史 SKU" value={selectedSku} options={variants.map((item) => ({ value: item.sku, label: item.sku }))} onValueChange={onSelectedSkuChange} />
         <Select ariaLabel="价格历史范围" value={String(range)} onValueChange={(value) => setRange(value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={historyRanges.map((item) => ({ value: String(item.value), label: item.label }))} />
       </div>
-      {loading ? <p role="status">正在加载 SKU 历史…</p> : error ? <ApiErrorNotice label="SKU 历史加载失败。" error={error} onRetry={onRetry} /> : visiblePrices.length > 0 ? <div className="si-product-history-plot"><ResponsiveContainer width="100%" height="100%"><LineChart data={visiblePrices} margin={{ top: 6, right: 8, bottom: 0, left: 0 }}><CartesianGrid stroke="var(--color-line-soft)" vertical={false} /><XAxis dataKey="date" tick={{ fill: "var(--color-muted)", fontSize: "var(--fs-caption)" }} tickLine={false} axisLine={false} /><YAxis width={48} tick={{ fill: "var(--color-muted)", fontSize: "var(--fs-caption)" }} tickLine={false} axisLine={false} /><Tooltip formatter={(value) => [typeof value === "number" ? value.toFixed(2) : "—", "价格"]} /><Line type="monotone" dataKey="price" name="价格" stroke="var(--color-chart-feeders)" strokeWidth={2} dot={visiblePrices.length === 1 ? { r: 3 } : false} activeDot={{ r: 3 }} isAnimationActive={false} /></LineChart></ResponsiveContainer></div> : <p className="si-muted">所选 SKU 暂无价格历史。</p>}
-      {row.kind === "parent" && <p className="si-muted">父 SKU 没有独立价格历史；此处按所选子 SKU 显示，不推算父级价格趋势。</p>}
+      {loading ? <p role="status">正在加载 SKU 历史…</p> : error ? <ApiErrorNotice label="SKU 历史加载失败。" error={error} onRetry={onRetry} /> : visiblePrices.length > 0 ? <div className="si-product-history-plot"><ResponsiveContainer width="100%" height="100%"><LineChart data={visiblePrices} margin={{ top: 6, right: 8, bottom: 0, left: 0 }}><CartesianGrid stroke="var(--color-line-soft)" vertical={false} /><XAxis dataKey="date" tick={{ fill: "var(--color-muted)", fontSize: "var(--fs-caption)" }} tickLine={false} axisLine={false} /><YAxis width={48} tick={{ fill: "var(--color-muted)", fontSize: "var(--fs-caption)" }} tickLine={false} axisLine={false} /><Tooltip formatter={(value) => [typeof value === "number" ? value.toFixed(2) : "—", "价格"]} /><Line type="monotone" dataKey="price" name="价格" stroke="var(--color-chart-feeders)" strokeWidth={2} dot={visiblePrices.length === 1 ? { r: 3 } : false} activeDot={{ r: 3 }} isAnimationActive={false} /></LineChart></ResponsiveContainer></div> : <p className="si-muted">所选 SKU 在当前时间窗内暂无价格变动记录。</p>}
+      {row.kind === "parent" && <p className="si-muted">父 SKU 按所选子 SKU 展示真实价格曲线，不虚构合并均价。</p>}
     </section>
+    {row.sku && <section className="si-product-history-section">
+      <h4>近期价格与库存变更记录</h4>
+      <ProductScenarioSection id={projectId} sku={row.sku} tab="changes" />
+    </section>}
   </div>;
 }
 
@@ -330,7 +357,6 @@ export function ProductsPage() {
   const tableIsUpdating = Boolean((productListQuery.isFetching && productListQuery.data) || (inventoryListQuery.isFetching && inventoryListQuery.data));
   const categoryOptions = [...new Set(productRows.flatMap((row) => [...row.categories, row.category]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-CN"));
   const detail = detailQuery.data;
-  const scenarioOptions = productScenarioOptions(api.products, Boolean(isMockApi), selectedRow?.sku ?? null);
   const drawerVariants = useMemo(() => detail ? buildDrawerVariants(detail, detailStockQuery.data?.rows ?? []) : [], [detail, detailStockQuery.data?.rows]);
 
   useEffect(() => {
@@ -504,7 +530,7 @@ export function ProductsPage() {
 
     <Drawer open={Boolean(selectedRow)} onOpenChange={(open) => { if (!open) setSelectedRow(null); }} title={selectedRow?.product.title ?? "产品详情"} description={selectedRow?.sku ? `SKU ${selectedRow.sku}` : undefined} width="wide">
       {detailQuery.isLoading ? <div className="si-query-loading" role="status">正在加载产品详情…</div> : detailQuery.isError ? <ApiErrorNotice label="产品详情加载失败。" error={detailQuery.error} onRetry={() => void detailQuery.refetch()} /> : detail && selectedRow ? <>
-        <Segmented value={drawerSegment} options={[{ value: "overview", label: "概况" }, { value: "variants", label: "变体库存" }, { value: "history", label: "历史" }, ...scenarioOptions]} onChange={(value) => setDrawerSegment(value)} ariaLabel="产品详情分段" />
+        <Segmented value={drawerSegment} options={[{ value: "overview", label: "概况" }, { value: "variants", label: "变体库存" }, { value: "history", label: "价格与库存监控" }]} onChange={(value) => setDrawerSegment(value)} ariaLabel="产品详情分段" />
         {drawerSegment === "overview" && <ProductOverview detail={detail} row={selectedRow} tags={(tagsQuery.data ?? []).map((item) => item.tag)} isSaving={isSavingTags}
           onAddTag={(name) => void updateTags([...detail.product.tags, name])}
           onCreateAndAddTag={(name) => void createAndAddTag(name)}
@@ -514,8 +540,7 @@ export function ProductsPage() {
         {drawerSegment === "variants" && <section className="si-product-variant-section"><h4>变体库存 · {drawerVariants.length} 个</h4>
           {detail.variants === undefined ? <Notice tone="warn" title="当前运行环境未提供变体库存">请更新桌面应用后重试。</Notice> : drawerVariants.length ? <ProductVariantInventory variants={drawerVariants} /> : <p className="si-muted">暂无变体库存数据。</p>}
         </section>}
-        {drawerSegment === "history" && <HistoryContent row={selectedRow} variants={drawerVariants} selectedSku={selectedHistorySku || drawerVariants[0]?.sku || ""} onSelectedSkuChange={setSelectedHistorySku} loading={detailStockQuery.isLoading} error={detailStockQuery.error} onRetry={() => void detailStockQuery.refetch()} />}
-        {selectedRow.sku && (drawerSegment === "changes" || drawerSegment === "skuBrief" || drawerSegment === "groupFamily") && <ProductScenarioSection id={id} sku={selectedRow.sku} tab={drawerSegment} />}
+        {drawerSegment === "history" && <HistoryContent projectId={id} row={selectedRow} variants={drawerVariants} selectedSku={selectedHistorySku || drawerVariants[0]?.sku || ""} onSelectedSkuChange={setSelectedHistorySku} defaultRange={query.filters?.price_changed_within ?? 90} loading={detailStockQuery.isLoading} error={detailStockQuery.error} onRetry={() => void detailStockQuery.refetch()} />}
       </> : <div className="si-empty-state">没有找到该产品的详情。</div>}
     </Drawer>
 

@@ -1,4 +1,4 @@
-import type { ProjectTodosResult, SiteIndexApi, TodoManualHistoryEntry, TodoManualState, UpdateTodoManualInput } from "@siteindex/shared";
+import { SEO_RULE_LABELS, type ProjectTodosResult, type SaveTodoRulesInput, type SiteIndexApi, type TodoManualHistoryEntry, type TodoManualState, type TodoRuleConfigItem, type UpdateTodoManualInput } from "@siteindex/shared";
 import { clone } from "./context";
 
 const demoResult: ProjectTodosResult = {
@@ -91,9 +91,34 @@ export function createTodosMock(): NonNullable<SiteIndexApi["todos"]> {
   let state: ProjectTodosResult = clone(demoResult);
   const history = clone(demoHistory);
   let eventNumber = 0;
+  let rules: TodoRuleConfigItem[] = [
+    { id: "inventory.unknown_stock", name: "库存状态未知", module: "products", description: "在售 SKU 最新库存状态为未知时生成待办。", severity: "mid", builtin: true, enabled: true },
+    { id: "inventory.feed_anomaly", name: "Feed 缺席但页面仍有货", module: "products", description: "商品从 Feed 消失但页面仍显示有货时生成高优待办。", severity: "high", builtin: true, enabled: true },
+    { id: "inventory.sku_grouping_collision", name: "SKU 分组碰撞", module: "products", description: "推算出的父 SKU 与现有子 SKU 冲突时提醒核查分组规则。", severity: "mid", builtin: true, enabled: true },
+    ...Object.entries(SEO_RULE_LABELS).slice(0, 6).map(([rule, label]) => ({
+      id: `seo.issue.${rule}`,
+      name: `SEO：${label}`,
+      module: "seo" as const,
+      description: `当页面存在「${label}」问题时生成待办。`,
+      severity: "mid" as const,
+      builtin: true,
+      enabled: true,
+    })),
+    { id: "edm.promotable_missing_usable_image", name: "可推广商品缺少可用图片", module: "edm", description: "可参与 EDM 推广的有货商品缺少可用图片 URL 时生成待办。", severity: "mid", builtin: true, enabled: true },
+    { id: "sync.latest_run_failed", name: "同步任务失败", module: "runs", description: "最近一次每日或每周同步失败或部分失败时生成待办。", severity: "high", builtin: true, enabled: true },
+    { id: "sync.data_stale", name: "同步数据过期", module: "runs", description: "每日同步超过 36 小时或每周同步超过 14 天未成功时提醒。", severity: "mid", builtin: true, enabled: true },
+  ];
 
   return {
     list: async () => clone(state),
+    listRules: async () => clone(rules),
+    saveRules: async (_projectId, input: SaveTodoRulesInput) => {
+      const disabled = new Set(input.disabled_builtin_ids);
+      const builtins = rules.filter((rule) => rule.builtin).map((rule) => ({ ...rule, enabled: !disabled.has(rule.id) }));
+      const customs = input.custom_rules.map((rule) => ({ ...rule, builtin: false }));
+      rules = [...builtins, ...customs];
+      return clone(rules);
+    },
     update: async (_projectId, input: UpdateTodoManualInput) => {
       const index = state.items.findIndex(({ finding }) => finding.dedupe_key === input.dedupe_key);
       if (index < 0) throw new Error("演示待办不存在。");

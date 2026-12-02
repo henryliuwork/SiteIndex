@@ -106,7 +106,7 @@ justify-self: start; margin-top: var(--space-3);
 }
 
 @media (min-width: 1101px) {
-  .si-content-page .si-table-toolbar { min-height: var(--control-height); flex-wrap: nowrap; gap: var(--space-1); padding: 0 var(--space-2); }
+  .si-content-page .si-table-toolbar { min-height: var(--control-height); flex-wrap: nowrap; gap: var(--space-2); padding: var(--space-2) var(--space-3); }
   .si-content-page .si-table-toolbar-content { flex: 1 1 0; flex-wrap: nowrap; }
   .si-content-page .si-filter-bar-items, .si-content-page .si-content-toolbar { flex-wrap: nowrap; }
 }

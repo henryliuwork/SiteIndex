@@ -13,6 +13,7 @@ import { invalidateInventoryForCategoryChange } from "./project-settings-config/
 import { didBlogRecognitionConfigChange, markBlogRecognitionConfigUpdated } from "./content/blog-recognition";
 import { ProjectSettingsCategoriesPage } from "./ProjectSettingsCategoriesPage";
 import { ProjectSettingsFilesPage } from "./ProjectSettingsFilesPage";
+import { ReadmeEditorPanel } from "./ReadmePage";
 import { GscSettingsCard } from "./project-settings-config/gsc-settings-card";
 import "./project-settings-config/page.css";
 function TextField({ label, value, onChange, mono = false, placeholder, type = "text", hint }: {
@@ -371,7 +372,7 @@ export function ProjectSettingsConfigPage() {
         {configSectionGroups.map(({ id: groupId, label, sections }) => <button key={groupId} type="button" aria-controls={sections[0]![0]} aria-current={activeGroup === groupId ? "location" : undefined} className={activeGroup === groupId ? "active" : undefined} onClick={() => selectGroup(groupId)}>{label}</button>)}
       </nav>
       <div className="si-config-sections">
-        <section id="group-basic-brand" className="si-config-group-section">
+        {activeGroup === "basic-brand" && <section id="group-basic-brand" className="si-config-group-section">
         <ConfigCard id="basic" title="基本信息"><div className="si-config-grid si-config-grid-3">
           <TextField label="域名" value={draft.domain} mono onChange={(value) => patch("domain", value)} />
           <TextField label="网站地址" value={draft.base_url} mono onChange={(value) => patch("base_url", value)} />
@@ -388,9 +389,13 @@ export function ProjectSettingsConfigPage() {
           <TextField label="文案调性" value={draft.brand.voice ?? ""} onChange={(value) => patchBrand("voice", value)} />
           <TextField label="目标人群" value={draft.brand.audience ?? ""} onChange={(value) => patchBrand("audience", value)} />
         </div><TextAreaField label="核心卖点（每行一项）" value={lineDrafts?.usp ?? asLines(draft.brand.usp)} onChange={(value) => updateLineDraft("usp", value)} onBlur={() => commitLineDraft("usp")} rows={2} /></ConfigCard>
-        </section>
 
-        <section id="group-sources-crawl" className="si-config-group-section">
+        <section className="si-config-card" id="readme-card" aria-labelledby="readme-heading">
+          <ReadmeEditorPanel projectId={project.id} projectPath={project.path} embedded />
+        </section>
+        </section>}
+
+        {activeGroup === "sources-crawl" && <section id="group-sources-crawl" className="si-config-group-section">
 
         <ConfigCard id="source" title="数据源 · GMC feed"><div className="si-config-card-title"><p>Feed 地址（按顺序合并）</p><div className="si-config-feed-actions"><Button size="small" disabled={inspectingFeed} onClick={() => void inspectFeed()}>{inspectingFeed ? "检测中…" : "检测 Feed"}</Button><Button size="small" onClick={() => updateLineDraft("feed_url", (lineDrafts?.feed_url ?? asFeeds(draft.crawl.feed_url)) + "\n")}>+ 添加 feed</Button></div></div>
           <TextAreaField label="每行一个地址" value={lineDrafts?.feed_url ?? asFeeds(draft.crawl.feed_url)} onChange={(value) => updateLineDraft("feed_url", value)} onBlur={() => commitLineDraft("feed_url")} mono rows={3} />
@@ -423,9 +428,9 @@ export function ProjectSettingsConfigPage() {
             <TextAreaField label="博客 URL 前缀或规则（每行一条）" value={lineDrafts?.blog_url_patterns ?? asLines(draft.content?.blog_url_patterns)} onChange={(value) => updateLineDraft("blog_url_patterns", value)} onBlur={() => commitLineDraft("blog_url_patterns")} mono rows={3} />
           </div>
         </ConfigCard>
-        </section>
+        </section>}
 
-        <section id="group-products-categories" className="si-config-group-section">
+        {activeGroup === "products-categories" && <section id="group-products-categories" className="si-config-group-section">
 
         <ConfigCard id="sku-grouping" title="父子 SKU">
           <p className="si-config-help">虚拟父 SKU 的库存状态按子 SKU 聚合；明确选择 Feed 父 SKU 后，使用 Feed 中该父 SKU 自身的库存记录。规则只用于分组展示，不改写 Feed 中的原始 SKU。</p>
@@ -517,9 +522,9 @@ export function ProjectSettingsConfigPage() {
         </ConfigCard>
 
         <ProjectSettingsCategoriesPage embedded onConfigSaved={updateCategoryDraft} />
-        </section>
+        </section>}
 
-        <section id="group-content-integrations" className="si-config-group-section">
+        {activeGroup === "content-integrations" && <section id="group-content-integrations" className="si-config-group-section">
 
         <ConfigCard id="seo" title="SEO"><div className="si-config-grid si-config-grid-2">
           <TextAreaField label="核心关键词（每行一项）" value={lineDrafts?.core_keywords ?? asLines(draft.seo?.core_keywords)} onChange={(value) => updateLineDraft("core_keywords", value)} onBlur={() => commitLineDraft("core_keywords")} rows={3} />
@@ -543,11 +548,11 @@ export function ProjectSettingsConfigPage() {
         </div><GscSettingsCard /><div className="si-config-reserved-grid">{[
           ["销量数据", "Magento API / WordPress REST / MCP → index/sales/"], ["Mailchimp 报告", "收件、打开、点击、收入 → edm_campaigns"],
         ].map(([title, detail]) => <div className="si-config-reserved" key={title}><strong>{title}</strong><span>{detail}</span><Chip tone="neutral">预留 · 未连接</Chip></div>)}</div></ConfigCard>
-        </section>
+        </section>}
 
-        <section id="group-files" className="si-config-group-section">
+        {activeGroup === "files" && <section id="group-files" className="si-config-group-section">
         <ProjectSettingsFilesPage embedded />
-        </section>
+        </section>}
       </div>
     </div>
     </ProjectTabPanel>

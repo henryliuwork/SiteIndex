@@ -1,11 +1,11 @@
 export type ConfigGroupId = "basic-brand" | "sources-crawl" | "products-categories" | "content-integrations" | "files";
-export type ConfigSectionId = "basic" | "brand" | "source" | "crawl" | "blog-recognition" | "sku-grouping" | "watched-categories" | "categories" | "seo" | "edm" | "integrations" | "files";
+export type ConfigSectionId = "basic" | "brand" | "readme" | "source" | "crawl" | "blog-recognition" | "sku-grouping" | "watched-categories" | "categories" | "seo" | "edm" | "integrations" | "files";
 export type ConfigSectionLink = readonly [ConfigSectionId, string];
 
 type ConfigSectionGroup = { id: ConfigGroupId; label: string; sections: readonly ConfigSectionLink[] };
 
 export const configSectionGroups: readonly ConfigSectionGroup[] = [
-  { id: "basic-brand", label: "基本与品牌", sections: [["basic", "基本信息"], ["brand", "品牌"]] },
+  { id: "basic-brand", label: "基本与品牌", sections: [["basic", "基本信息"], ["brand", "品牌"], ["readme", "项目说明（README）"]] },
   { id: "sources-crawl", label: "数据源与抓取", sections: [["source", "数据源"], ["crawl", "抓取"], ["blog-recognition", "博客识别"]] },
   { id: "products-categories", label: "产品与分类", sections: [["sku-grouping", "父子 SKU"], ["watched-categories", "关注分类"], ["categories", "分类识别"]] },
   { id: "content-integrations", label: "内容与集成", sections: [["seo", "SEO"], ["edm", "EDM"], ["integrations", "集成与预留数据源"]] },

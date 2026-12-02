@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import type { ListQuery, PathKey, ProjectTodo, TodoManualHistoryEntry, TodoManualStatus, UpdateTodoManualInput } from "@siteindex/shared";
+import { SEO_RULE_LABELS, type ListQuery, type PathKey, type ProjectTodo, type SaveTodoRulesInput, type Severity, type TodoManualHistoryEntry, type TodoManualStatus, type TodoRuleConfigItem, type TodoRuleModule, type UpdateTodoManualInput } from "@siteindex/shared";
 import { useParams, useSearchParams } from "react-router-dom";
-import { AlertCircle, CheckCircle2, ClipboardList, Clock3, FileSearch, MinusCircle } from "lucide-react";
+import { AlertCircle, CheckCircle2, ClipboardList, Clock3, FileSearch, MinusCircle, Plus, Settings2, Trash2 } from "lucide-react";
 import { ApiErrorNotice, Button, Chip, DataTable, Drawer, EmptyState, FilterBar, formatDateTime, Input, Notice, PageFrame, PageHeader, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, useToast } from "../components";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
 import "./project-todos/page.css";
 
-type TodoQueryFilters = { status?: TodoManualStatus | "active" };
+type TodoQueryFilters = { status?: TodoManualStatus | "active"; module?: TodoRuleModule };
 type TodoUpdateSubmission =
   | { dedupe_key: string; field: "status"; input: Extract<UpdateTodoManualInput, { status: TodoManualStatus }> }
   | { dedupe_key: string; field: "note"; input: Extract<UpdateTodoManualInput, { note: string | null }> };
@@ -36,6 +36,52 @@ const severityLabels = { high: "高", mid: "中", low: "低" } as const;
 const severityTones = { high: "danger", mid: "warn", low: "neutral" } as const;
 const statusOrder: Record<TodoManualStatus, number> = { open: 0, in_progress: 1, pending_review: 2, done: 3, ignored: 4 };
 const severityOrder = { high: 0, mid: 1, low: 2 } as const;
+
+const moduleLabels: Record<TodoRuleModule, string> = {
+  products: "产品与库存",
+  seo: "SEO",
+  blog: "博客管理",
+  edm: "EDM",
+  runs: "抓取任务",
+  custom: "自定义",
+};
+
+const moduleOrder: readonly TodoRuleModule[] = ["products", "seo", "blog", "edm", "runs", "custom"];
+
+const fallbackRuleNames: Record<string, string> = {
+  "inventory.unknown_stock": "库存状态未知",
+  "inventory.feed_anomaly": "Feed 缺席但页面仍有货",
+  "inventory.sku_grouping_collision": "SKU 分组碰撞",
+  "inventory.stock-mismatch": "库存状态与 Feed 不一致",
+  "inventory.price-gap": "价格历史日期缺口",
+  catalog_gap: "产品目录缺口",
+  "edm.promotable_missing_usable_image": "可推广商品缺少可用图片",
+  "sync.latest_run_failed": "同步任务失败",
+  "sync.data_stale": "同步数据过期",
+  "seo.title-review": "SEO：页面标题复核",
+  "content.blog-schema": "博客：结构化数据核对",
+};
+
+function ruleDisplayName(ruleId: string, rulesById: ReadonlyMap<string, TodoRuleConfigItem>): string {
+  const configured = rulesById.get(ruleId)?.name;
+  if (configured) return configured;
+  if (ruleId.startsWith("seo.issue.")) {
+    const key = ruleId.slice("seo.issue.".length) as keyof typeof SEO_RULE_LABELS;
+    if (SEO_RULE_LABELS[key]) return `SEO：${SEO_RULE_LABELS[key]}`;
+  }
+  return fallbackRuleNames[ruleId] ?? ruleId;
+}
+
+function ruleModule(ruleId: string, rulesById: ReadonlyMap<string, TodoRuleConfigItem>): TodoRuleModule {
+  const configured = rulesById.get(ruleId)?.module;
+  if (configured) return configured;
+  if (ruleId.startsWith("seo.")) return "seo";
+  if (ruleId.startsWith("inventory.") || ruleId === "catalog_gap") return "products";
+  if (ruleId.startsWith("content.") || ruleId.startsWith("blog.")) return "blog";
+  if (ruleId.startsWith("edm.")) return "edm";
+  if (ruleId.startsWith("sync.") || ruleId.startsWith("runs.")) return "runs";
+  return "custom";
+}
 
 function todoSortValue(item: ProjectTodo, field: string): unknown {
   switch (field) {
@@ -88,13 +134,15 @@ function historyIcon(entry: TodoManualHistoryEntry) {
   return <AlertCircle size={16} aria-hidden="true" />;
 }
 
-function filterFinding(item: ProjectTodo, search: string, status: string): boolean {
+function filterFinding(item: ProjectTodo, search: string, status: string, moduleFilter: string, rulesById: ReadonlyMap<string, TodoRuleConfigItem>): boolean {
   if (status === "active" ? ["done", "ignored"].includes(item.state.status) : status && item.state.status !== status) return false;
+  if (moduleFilter && ruleModule(item.finding.rule_id, rulesById) !== moduleFilter) return false;
   if (!search) return true;
   const value = [
     item.finding.title,
     item.finding.detail,
     item.finding.rule_id,
+    ruleDisplayName(item.finding.rule_id, rulesById),
     item.finding.subject.kind,
     item.finding.subject.key,
     item.finding.subject.label,
@@ -114,10 +162,17 @@ export function ProjectTodosPage() {
   const [selectedTodo, setSelectedTodo] = useState<ProjectTodo | null>(null);
   const [draftStatus, setDraftStatus] = useState<TodoManualStatus>("open");
   const [draftNote, setDraftNote] = useState("");
+  const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
+  const [rulesDraft, setRulesDraft] = useState<TodoRuleConfigItem[]>([]);
+  const [newRuleName, setNewRuleName] = useState("");
+  const [newRuleModule, setNewRuleModule] = useState<TodoRuleModule>("products");
+  const [newRuleSeverity, setNewRuleSeverity] = useState<Severity>("mid");
+  const [newRuleDescription, setNewRuleDescription] = useState("");
   const todosApi = api.todos;
   const hasListApi = typeof todosApi?.list === "function";
   const hasUpdateApi = typeof todosApi?.update === "function";
   const hasHistoryApi = typeof todosApi?.history === "function";
+  const hasRulesApi = typeof todosApi?.listRules === "function" && typeof todosApi?.saveRules === "function";
   const queryClient = useQueryClient();
   const toast = useToast();
   const projectQuery = useQuery({ queryKey: projectQueryKeys.detail(id), queryFn: () => api.projects.get(id) });
@@ -127,6 +182,63 @@ export function ProjectTodosPage() {
     enabled: hasListApi,
     retry: false,
   });
+  const rulesQuery = useQuery({
+    queryKey: ["project-todo-rules", id],
+    queryFn: () => todosApi!.listRules!(id),
+    enabled: hasRulesApi,
+    retry: false,
+  });
+  const rulesById = useMemo(() => new Map((rulesQuery.data ?? []).map((rule) => [rule.id, rule])), [rulesQuery.data]);
+  const saveRulesMutation = useMutation({
+    mutationFn: (input: SaveTodoRulesInput) => todosApi!.saveRules!(id, input),
+    onSuccess: async (saved) => {
+      queryClient.setQueryData(["project-todo-rules", id], saved);
+      setRulesDraft(saved);
+      await queryClient.invalidateQueries({ queryKey: ["project-todos", id], exact: true });
+      setRulesDrawerOpen(false);
+      toast.success("待办检测规则配置已保存。");
+    },
+    onError: (error) => {
+      toast.error(apiErrorMessage(error, "保存规则配置失败，请重试。"));
+    },
+  });
+  const openRulesDrawer = () => {
+    setRulesDraft(rulesQuery.data ?? []);
+    setRulesDrawerOpen(true);
+  };
+  const toggleRuleEnabled = (ruleId: string, enabled: boolean) => {
+    setRulesDraft((current) => current.map((rule) => rule.id === ruleId ? { ...rule, enabled } : rule));
+  };
+  const removeCustomRule = (ruleId: string) => {
+    setRulesDraft((current) => current.filter((rule) => rule.builtin || rule.id !== ruleId));
+  };
+  const addCustomRule = () => {
+    const name = newRuleName.trim();
+    if (!name) return;
+    const slug = `custom.${Date.now().toString(36)}`;
+    setRulesDraft((current) => [
+      ...current,
+      {
+        id: slug,
+        name,
+        module: newRuleModule,
+        description: newRuleDescription.trim() || undefined,
+        severity: newRuleSeverity,
+        builtin: false,
+        enabled: true,
+      },
+    ]);
+    setNewRuleName("");
+    setNewRuleDescription("");
+  };
+  const saveRulesConfig = () => {
+    if (!hasRulesApi || saveRulesMutation.isPending) return;
+    const disabled_builtin_ids = rulesDraft.filter((rule) => rule.builtin && !rule.enabled).map((rule) => rule.id);
+    const custom_rules = rulesDraft
+      .filter((rule) => !rule.builtin)
+      .map(({ builtin: _builtin, ...rest }) => rest);
+    saveRulesMutation.mutate({ disabled_builtin_ids, custom_rules });
+  };
   const selectedDedupeKey = selectedTodo?.finding.dedupe_key ?? null;
   const historyQuery = useQuery({
     queryKey: ["project-todo-history", id, selectedDedupeKey],
@@ -154,9 +266,10 @@ export function ProjectTodosPage() {
   const allItems = todosQuery.data?.items ?? [];
   const search = (query.search ?? "").trim().toLocaleLowerCase("zh-CN");
   const statusFilter = query.filters?.status ?? "";
+  const moduleFilter = query.filters?.module ?? "";
   const filteredItems = useMemo(
-    () => allItems.filter((item) => filterFinding(item, search, statusFilter)),
-    [allItems, search, statusFilter],
+    () => allItems.filter((item) => filterFinding(item, search, statusFilter, moduleFilter, rulesById)),
+    [allItems, search, statusFilter, moduleFilter, rulesById],
   );
   const sortedItems = useMemo(() => sortRows(filteredItems, query.sort, todoSortValue), [filteredItems, query.sort]);
   const pageSize = query.pageSize > 0 ? query.pageSize : filteredItems.length;
@@ -204,12 +317,15 @@ export function ProjectTodosPage() {
     {
       id: "rule",
       header: "规则来源",
-      accessorFn: (item) => item.finding.rule_id,
-      cell: ({ row }) => <div className="si-todo-rule-cell">
-        <code>{row.original.finding.rule_id}</code>
-        <small>{row.original.finding.sources.length} 个来源记录</small>
-      </div>,
-      meta: { width: 230, grow: 1, minWidth: 170, text: "clamp2" },
+      accessorFn: (item) => ruleDisplayName(item.finding.rule_id, rulesById),
+      cell: ({ row }) => {
+        const mod = ruleModule(row.original.finding.rule_id, rulesById);
+        return <div className="si-todo-rule-cell">
+          <strong>{ruleDisplayName(row.original.finding.rule_id, rulesById)}</strong>
+          <small>{moduleLabels[mod]} · {row.original.finding.sources.length} 个来源记录</small>
+        </div>;
+      },
+      meta: { width: 240, grow: 1, minWidth: 180, text: "clamp2" },
     },
     {
       id: "status",
@@ -234,13 +350,13 @@ export function ProjectTodosPage() {
       cell: ({ row }) => <span>{formatDateTime(row.original.finding.last_seen_at)}</span>,
       meta: { width: 150, grow: 0, minWidth: 140 },
     },
-  ], []);
+  ], [rulesById]);
 
   const project = projectQuery.data?.summary;
   const scan = todosQuery.data?.scan;
   const scanStatus = scan ? scanSummary(scan.status, scan.evaluated_at) : null;
   const pageHeader = project
-    ? <ProjectHeader project={project} activeTab="todos" hasTabPanel />
+    ? <ProjectHeader project={project} activeTab="todos" hasTabPanel actions={hasRulesApi ? <Button icon={<Settings2 size={14} />} onClick={openRulesDrawer}>规则配置</Button> : undefined} />
     : <PageHeader title="项目待办" meta="规则结果、人工状态和检查记录" />;
 
   if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在打开项目待办…</div>;
@@ -295,20 +411,35 @@ export function ProjectTodosPage() {
       toolbar={<TableToolbar className="si-todo-toolbar"
         left={<>
           <SearchInput label="搜索项目待办" placeholder="搜索标题、规则、来源或备注" value={query.search ?? ""} onSearch={(search) => setQuery((current) => ({ ...current, page: 1, search: search || undefined }))} />
-          <FilterBar className="si-todo-filter-bar"><Select
-            ariaLabel="待办状态筛选"
-            value={query.filters?.status ?? "all"}
-            options={[
-              { value: "all", label: "全部状态" },
-              { value: "active", label: "未完成" },
-              ...Object.entries(statusLabels).map(([value, label]) => ({ value, label })),
-            ]}
-            onValueChange={(value) => setQuery((current) => ({
-              ...current,
-              page: 1,
-              filters: { status: value === "all" ? undefined : value as TodoQueryFilters["status"] },
-            }))}
-          /></FilterBar>
+          <FilterBar className="si-todo-filter-bar">
+            <Select
+              ariaLabel="待办板块筛选"
+              value={query.filters?.module ?? "all"}
+              options={[
+                { value: "all", label: "全部板块" },
+                ...moduleOrder.map((value) => ({ value, label: moduleLabels[value] })),
+              ]}
+              onValueChange={(value) => setQuery((current) => ({
+                ...current,
+                page: 1,
+                filters: { ...current.filters, module: value === "all" ? undefined : value as TodoRuleModule },
+              }))}
+            />
+            <Select
+              ariaLabel="待办状态筛选"
+              value={query.filters?.status ?? "all"}
+              options={[
+                { value: "all", label: "全部状态" },
+                { value: "active", label: "未完成" },
+                ...Object.entries(statusLabels).map(([value, label]) => ({ value, label })),
+              ]}
+              onValueChange={(value) => setQuery((current) => ({
+                ...current,
+                page: 1,
+                filters: { ...current.filters, status: value === "all" ? undefined : value as TodoQueryFilters["status"] },
+              }))}
+            />
+          </FilterBar>
         </>}
         right={<span className="si-table-result-count">显示 {rows.length} / {filteredItems.length} 条</span>}
       />}
@@ -319,7 +450,7 @@ export function ProjectTodosPage() {
       open={Boolean(selectedTodo)}
       onOpenChange={(open) => { if (!open) setSelectedTodo(null); }}
       title={selectedTodo?.finding.title ?? "待办详情"}
-      description={selectedTodo ? `${selectedTodo.finding.rule_id} · ${selectedTodo.finding.subject.label ?? selectedTodo.finding.subject.key}` : undefined}
+      description={selectedTodo ? `${ruleDisplayName(selectedTodo.finding.rule_id, rulesById)} · ${selectedTodo.finding.subject.label ?? selectedTodo.finding.subject.key}` : undefined}
       width="wide"
     >
       {selectedTodo && <div className="si-todo-detail">
@@ -327,7 +458,7 @@ export function ProjectTodosPage() {
           <h3>状态与备注</h3>
           <dl>
             <div><dt>当前状态</dt><dd><StatusChip status={selectedTodo.state.status} /></dd></div>
-            <div><dt>规则编号</dt><dd><code>{selectedTodo.finding.rule_id}</code></dd></div>
+            <div><dt>规则来源</dt><dd>{ruleDisplayName(selectedTodo.finding.rule_id, rulesById)}</dd></div>
             <div><dt>对象</dt><dd>{selectedTodo.finding.subject.label ?? selectedTodo.finding.subject.key} <span className="si-muted">({selectedTodo.finding.subject.kind})</span></dd></div>
             <div><dt>首次发现</dt><dd>{formatDateTime(selectedTodo.finding.first_seen_at)}</dd></div>
             <div><dt>最近发现</dt><dd>{formatDateTime(selectedTodo.finding.last_seen_at)}</dd></div>
@@ -407,6 +538,67 @@ export function ProjectTodosPage() {
                   : <EmptyState icon={<MinusCircle size={20} />} title="暂无操作记录">状态或备注调整、规则重新命中后会显示在这里。</EmptyState>}
         </section>
       </div>}
+    </Drawer>
+
+    <Drawer
+      open={rulesDrawerOpen}
+      onOpenChange={setRulesDrawerOpen}
+      title="待办检测规则配置"
+      description="按软件板块管理检测规则。内置规则支持关闭但不可删除；可按需新建自定义规则。"
+      width="wide"
+      footer={<div className="si-todo-rules-footer">
+        <Button onClick={() => setRulesDrawerOpen(false)} disabled={saveRulesMutation.isPending}>取消</Button>
+        <Button variant="primary" disabled={saveRulesMutation.isPending} onClick={saveRulesConfig}>{saveRulesMutation.isPending ? "保存中…" : "保存规则配置"}</Button>
+      </div>}
+    >
+      <div className="si-todo-rules-drawer">
+        <section className="si-todo-rules-create">
+          <h3>新建自定义规则</h3>
+          <div className="si-todo-rules-create-grid">
+            <Input aria-label="规则名称" value={newRuleName} onChange={(event) => setNewRuleName(event.target.value)} placeholder="规则名称（例如：每周检查新品首图）" />
+            <Select
+              ariaLabel="所属板块"
+              value={newRuleModule}
+              options={moduleOrder.map((value) => ({ value, label: moduleLabels[value] }))}
+              onValueChange={(value) => setNewRuleModule(value as TodoRuleModule)}
+            />
+            <Select
+              ariaLabel="规则级别"
+              value={newRuleSeverity}
+              options={[{ value: "high", label: "高" }, { value: "mid", label: "中" }, { value: "low", label: "低" }]}
+              onValueChange={(value) => setNewRuleSeverity(value as Severity)}
+            />
+          </div>
+          <div className="si-todo-rules-create-row">
+            <Input aria-label="规则说明" value={newRuleDescription} onChange={(event) => setNewRuleDescription(event.target.value)} placeholder="规则说明（选填）" />
+            <Button disabled={!newRuleName.trim()} icon={<Plus size={14} />} onClick={addCustomRule}>添加规则</Button>
+          </div>
+        </section>
+
+        {rulesQuery.isLoading ? <p className="si-todo-inline-status" role="status">正在加载检测规则…</p> : rulesQuery.isError ? <ApiErrorNotice label="检测规则加载失败" error={rulesQuery.error} onRetry={() => void rulesQuery.refetch()} /> : moduleOrder.map((mod) => {
+          const group = rulesDraft.filter((rule) => rule.module === mod);
+          if (!group.length) return null;
+          return <section className="si-todo-rules-group" key={mod}>
+            <h4>{moduleLabels[mod]}<span>{group.filter((rule) => rule.enabled).length} / {group.length} 已启用</span></h4>
+            <ul>
+              {group.map((rule) => <li key={rule.id} className={rule.enabled ? undefined : "is-disabled"}>
+                <label className="si-todo-rule-toggle">
+                  <input type="checkbox" checked={rule.enabled} onChange={(event) => toggleRuleEnabled(rule.id, event.target.checked)} />
+                  <span className="si-todo-rule-info">
+                    <strong>{rule.name}</strong>
+                    {rule.description && <small>{rule.description}</small>}
+                  </span>
+                </label>
+                <div className="si-todo-rule-meta">
+                  <Chip tone={severityTones[rule.severity]}>{severityLabels[rule.severity]}</Chip>
+                  <Chip tone={rule.builtin ? "neutral" : "info"}>{rule.builtin ? "内置" : "自定义"}</Chip>
+                  {!rule.builtin && <Button size="small" variant="quiet" icon={<Trash2 size={14} />} aria-label={`删除规则 ${rule.name}`} onClick={() => removeCustomRule(rule.id)}>删除</Button>}
+                </div>
+              </li>)}
+            </ul>
+          </section>;
+        })}
+      </div>
     </Drawer>
   </div></PageFrame>;
 }
