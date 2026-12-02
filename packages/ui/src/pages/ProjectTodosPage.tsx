@@ -4,7 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import type { ListQuery, PathKey, ProjectTodo, TodoManualHistoryEntry, TodoManualStatus, UpdateTodoManualInput } from "@siteindex/shared";
 import { useParams, useSearchParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2, ClipboardList, Clock3, FileSearch, MinusCircle } from "lucide-react";
-import { ApiErrorNotice, Button, Chip, DataTable, Drawer, EmptyState, FilterBar, formatDateTime, Input, Notice, PageFrame, PageHeader, ProjectHeader, ProjectTabPanel, SearchInput, Select, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, DataTable, Drawer, EmptyState, FilterBar, formatDateTime, Input, Notice, PageFrame, PageHeader, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, useToast } from "../components";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
@@ -292,24 +292,26 @@ export function ProjectTodosPage() {
       rowHeight={58}
       emptyTitle={todosQuery.isFetching ? "正在更新项目待办…" : emptyTitle}
       emptyDescription={todosQuery.isFetching ? "" : emptyDescription}
-      toolbar={<div className="si-todo-toolbar"><div className="si-todo-toolbar-left">
-        <SearchInput label="搜索项目待办" placeholder="搜索标题、规则、来源或备注" value={query.search ?? ""} onSearch={(search) => setQuery((current) => ({ ...current, page: 1, search: search || undefined }))} />
-        <FilterBar className="si-todo-filter-bar"><Select
-          ariaLabel="待办状态筛选"
-          value={query.filters?.status ?? "all"}
-          options={[
-            { value: "all", label: "全部状态" },
-            { value: "active", label: "未完成" },
-            ...Object.entries(statusLabels).map(([value, label]) => ({ value, label })),
-          ]}
-          onValueChange={(value) => setQuery((current) => ({
-            ...current,
-            page: 1,
-            filters: { status: value === "all" ? undefined : value as TodoQueryFilters["status"] },
-          }))}
-        /></FilterBar></div>
-        <span className="si-todo-result-count">显示 {rows.length} / {filteredItems.length} 条</span>
-      </div>}
+      toolbar={<TableToolbar className="si-todo-toolbar"
+        left={<>
+          <SearchInput label="搜索项目待办" placeholder="搜索标题、规则、来源或备注" value={query.search ?? ""} onSearch={(search) => setQuery((current) => ({ ...current, page: 1, search: search || undefined }))} />
+          <FilterBar className="si-todo-filter-bar"><Select
+            ariaLabel="待办状态筛选"
+            value={query.filters?.status ?? "all"}
+            options={[
+              { value: "all", label: "全部状态" },
+              { value: "active", label: "未完成" },
+              ...Object.entries(statusLabels).map(([value, label]) => ({ value, label })),
+            ]}
+            onValueChange={(value) => setQuery((current) => ({
+              ...current,
+              page: 1,
+              filters: { status: value === "all" ? undefined : value as TodoQueryFilters["status"] },
+            }))}
+          /></FilterBar>
+        </>}
+        right={<span className="si-table-result-count">显示 {rows.length} / {filteredItems.length} 条</span>}
+      />}
     />
     </ProjectTabPanel>
 

@@ -4,8 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import type { CategoriesConfig, ConfigSaveOptions, FeedInspectResult, SiteConfig, SiteConfigPatch, SkuGroupingPreview, SkuGroupingRule, WatchedCategory } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
-import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, InfoTooltip, PageFrame, ProjectHeader, ProjectTabPanel, TabPanel, Tabs, useToast } from "../components";
+import { invalidateProjectDataQueries, invalidateProjectSummary, projectQueryKeys } from "../project-queries";
+import { ApiErrorNotice, Button, Chip, InfoTooltip, PageFrame, ProjectHeader, ProjectTabPanel, useToast } from "../components";
 import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-settings-config/sku-grouping-preview";
 import { recommendedSkuGroupingPattern, simpleSkuGroupingKindOptions, simpleSkuGroupingRuleForSetting, simpleSkuGroupingSettingForRule, simpleSkuGroupingValueError, simpleSkuParentSourceOptions, skuGroupingExample, skuGroupingPresetForRule, skuGroupingPresetOptions, skuGroupingRuleForPreset, trailingNumberPattern, type SimpleSkuGroupingKind, type SimpleSkuGroupingSetting, type SkuGroupingPreset } from "./project-settings-config/sku-grouping-presets";
 import { configGroupForSection, configSectionGroups, configSectionsForGroup, isConfigSectionId, scrollToConfigSection, type ConfigGroupId, type ConfigSectionId } from "./project-settings-config/section-navigation";
@@ -124,7 +124,7 @@ export function ProjectSettingsConfigPage() {
   const [simpleSkuGroupingDraft, setSimpleSkuGroupingDraft] = useState<SimpleSkuGroupingSetting | null>(null);
   const groupingEditorMode = groupingEditorModeOverride ?? (parsedSimpleSkuGrouping ? "simple" : "advanced");
   const simpleSkuGrouping = simpleSkuGroupingDraft ?? parsedSimpleSkuGrouping ?? {
-    kind: "letter-suffix" as const, value: "CP", parentSource: "feed" as const, caseInsensitive: true,
+    kind: "letter-suffix" as const, value: "CP", parentSource: "auto" as const, caseInsensitive: true,
   };
   const simpleSkuGroupingError = groupingEditorMode === "simple"
     ? simpleSkuGroupingValueError(simpleSkuGrouping.kind, simpleSkuGrouping.value) : null;
@@ -209,9 +209,10 @@ export function ProjectSettingsConfigPage() {
   };
 
   const selectGroup = (groupId: ConfigGroupId) => {
+    const firstSection = configSectionsForGroup(groupId)[0]![0];
     setActiveGroup(groupId);
-    setActiveSection(configSectionsForGroup(groupId)[0]![0]);
-    setPendingScrollSection(null);
+    setActiveSection(firstSection);
+    setPendingScrollSection(firstSection);
   };
 
   const patch = <K extends keyof SiteConfig>(key: K, value: SiteConfig[K]) => setDraft((current) => current ? { ...current, [key]: value } : current);
@@ -225,7 +226,7 @@ export function ProjectSettingsConfigPage() {
     setGroupingEditorModeOverride(mode);
     if (mode === "simple") {
       const next = parsedSimpleSkuGrouping ?? {
-        kind: "letter-suffix" as const, value: "CP", parentSource: "feed" as const, caseInsensitive: true,
+        kind: "letter-suffix" as const, value: "CP", parentSource: "auto" as const, caseInsensitive: true,
       };
       applySimpleSkuGrouping(next);
     }
@@ -304,6 +305,7 @@ export function ProjectSettingsConfigPage() {
       setOverrideText(JSON.stringify(refreshed.config.crawl.overrides ?? {}, null, 2));
       await Promise.all([
         invalidateProjectSummary(queryClient, id),
+        invalidateProjectDataQueries(queryClient, id),
         queryClient.invalidateQueries({ queryKey: ["sku-grouping-preview", id] }),
         invalidateInventoryForCategoryChange(queryClient, id, previousCategories, refreshed.config.categories),
       ]);
@@ -365,22 +367,11 @@ export function ProjectSettingsConfigPage() {
   <div className="si-page si-project-config-page">
     <ProjectTabPanel projectId={project.id} tab="settings">
     <div className="si-config-layout">
-      <div className="si-config-group-nav">
-        <Tabs
-          value={activeGroup}
-          options={configSectionGroups.map(({ id: value, label }) => ({ value, label }))}
-          onChange={selectGroup}
-          ariaLabel="项目设置分组"
-          tabIdPrefix="config-group-tab"
-          panelIdPrefix="config-group-panel"
-        />
-      </div>
-      <nav className="si-config-outline" aria-label={`${configSectionGroups.find(({ id: groupId }) => groupId === activeGroup)?.label ?? "项目设置"}配置区块`}>
-        {configSectionsForGroup(activeGroup).map(([target, label]) => <button key={target} type="button" aria-controls={target} aria-current={activeSection === target ? "location" : undefined} className={activeSection === target ? "active" : undefined} onClick={() => selectSection(target)}>{label}</button>)}
+      <nav className="si-config-outline" aria-label="项目设置分组">
+        {configSectionGroups.map(({ id: groupId, label, sections }) => <button key={groupId} type="button" aria-controls={sections[0]![0]} aria-current={activeGroup === groupId ? "location" : undefined} className={activeGroup === groupId ? "active" : undefined} onClick={() => selectGroup(groupId)}>{label}</button>)}
       </nav>
-      <div className="si-config-group-panels">
-        <div hidden={activeGroup !== "basic-brand"}>
-        <TabPanel id="config-group-panel-basic-brand" labelledBy="config-group-tab-basic-brand" className="si-config-sections si-config-group-panel">
+      <div className="si-config-sections">
+        <section id="group-basic-brand" className="si-config-group-section">
         <ConfigCard id="basic" title="基本信息"><div className="si-config-grid si-config-grid-3">
           <TextField label="域名" value={draft.domain} mono onChange={(value) => patch("domain", value)} />
           <TextField label="网站地址" value={draft.base_url} mono onChange={(value) => patch("base_url", value)} />
@@ -397,11 +388,9 @@ export function ProjectSettingsConfigPage() {
           <TextField label="文案调性" value={draft.brand.voice ?? ""} onChange={(value) => patchBrand("voice", value)} />
           <TextField label="目标人群" value={draft.brand.audience ?? ""} onChange={(value) => patchBrand("audience", value)} />
         </div><TextAreaField label="核心卖点（每行一项）" value={lineDrafts?.usp ?? asLines(draft.brand.usp)} onChange={(value) => updateLineDraft("usp", value)} onBlur={() => commitLineDraft("usp")} rows={2} /></ConfigCard>
+        </section>
 
-        </TabPanel>
-        </div>
-        <div hidden={activeGroup !== "sources-crawl"}>
-        <TabPanel id="config-group-panel-sources-crawl" labelledBy="config-group-tab-sources-crawl" className="si-config-sections si-config-group-panel">
+        <section id="group-sources-crawl" className="si-config-group-section">
 
         <ConfigCard id="source" title="数据源 · GMC feed"><div className="si-config-card-title"><p>Feed 地址（按顺序合并）</p><div className="si-config-feed-actions"><Button size="small" disabled={inspectingFeed} onClick={() => void inspectFeed()}>{inspectingFeed ? "检测中…" : "检测 Feed"}</Button><Button size="small" onClick={() => updateLineDraft("feed_url", (lineDrafts?.feed_url ?? asFeeds(draft.crawl.feed_url)) + "\n")}>+ 添加 feed</Button></div></div>
           <TextAreaField label="每行一个地址" value={lineDrafts?.feed_url ?? asFeeds(draft.crawl.feed_url)} onChange={(value) => updateLineDraft("feed_url", value)} onBlur={() => commitLineDraft("feed_url")} mono rows={3} />
@@ -434,11 +423,9 @@ export function ProjectSettingsConfigPage() {
             <TextAreaField label="博客 URL 前缀或规则（每行一条）" value={lineDrafts?.blog_url_patterns ?? asLines(draft.content?.blog_url_patterns)} onChange={(value) => updateLineDraft("blog_url_patterns", value)} onBlur={() => commitLineDraft("blog_url_patterns")} mono rows={3} />
           </div>
         </ConfigCard>
+        </section>
 
-        </TabPanel>
-        </div>
-        <div hidden={activeGroup !== "products-categories"}>
-        <TabPanel id="config-group-panel-products-categories" labelledBy="config-group-tab-products-categories" className="si-config-sections si-config-group-panel">
+        <section id="group-products-categories" className="si-config-group-section">
 
         <ConfigCard id="sku-grouping" title="父子 SKU">
           <p className="si-config-help">虚拟父 SKU 的库存状态按子 SKU 聚合；明确选择 Feed 父 SKU 后，使用 Feed 中该父 SKU 自身的库存记录。规则只用于分组展示，不改写 Feed 中的原始 SKU。</p>
@@ -487,7 +474,10 @@ export function ProjectSettingsConfigPage() {
             <div className="si-config-grouping-preview-heading"><strong>实时分组预览</strong><span>{grouping.enabled ? "Core 全量 SKU 结果" : "预览，未生效"}</span></div>
             {simpleSkuGroupingError ? <p role="alert">{simpleSkuGroupingError}</p> : skuPreviewQuery.isLoading ? <p role="status">正在通过 Core 计算全部 SKU 的分组预览…</p> : skuPreviewQuery.isError ? <div className="si-config-inline-error" role="alert"><span>{skuPreviewQuery.error instanceof Error ? skuPreviewQuery.error.message : apiErrorMessage(skuPreviewQuery.error, "父子 SKU 预览失败。")}</span><Button size="small" onClick={() => void skuPreviewQuery.refetch()}>重试</Button></div> : groupingPreview ? <>
               <div className="si-config-grouping-stats"><span><strong>{groupingPreview.parents}</strong> 个父 SKU</span><span>已匹配 <strong>{groupingPreview.children}</strong> 个子 SKU</span><span>未匹配 <strong>{groupingPreview.unmatched}</strong> 个</span></div>
-              {groupingPreview.parents === 0 ? <p>当前规则未识别到父子 SKU 分组。</p> : groupingPreview.samples.length > 0 ? <ul>{groupingPreview.samples.slice(0, 6).map((item) => <li key={item.parent}><code>{item.parent}</code><span>{item.children.length} 个：{item.children.slice(0, 4).join("、")}{item.children.length > 4 ? " …" : ""}</span></li>)}</ul> : <p>已取得分组计数，Core 未返回样例。</p>}
+              {groupingPreview.parents === 0 ? <div className="si-config-inline-error"><span>{grouping.rule.type === "regex" && grouping.rule.parent_source === "feed" && groupingPreview.unmatched > 0 ? "当前规则未识别到分组（Feed 中可能不含父 SKU 行）。" : "当前规则未识别到父子 SKU 分组。"}</span>{grouping.rule.type === "regex" && grouping.rule.parent_source === "feed" && groupingPreview.unmatched > 0 && <Button size="small" onClick={() => {
+                if (groupingEditorMode === "simple") applySimpleSkuGrouping({ ...simpleSkuGrouping, parentSource: "auto" });
+                else patch("sku_grouping", { ...grouping, rule: { ...grouping.rule, parent_source: "auto" } as SkuGroupingRule });
+              }}>切换为自动模式</Button>}</div> : groupingPreview.samples.length > 0 ? <ul>{groupingPreview.samples.slice(0, 6).map((item) => <li key={item.parent}><code>{item.parent}</code><span>{item.children.length} 个：{item.children.slice(0, 4).join("、")}{item.children.length > 4 ? " …" : ""}</span></li>)}</ul> : <p>已取得分组计数，Core 未返回样例。</p>}
               {groupingPreview.collisions?.length ? <details className="si-config-grouping-collisions">
                 <summary>有 {groupingPreview.collisions.length} 个父 SKU 本身也是在售 SKU，已跳过分组</summary>
                 <ul>{groupingPreview.collisions.map((collision) => <li key={collision.parent}><code>{collision.parent}</code><span>子 SKU：{collision.children.length ? collision.children.join("、") : "未提供明细"}</span></li>)}</ul>
@@ -527,11 +517,9 @@ export function ProjectSettingsConfigPage() {
         </ConfigCard>
 
         <ProjectSettingsCategoriesPage embedded onConfigSaved={updateCategoryDraft} />
+        </section>
 
-        </TabPanel>
-        </div>
-        <div hidden={activeGroup !== "content-marketing"}>
-        <TabPanel id="config-group-panel-content-marketing" labelledBy="config-group-tab-content-marketing" className="si-config-sections si-config-group-panel">
+        <section id="group-content-integrations" className="si-config-group-section">
 
         <ConfigCard id="seo" title="SEO"><div className="si-config-grid si-config-grid-2">
           <TextAreaField label="核心关键词（每行一项）" value={lineDrafts?.core_keywords ?? asLines(draft.seo?.core_keywords)} onChange={(value) => updateLineDraft("core_keywords", value)} onBlur={() => commitLineDraft("core_keywords")} rows={3} />
@@ -549,27 +537,17 @@ export function ProjectSettingsConfigPage() {
           <SelectField label="图片优先级" value={(draft.edm?.image_priority ?? ["feed", "manual"]).join(",")} options={[{ value: "feed,manual", label: "抓取首图 → 手动首图" }, { value: "manual,feed", label: "手动首图 → 抓取首图" }]} onChange={(value) => patchEdm("image_priority", value.split(",") as NonNullable<SiteConfig["edm"]>["image_priority"])} />
         </div><TextField label="默认受众" value={String(draft.integrations?.mailchimp?.audience ?? "")} placeholder="Mailchimp audience / segment" onChange={(value) => patch("integrations", { ...draft.integrations, mailchimp: { ...draft.integrations?.mailchimp, audience: value } })} /></ConfigCard>
 
-        </TabPanel>
-        </div>
-        <div hidden={activeGroup !== "integrations"}>
-        <TabPanel id="config-group-panel-integrations" labelledBy="config-group-tab-integrations" className="si-config-sections si-config-group-panel">
-
         <ConfigCard id="integrations" title="集成与预留数据源"><div className="si-config-grid si-config-grid-2">
           <TextField label="LinkFlow MCP 服务" value={draft.integrations?.linkflow?.mcp_server ?? ""} onChange={(value) => patch("integrations", { ...draft.integrations, linkflow: { ...draft.integrations?.linkflow, mcp_server: value } })} mono />
           <TextField label="录入工具" value={draft.integrations?.linkflow?.create_tool ?? ""} onChange={(value) => patch("integrations", { ...draft.integrations, linkflow: { ...draft.integrations?.linkflow, create_tool: value } })} mono />
         </div><GscSettingsCard /><div className="si-config-reserved-grid">{[
           ["销量数据", "Magento API / WordPress REST / MCP → index/sales/"], ["Mailchimp 报告", "收件、打开、点击、收入 → edm_campaigns"],
         ].map(([title, detail]) => <div className="si-config-reserved" key={title}><strong>{title}</strong><span>{detail}</span><Chip tone="neutral">预留 · 未连接</Chip></div>)}</div></ConfigCard>
+        </section>
 
-        </TabPanel>
-        </div>
-        <div hidden={activeGroup !== "files"}>
-        <TabPanel id="config-group-panel-files" labelledBy="config-group-tab-files" className="si-config-sections si-config-group-panel">
-
+        <section id="group-files" className="si-config-group-section">
         <ProjectSettingsFilesPage embedded />
-
-        </TabPanel>
-        </div>
+        </section>
       </div>
     </div>
     </ProjectTabPanel>

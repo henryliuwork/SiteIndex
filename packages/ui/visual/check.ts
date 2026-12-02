@@ -658,6 +658,30 @@ async function inspectPage(page: Page): Promise<{
         dataTableV2Findings.push(`${label}: 缺少表体滚动区内的 .si-table`);
         continue;
       }
+      const toolbarEl = section.querySelector<HTMLElement>(":scope > .si-table-toolbar");
+      if (toolbarEl) {
+        const searchEl = toolbarEl.querySelector<HTMLElement>(".si-search-input");
+        const settingsEl = toolbarEl.querySelector<HTMLElement>(".si-table-toolbar-settings");
+        const toolbarRect = toolbarEl.getBoundingClientRect();
+        if (searchEl) {
+          const searchRect = searchEl.getBoundingClientRect();
+          if (searchRect.left - toolbarRect.left > 48) {
+            dataTableV2Findings.push(`${label}: 搜索框未位于工具栏最左侧（偏移 ${Math.round(searchRect.left - toolbarRect.left)}px）`);
+          }
+        }
+        if (settingsEl) {
+          const settingsRect = settingsEl.getBoundingClientRect();
+          if (toolbarRect.right - settingsRect.right > 24) {
+            dataTableV2Findings.push(`${label}: 列设置按钮未位于工具栏最右侧（偏移 ${Math.round(toolbarRect.right - settingsRect.right)}px）`);
+          }
+        }
+      }
+      for (const sortButton of Array.from(table.querySelectorAll<HTMLElement>("thead th .si-sort-button"))) {
+        if (getComputedStyle(sortButton).flexDirection === "row-reverse") {
+          dataTableV2Findings.push(`${label}: 表头排序按钮使用了 row-reverse 导致图标在文字左侧`);
+          break;
+        }
+      }
       if (!table.querySelector("colgroup") || getComputedStyle(table).tableLayout !== "fixed") {
         dataTableV2Findings.push(`${label}: 缺少 colgroup 或 table-layout: fixed`);
       }

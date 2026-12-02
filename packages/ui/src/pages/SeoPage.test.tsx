@@ -9,6 +9,9 @@ import { SeoPage } from "./SeoPage";
 import { ToastProvider } from "../components/overlays";
 
 vi.mock("../components/table", () => ({
+  TableToolbar: ({ left, right, className }: { left?: React.ReactNode; right?: React.ReactNode; className?: string }) => (
+    <div className={className}>{left}{right}</div>
+  ),
   DataTable: ({ rows, columns, tableId, selectable, onSelectionChange, toolbar }: {
     rows: Array<Record<string, unknown>>;
     columns: Array<{ id?: string; accessorKey?: string; cell?: (context: never) => React.ReactNode }>;

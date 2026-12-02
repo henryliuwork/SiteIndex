@@ -162,6 +162,33 @@ describe("deterministic SKU grouping", () => {
     ]);
   });
 
+  it("auto mode uses unique real parent when present and falls back to virtual parent when absent", () => {
+    const rule: SkuGroupingRule = {
+      type: "regex", value: "^(.+CP)(.+)$", parent_source: "auto", case_insensitive: true,
+    };
+    const result = groupSkuIds(["demo123cp", "DEMO123CP01", "DEMO123CP02", "DEMO200CP34", "DEMO200CP177"], rule);
+
+    expect(result.groups).toEqual([
+      { parent: "DEMO200CP", children: ["DEMO200CP177", "DEMO200CP34"] },
+      { parent: "demo123cp", children: ["DEMO123CP01", "DEMO123CP02"] },
+    ]);
+    expect(result.collisions).toEqual([]);
+    expect(result.unmatched).toEqual(["demo123cp"]);
+  });
+
+  it("auto mode still reports ambiguous case-folded real feed parents as collisions", () => {
+    const rule: SkuGroupingRule = {
+      type: "regex", value: "^(.+CP)(.+)$", parent_source: "auto", case_insensitive: true,
+    };
+    const result = groupSkuIds(["demo123cp", "DEMO123CP", "DEMO123CP01"], rule);
+
+    expect(result.groups).toEqual([]);
+    expect(result.collisions).toEqual([
+      { parent: "DEMO123CP", children: ["DEMO123CP01"] },
+      { parent: "demo123cp", children: ["DEMO123CP01"] },
+    ]);
+  });
+
   it("keeps legacy regex matching case-sensitive when the option is omitted or false", () => {
     const input = ["DEMO123CP01"];
     const omitted = groupSkuIds(input, { type: "regex", value: "^(.*cp)\\d+$" });

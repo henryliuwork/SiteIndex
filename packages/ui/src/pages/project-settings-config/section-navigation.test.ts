@@ -5,9 +5,10 @@ import { configGroupForSection, configSectionGroups, configSectionIds, isConfigS
 describe("项目配置区块导航", () => {
   it("接受配置页的十二个稳定区块 ID", () => {
     expect(configSectionIds).toHaveLength(12);
-    expect(configSectionGroups).toHaveLength(6);
+    expect(configSectionGroups).toHaveLength(5);
     expect(configGroupForSection("blog-recognition")).toBe("sources-crawl");
     expect(configGroupForSection("categories")).toBe("products-categories");
+    expect(configGroupForSection("integrations")).toBe("content-integrations");
     expect(configGroupForSection("files")).toBe("files");
     expect(isConfigSectionId("watched-categories")).toBe(true);
     expect(isConfigSectionId("categories")).toBe(true);
@@ -39,8 +40,8 @@ describe("项目配置区块导航", () => {
 
     expect(source).toContain("useSearchParams");
     expect(source).toContain('searchParams.get("section")');
-    expect(source).toContain("<Tabs");
-    expect(source).toContain("<TabPanel");
+    expect(source).toContain('aria-label="项目设置分组"');
+    expect(source).not.toContain("<Tabs");
     expect(source).toContain("setActiveGroup(configGroupForSection(requestedSection))");
     expect(source).toContain("setPendingScrollSection(requestedSection)");
     expect(source).toContain("scrollToConfigSection(pendingScrollSection)");

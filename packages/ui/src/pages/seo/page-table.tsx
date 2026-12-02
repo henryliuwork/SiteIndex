@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { SEO_RULE_LABELS } from "@siteindex/shared";
 import type { ListQuery, PageType, SeoPageTableFilters, SeoPageTableQuery, SeoPageTableRow, SeoSummary, Severity } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../../api";
-import { ApiErrorNotice, Button, Chip, DataTable, FilterBar, InfoTooltip, SearchInput, SummaryLine, formatDateTime, useToast } from "../../components";
+import { ApiErrorNotice, Button, Chip, DataTable, FilterBar, InfoTooltip, SearchInput, SummaryLine, TableToolbar, formatDateTime, useToast } from "../../components";
 import { SeoFilterChip, SeoMultiFilter, SeoSingleFilter } from "./filters";
 import { searchTextFromSearchParams, seoRouteFiltersFromSearchParams, updateSeoSearchParams } from "./query-params";
 
@@ -150,21 +150,26 @@ export function SeoPageTable({ id, summary, onOpen }: { id: string; summary?: Se
           emptyTitle={pageRows.isFetching ? "正在更新 SEO 页面…" : "没有匹配的页面"} emptyDescription={pageRows.isFetching ? "" : "调整筛选条件，或重新抓取 SEO 数据。"}
           toolbar={selectedPages.length ? <div className="si-seo-selection-toolbar"><span>已选 {selectedPages.length} 页 · 待处理问题 {targets.length} 条</span>
             <Button size="small" disabled={!targets.length || updating} onClick={() => void markSelected()}>{updating ? "处理中…" : "标记所选页面的待处理问题"}</Button>
-          </div> : <div className="si-seo-table-toolbar">
-            <SearchInput value={query.search ?? ""} onSearch={(value) => { setQuery((current) => ({ ...current, page: 1, search: value || undefined })); write({ q: value || null }); }} label="搜索 SEO 页面" placeholder="搜索 URL、标题或问题" />
-            <FilterBar className="si-seo-filterbar">
-              {compactSummaryOptions.length > 0 && <div className="si-seo-compact-summary-filter">
-                <SeoSingleFilter label="SEO 摘要" value={filters.summary ?? "all"} options={compactSummaryOptions}
-                  onChange={(value) => setFilter("summary", value === "all" ? undefined : value)} />
-              </div>}
-              <SeoSingleFilter label="页面类型" value={filters.page_type ?? "all"} options={pageTypes} onChange={(value) => setFilter("page_type", value === "all" ? undefined : value)} />
-              <SeoSingleFilter label="收录状态" value={filters.indexed ?? "all"} options={[...indexOptions]} onChange={(value) => setFilter("indexed", value === "all" ? undefined : value)} />
-              <SeoSingleFilter label="严重级别" value={filters.severity ?? "all"} options={[{ value: "all", label: "全部" }, ...(["high", "mid", "low"] as const).map((value) => ({ value, label: severityLabels[value] }))]} onChange={(value) => setFilter("severity", value === "all" ? undefined : value)} />
-              <SeoSingleFilter label="问题状态" value={filters.status ?? "all"} options={[{ value: "all", label: "全部" }, { value: "open", label: "待处理" }, { value: "fixed", label: "已处理" }, { value: "ignored", label: "已忽略" }]} onChange={(value) => setFilter("status", value === "all" ? undefined : value)} />
-              <SeoMultiFilter label="问题类型" values={selectedRules} options={ruleOptions} onChange={(values) => setFilter("rules", values, "rule")} />
-            </FilterBar><span className="si-seo-result-count">显示 {pageRows.data?.rows.length ?? 0} / {pageRows.data?.total ?? 0} 页</span>
-            {summary?.crawled_at && <span className="si-seo-compact-data-note"><InfoTooltip label="SEO 数据来源时间" content={`SEO 抓取于 ${formatDateTime(summary.crawled_at)}`} /></span>}
-          </div>} />
+          </div> : <TableToolbar className="si-seo-table-toolbar"
+            left={<>
+              <SearchInput value={query.search ?? ""} onSearch={(value) => { setQuery((current) => ({ ...current, page: 1, search: value || undefined })); write({ q: value || null }); }} label="搜索 SEO 页面" placeholder="搜索 URL、标题或问题" />
+              <FilterBar className="si-seo-filterbar">
+                {compactSummaryOptions.length > 0 && <div className="si-seo-compact-summary-filter">
+                  <SeoSingleFilter label="SEO 摘要" value={filters.summary ?? "all"} options={compactSummaryOptions}
+                    onChange={(value) => setFilter("summary", value === "all" ? undefined : value)} />
+                </div>}
+                <SeoSingleFilter label="页面类型" value={filters.page_type ?? "all"} options={pageTypes} onChange={(value) => setFilter("page_type", value === "all" ? undefined : value)} />
+                <SeoSingleFilter label="收录状态" value={filters.indexed ?? "all"} options={[...indexOptions]} onChange={(value) => setFilter("indexed", value === "all" ? undefined : value)} />
+                <SeoSingleFilter label="严重级别" value={filters.severity ?? "all"} options={[{ value: "all", label: "全部" }, ...(["high", "mid", "low"] as const).map((value) => ({ value, label: severityLabels[value] }))]} onChange={(value) => setFilter("severity", value === "all" ? undefined : value)} />
+                <SeoSingleFilter label="问题状态" value={filters.status ?? "all"} options={[{ value: "all", label: "全部" }, { value: "open", label: "待处理" }, { value: "fixed", label: "已处理" }, { value: "ignored", label: "已忽略" }]} onChange={(value) => setFilter("status", value === "all" ? undefined : value)} />
+                <SeoMultiFilter label="问题类型" values={selectedRules} options={ruleOptions} onChange={(values) => setFilter("rules", values, "rule")} />
+              </FilterBar>
+            </>}
+            right={<>
+              <span className="si-table-result-count">显示 {pageRows.data?.rows.length ?? 0} / {pageRows.data?.total ?? 0} 页</span>
+              {summary?.crawled_at && <span className="si-seo-compact-data-note"><InfoTooltip label="SEO 数据来源时间" content={`SEO 抓取于 ${formatDateTime(summary.crawled_at)}`} /></span>}
+            </>}
+          />} />
         </>}
   </>;
 }
