@@ -19,8 +19,10 @@ export type SkuGroupingRule =
        * Defaults to derived, preserving legacy synthetic-parent and collision behavior.
        * In feed mode, capture group 1 must identify an active SKU in the feed;
        * without that real parent, matching children remain ungrouped.
+       * In auto mode, a unique matching feed SKU is used as parent when present;
+       * otherwise a virtual parent SKU is derived from capture group 1.
        */
-      parent_source?: "derived" | "feed";
+      parent_source?: "derived" | "feed" | "auto";
       /** 可选不区分大小写；省略或 false 保持旧行为。 */
       case_insensitive?: boolean;
     };
