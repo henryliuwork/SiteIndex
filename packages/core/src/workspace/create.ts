@@ -13,7 +13,7 @@ import {
 import { compareKeys } from "../io/compare";
 import { assertProjectStorageLocal } from "../io/project-storage";
 import { normalizeSiteDomain } from "../projects/create-guard";
-import { createConfig } from "../projects/create";
+import { PROJECT_ENV_TEMPLATE, createConfig } from "../projects/create";
 
 interface WorkspaceSection {
   id: string;
@@ -557,7 +557,7 @@ export async function createWorkspaceFiles(
         createdFiles,
       );
     }
-    await writeExclusive(path.join(target, ".env"), "", createdFiles);
+    await writeExclusive(path.join(target, ".env"), PROJECT_ENV_TEMPLATE, createdFiles);
     await ensureDirectory(path.join(target, "_tmp"), target, createdDirectories);
     await writeExclusive(path.join(target, "_tmp", "README.md"), "此目录用于临时处理中间文件。\n", createdFiles);
     await initializeData(target, paths, config, createdFiles, createdDirectories);

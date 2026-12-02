@@ -18,6 +18,7 @@
 <!-- 文案调性补充、命名规范、交付格式、哪些操作必须先确认；也可在此约定常用成果存放位置 -->
 - 成果存放位置按本节约定或用户当次指定；SiteIndex 不管理项目工作目录。
 - 仅将明确允许的台账写入 index/；数据缺失或冲突时先询问，不要编造 SKU、价格、库存、图片 URL。
+- 环境变量与凭据：项目根目录下的 `.env` 用于存放本项目的 API Key、Webhook 等私密配置，已被 `.gitignore` 忽略，请勿提交到公开仓库；Agent 需要调用外部服务时可按需读取 `.env` 中的配置变量，且不得在输出或日志中回显密钥值。
 
 <!-- siteindex:auto:start id="index-summary" -->
 <!-- siteindex:auto:end id="index-summary" -->

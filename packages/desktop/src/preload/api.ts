@@ -87,6 +87,8 @@ export function createApiBridge(transport: IpcTransport): SiteIndexApi {
       list: (...args) => invoke<TodosApi["list"]>("todos.list", ...args),
       update: (...args) => invoke<TodosApi["update"]>("todos.update", ...args),
       history: (...args) => invoke<TodosApi["history"]>("todos.history", ...args),
+      listRules: (...args) => invoke<NonNullable<TodosApi["listRules"]>>("todos.listRules", ...args),
+      saveRules: (...args) => invoke<NonNullable<TodosApi["saveRules"]>>("todos.saveRules", ...args),
     },
     projects: {
       list: () => invoke<SiteIndexApi["projects"]["list"]>("projects.list"),
