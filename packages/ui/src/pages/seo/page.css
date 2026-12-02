@@ -157,7 +157,7 @@
 .si-seo-rule-setting-urls code { color: var(--color-ink-2); font-family: var(--font-mono); font-size: var(--fs-caption); overflow-wrap: anywhere; }
 @media (min-width: 1101px) {
   .si-seo-page.has-page-table > .si-tab-panel { gap: var(--space-section-gap); }
-  .si-seo-page.has-page-table .si-table-toolbar { min-height: var(--control-height); flex-wrap: nowrap; gap: var(--space-1); padding: 0 var(--space-2); }
+  .si-seo-page.has-page-table .si-table-toolbar { min-height: var(--control-height); flex-wrap: nowrap; gap: var(--space-2); padding: var(--space-2) var(--space-3); }
   .si-seo-page.has-page-table .si-table-toolbar-content { flex: 1 1 0; flex-wrap: nowrap; }
   .si-seo-page.has-page-table .si-filter-bar-items { flex-wrap: nowrap; padding: 0; }
   .si-seo-page.has-page-table .si-seo-table-toolbar,

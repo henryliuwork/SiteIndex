@@ -28,7 +28,7 @@ SiteIndex 是一个本地桌面软件（Windows 为主，兼容 macOS，下载�
 
 ## UI/UX 硬性规则
 - 字体只用 `tokens.css` 中的 `--font-sans` / `--font-mono`，页面不得自行写 `font-family`。字体栈为 Geist（英文数字）→ Microsoft YaHei UI / PingFang SC（中文，系统字体）→ 随包 Source Han Sans SC（兜底，必须随 UI 打包，不依赖联网）。界面字重只用 400 与 600，不使用 500。
-- 正文字号使用字号 token；正文为 12px，任何文字不得小于 10px。页面不得新增裸字号、裸色值或裸 px 间距；新样式先使用或扩展语义 token。
+- 正文字号使用字号 token；正文为 13px，任何文字不得小于 11px。页面不得新增裸字号、裸色值或裸 px 间距；新样式先使用或扩展语义 token。
 - 控件统一使用 `--control-height`（32px）或 `--control-height-compact`（28px）。输入框与同行按钮组合使用共享 `InputWithAction`，页面不得自行拼 flex 组合。
 - Tab 只有项目导航 Tab（路由切换）和页内分段 Tab（内容切换）两种；不得新增第三层 Tab。窄窗口下项目导航 Tab 与页头操作按钮均收纳到“更多 ⋯”，禁止出现横向滚动条。
 - **界面精简与提示原则**：`Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.` 尽量通过布局和标签本身让用户直观理解，不写冗余副标题或大段操作说明；确需解释时使用共享 `<InfoTooltip>`（圆形 `i` 图标 hover/focus 展示短句）。
@@ -38,7 +38,7 @@ SiteIndex 是一个本地桌面软件（Windows 为主，兼容 macOS，下载�
 - **滚动**：含表格的页面窗口与内容区都不滚动，只有表格体内部滚动；无表格的页面只有项目头下方内容区滚动；一个页面只允许一个纵向滚动容器。
 - **D9 例外**：仅 `project-settings-config`、`project-settings-categories`、`project-settings-files` 允许页面内容区（`.si-page-frame-body`）纵向滚动，内嵌表格仍在表内滚动；外层 `.si-content`、`document`（html/body）、页面横向滚动和其他断言不豁免。
 - **页头按钮**：高 32px、左右内边距 12px、按钮间距 12px、图标 16px；一级显示 1 主 + ≤2 次（按 `DESIGN.md` §3 页面按钮表），其余进“更多 ⋯”；只在实测宽度不足时才收纳，1280×800 起必须完整显示主按钮与全部次要按钮。
-- **表格上方节奏**：SummaryLine / 已选筛选标签行 / 工具栏 / 表格四个区域之间统一 `--space-section-gap`（12px）；搜索框与筛选按钮高 32px、间距 8px，不得靠页面私有 margin 调整。
+- **表格上方节奏**：SummaryLine / 已选筛选标签行 / 工具栏 / 表格四个区域之间统一 `--space-section-gap`（12px）；带边框表格内部的 `.si-data-table > .si-table-toolbar` 统一内边距 `--space-3`（12px）并保留底部分隔线，避免搜索框紧贴表格边框；搜索框与筛选按钮高 32px、间距 8px，不得靠页面私有 margin 调整。
 - **表格列**：选择框 → 标识列 → 名称列 → 状态 → 度量 → 时间 → 右侧固定操作列；有 SKU 的表格 **SKU 单独成列居首并左侧固定**（等宽字体）；数字右对齐并用等宽数字。InfoTooltip 内长串必须折行，不得溢出气泡。完整规范与 `ui:check` 断言见 v0.8.0 roadmap §3。
 - **间距规范（v0.8.2）**：间距只用 4 的倍数 token；页面只用语义 token（`--gap-inline` 8、`--gap-group` 12、`--gap-block` 16、`--gap-page` 24、`--pad-control-x` 12、`--pad-chip-x/y` 12/4、`--pad-card` 16、`--gap-label-control` 4）。禁止裸 px 间距，组件内部对齐用 `gap` 不用 `margin`。控件高 32（紧凑 28）、左右内边距 12（紧凑 8）；相邻可交互控件间距 ≥ 8（页头按钮 12）；卡片之间 ≥ 16；**有边框、背景或指示线的元素，文字到边缘左右 ≥ 8、上下 ≥ 4**。完整矩阵与 `ui:check` 断言 S1–S10 见 v0.8.2 roadmap §3.1/§3.7；`spacing-baseline.json` 只减不增，迁移一页就删除该页条目。
 - **项目导航 Tab**：纯文字 + 底部指示线；指示线 2px 品牌色，贴项目头底边，宽 = 文字宽 + 24px，文字垂直居中，文字到指示线 ≥ 12px；页内 `Segmented` 不使用下划线。

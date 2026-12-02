@@ -312,7 +312,8 @@ describe("项目设置单页区块", () => {
     }));
     expect(updateConfig).not.toHaveBeenCalled();
     expect(screen.getByText("未保存关注分类")).toBeTruthy();
-    expect((screen.getByLabelText("一句话定位") as HTMLInputElement).value).toBe("尚未保存的品牌草稿");
+    fireEvent.click(screen.getByRole("button", { name: "基本与品牌" }));
+    expect((await screen.findByLabelText("一句话定位") as HTMLInputElement).value).toBe("尚未保存的品牌草稿");
 
     fireEvent.click(screen.getByRole("button", { name: "本地文件" }));
     fireEvent.click(await screen.findByRole("button", { name: "一键校验全部" }));

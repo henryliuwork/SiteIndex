@@ -103,7 +103,7 @@ export function scanCssText(source: string, rawCss: string, fontTokens: Map<stri
 
     if (property.startsWith("--fs-") && tokenFile) {
       const px = resolveFontPixels(cleanValue, fontTokens);
-      if (px !== undefined && px < 10) addFinding(findings, source, css, start, "font-below-minimum", signature);
+      if (px !== undefined && px < 11) addFinding(findings, source, css, start, "font-below-minimum", signature);
       continue;
     }
 
@@ -114,7 +114,7 @@ export function scanCssText(source: string, rawCss: string, fontTokens: Map<stri
       }
       if (sizeValue) {
         const px = resolveFontPixels(sizeValue, fontTokens);
-        if (px !== undefined && px < 10) addFinding(findings, source, css, start, "font-below-minimum", signature);
+        if (px !== undefined && px < 11) addFinding(findings, source, css, start, "font-below-minimum", signature);
       }
     }
 

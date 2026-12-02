@@ -39,6 +39,7 @@
 @media (max-height: 760px) {
   .si-page-frame:has(.si-schedules-page) > .si-page-frame-body { padding-bottom: 0; }
   .si-page-frame .si-schedules-page { gap: var(--space-2); }
+  .si-schedules-page .si-schedule-utility { max-height: 180px; overflow: auto; }
 }
 @media (max-width: 900px) { .si-system-task-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr); } .si-system-task-consistency { grid-column: 1 / -1; } }
 @media (max-width: 760px) { .si-schedule-filter { width: 100%; justify-content: space-between; } .si-schedule-filter .si-select-trigger { flex: 1; } .si-system-task-row { grid-template-columns: 1fr; } .si-system-task-consistency { grid-column: auto; } .si-orphan-schedule-list li { align-items: flex-start; flex-direction: column; } }

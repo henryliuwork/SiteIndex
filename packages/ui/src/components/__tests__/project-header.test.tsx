@@ -48,19 +48,18 @@ describe("ProjectHeader compact layout", () => {
     const scoped = within(container);
 
     expect(PROJECT_TABS.map(({ value }) => value)).toEqual([
-      "overview", "todos", "products", "seo", "content", "edm", "design", "readme", "runs", "settings",
+      "overview", "todos", "products", "seo", "content", "edm", "design", "runs", "settings",
     ]);
 
     const destinations = [
       ["概览", "/p/demo-store"],
-      ["待办", "/p/demo-store/todos"],
+      ["待办事项", "/p/demo-store/todos"],
       ["产品管理", "/p/demo-store/products"],
       ["SEO", "/p/demo-store/seo"],
-      ["内容", "/p/demo-store/content"],
+      ["博客管理", "/p/demo-store/content"],
       ["EDM", "/p/demo-store/edm"],
-      ["设计", "/p/demo-store/design"],
-      ["README", "/p/demo-store/readme"],
-      ["运行", "/p/demo-store/runs"],
+      ["设计Token", "/p/demo-store/design"],
+      ["抓取任务", "/p/demo-store/runs"],
       ["设置", "/p/demo-store/settings/config"],
     ] as const;
     for (const [label, path] of destinations) {

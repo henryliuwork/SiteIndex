@@ -11,18 +11,17 @@ import "./project-header.css";
 
 export const PROJECT_TABS = [
   { value: "overview", label: "概览" },
-  { value: "todos", label: "待办" },
+  { value: "todos", label: "待办事项" },
   { value: "products", label: "产品管理" },
   { value: "seo", label: "SEO" },
-  { value: "content", label: "内容" },
+  { value: "content", label: "博客管理" },
   { value: "edm", label: "EDM" },
-  { value: "design", label: "设计" },
-  { value: "readme", label: "README" },
-  { value: "runs", label: "运行" },
+  { value: "design", label: "设计Token" },
+  { value: "runs", label: "抓取任务" },
   { value: "settings", label: "设置" },
 ] as const;
 
-export type ProjectTab = (typeof PROJECT_TABS)[number]["value"];
+export type ProjectTab = (typeof PROJECT_TABS)[number]["value"] | "readme";
 type HeaderProject = Pick<ProjectSummary, "id" | "name" | "domain" | "platform" | "storage_location" | "sync">;
 
 export function projectTabId(projectId: ProjectSummary["id"], tab: ProjectTab): string {
@@ -114,7 +113,8 @@ function ProjectHeaderActions({ activeTab, actions, overflow = [] }: {
         .filter((node) => !node.hasAttribute("data-promoted-action"))
         .map((node) => node.getBoundingClientRect().width);
       const secondaryWidths = Array.from(probeRef.current?.children ?? [], (node) => node.getBoundingClientRect().width);
-      const activeIndex = PROJECT_TABS.findIndex((tab) => tab.value === activeTab);
+      const resolvedTab = activeTab === "readme" ? "settings" : activeTab;
+      const activeIndex = PROJECT_TABS.findIndex((tab) => tab.value === resolvedTab);
       const activeWidth = tabProbe.children[activeIndex]?.getBoundingClientRect().width ?? 0;
       if (!activeWidth || secondaryWidths.some((width) => !width)) return;
       const gap = Number.parseFloat(getComputedStyle(actionRow).columnGap) || 0;

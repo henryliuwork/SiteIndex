@@ -81,7 +81,17 @@ export function createEdmMock(): SiteIndexApi["edm"] {
         used: url ? "manual" : feed ? "feed" : "none",
       };
     }),
-    buildCommand: (_id, input: EdmCommandInput) => reply("edm-builder --theme \"" + input.theme + "\" --count " + input.count + (input.promo_code ? " --promo-code \"" + input.promo_code + "\"" : "")),
+    buildCommand: (id, input: EdmCommandInput) => reply(() => {
+      const skus = input.skus?.length ? input.skus.join(", ") : "按有货可推广商品筛选";
+      const lines = [
+        `请使用 edm-builder 技能为「${id}」准备并生成 EDM 邮件：`,
+        `- 活动主题：${input.theme}`,
+        `- 目标商品（${input.count} 个）：${skus}`,
+      ];
+      if (input.promo_code) lines.push(`- 优惠码：${input.promo_code}`);
+      lines.push(`- 渲染命令：siteindex edm render "${id}" "<用户指定的活动目录>"${input.promo_code ? ` --promo-code "${input.promo_code}"` : ""}`);
+      return lines.join("\n");
+    }),
     candidates: (id, query) => reply(() => {
       const key = projectKey(id);
       const records = new Map(recordsByProject[key].map((row) => [row.sku, row]));

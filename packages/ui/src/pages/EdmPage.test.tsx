@@ -355,8 +355,7 @@ describe("EdmPage D-5", () => {
     expect(parentFilter.closest(".si-filter-popover-checkbox")?.querySelector(".si-checkbox-row")).toBeTruthy();
     const imageRuleTooltip = screen.getByRole("button", { name: "首图选择规则" });
     expect(imageRuleTooltip.closest(".si-edm-info-item")?.textContent).toContain("首图");
-    const discountTooltip = screen.getByRole("button", { name: "折扣档位说明" });
-    expect(discountTooltip.closest(".si-edm-info-item")?.textContent).toContain("折扣");
+    expect(screen.queryByRole("button", { name: "折扣档位说明" })).toBeNull();
     const skuHeader = screen.getByRole("table").querySelector<HTMLTableCellElement>("thead th:nth-child(2)");
     expect(skuHeader?.textContent).toContain("SKU");
     expect(skuHeader?.classList.contains("is-sticky-left")).toBe(true);
@@ -410,15 +409,14 @@ describe("EdmPage D-5", () => {
     expect(await screen.findByText("edm-builder 指令已复制。")).toBeTruthy();
   }, 15_000);
 
-  it("折扣档位列显示，未配置档位时明确说明不会自动选择", async () => {
-    await renderEdmPage(true, false, undefined, false, false, { discountTiers: [] });
-    expect(await screen.findByRole("button", { name: "折扣档位说明" })).toBeTruthy();
+  it("移除折扣档位列及说明，并支持复制完整 EDM 指令", async () => {
+    const { mockApi } = await renderEdmPage(true, false, undefined, false, false, { discountTiers: [] });
     expect(await screen.findByRole("button", { name: "列设置" })).toBeTruthy();
-  }, 15_000);
-
-  it("折扣档位配置已有值但保存 IPC 未就绪时显示只读提示", async () => {
-    await renderEdmPage(true, false, undefined, false, false, { discountTiers: [10, 20] });
-    expect(await screen.findByRole("button", { name: "折扣档位说明" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "折扣档位说明" })).toBeNull();
+    expect(screen.queryByText("折扣档位")).toBeNull();
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+    fireEvent.click(screen.getByRole("button", { name: "生成命令" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(expect.stringContaining("edm-builder")));
   }, 15_000);
 
   it("未启用分组时点击父 SKU 筛选展示 Core 预览并引导到项目设置", async () => {

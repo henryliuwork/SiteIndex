@@ -10,8 +10,6 @@ import { projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, DetailPanel, Drawer, FilterBar, FilterCheckbox, FilterPill, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
 import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-settings-config/sku-grouping-preview";
 import { getEdmMediaCapability } from "./edm/media-capability";
-import { getEdmDiscountTierCapability, type EdmDiscountTierCapability } from "./edm/discount-tier-capability";
-import { EdmDiscountTierCell } from "./edm/discount-tier-cell";
 import { edmMediaJobMonitor, type EdmMediaRunSnapshot } from "./edm/media-job-monitor";
 import { getEdmExportCapability, isEdmExportDefinitiveNoWrite, isEdmExportOutcomeUnknown } from "./edm/export-capability";
 import { beginEdmExportAttempt, getEdmExportSafetyState, keepEdmExportAttemptBlocked, resolveEdmExportAttempt, subscribeEdmExportSafety } from "./edm/export-retry-state";
@@ -26,7 +24,6 @@ function viewFromUrl(params: URLSearchParams): ImageView {
   return view === "none" || view === "in_stock" || view === "no_feed" || view === "has_manual" ? view : "all";
 }
 const stockLabels: Record<StockStatus, string> = { in_stock: "有货", out_of_stock: "缺货", preorder: "预售", unknown: "未知" };
-const EMPTY_DISCOUNT_TIERS: number[] = [];
 const viewOptions: { value: ImageView; label: string }[] = [
   { value: "all", label: "全部" }, { value: "in_stock", label: "有货" }, { value: "none", label: "缺图" }, { value: "no_feed", label: "未抓取到首图" },
   { value: "has_manual", label: "已填手动图" },
@@ -266,12 +263,11 @@ function feedImageLabel(url: string | null): string {
   try { return new URL(url).pathname; } catch { return url; }
 }
 
-function imageColumns(projectId: string, discountTiers: readonly number[], discountTierCapability: EdmDiscountTierCapability): ColumnDef<SkuImageRow, unknown>[] {
+function imageColumns(projectId: string): ColumnDef<SkuImageRow, unknown>[] {
   return [
     { id: "sku", accessorKey: "sku", header: "SKU", meta: { width: 150, grow: 0, minWidth: 120, sticky: "left", text: "single" }, enableHiding: false, cell: ({ row }) => <code className="si-edm-sku">{row.original.sku}</code>, enableSorting: true },
     { id: "product", accessorKey: "title", header: "产品 / 变体", meta: { width: 270, grow: 2, minWidth: 200, text: "single" }, enableHiding: false, cell: ({ row }) => <span className="si-edm-product"><strong>{row.original.title}</strong><small>{row.original.variant_title || "默认款"}</small></span>, enableSorting: true },
     { id: "stock_status", accessorKey: "stock_status", header: "库存", meta: { width: 88, grow: 0, minWidth: 88, text: "single", defaultHidden: true }, cell: ({ row }) => <Chip tone={stockTone[row.original.stock_status]}>{stockLabels[row.original.stock_status]}</Chip>, enableSorting: true },
-    { id: "discount_tier", accessorKey: "discount_tier", header: "折扣档位", meta: { width: 148, grow: 0, minWidth: 136, text: "single", defaultHidden: true }, cell: ({ row }) => <EdmDiscountTierCell projectId={projectId} row={row.original} tiers={discountTiers} capability={discountTierCapability} /> },
     { id: "feed_image_url", accessorKey: "feed_image_url", header: "抓取到的首图 URL", meta: { width: 320, grow: 2, minWidth: 220, text: "single", defaultHidden: true }, cell: ({ row }) => <span className="si-edm-feed-cell"><ImageThumbnail src={row.original.feed_image_url} label={row.original.sku + " Feed 首图"} /><code title={row.original.feed_image_url ?? undefined}>{feedImageLabel(row.original.feed_image_url)}</code></span> },
     { id: "manual_image_url", accessorKey: "manual_image_url", header: "手动输入的首图 URL", meta: { width: 320, grow: 2, minWidth: 280, text: "single" }, cell: ({ row }) => <ManualImageCell projectId={projectId} row={row.original} /> },
     { id: "used", accessorKey: "used", header: "agent 使用", meta: { width: 112, grow: 0, minWidth: 100, text: "single" }, cell: ({ row }) => <Chip tone={row.original.used === "manual" ? "info" : row.original.used === "feed" ? "ok" : "danger"}>{row.original.used === "manual" ? "手动首图" : row.original.used === "feed" ? "抓取首图" : "缺图"}</Chip>, enableSorting: true },
@@ -367,8 +363,6 @@ export function EdmPage() {
   });
   const project = projectQuery.data?.summary;
   const skuGrouping = projectQuery.data?.config.sku_grouping;
-  const discountTiers = projectQuery.data?.config.edm?.discount_tiers ?? EMPTY_DISCOUNT_TIERS;
-  const discountTierCapability = getEdmDiscountTierCapability(api);
   const mediaCapability = getEdmMediaCapability(api);
   const exportCapability = getEdmExportCapability(api);
   const exportIndex = api.edm.exportIndex;
@@ -464,7 +458,7 @@ export function EdmPage() {
   const groupingEnabled = skuGrouping?.enabled === true;
   const groupingRule: SkuGroupingRule = skuGrouping?.rule ?? { type: "separator", value: "-" };
   const summary = summaryQuery.data;
-  const columns = useMemo(() => imageColumns(id, discountTiers, discountTierCapability), [id, discountTiers, discountTierCapability.available, discountTierCapability.message]);
+  const columns = useMemo(() => imageColumns(id), [id]);
   const currentView: ImageView = query.filters?.view ?? "all";
   const missingImageCount = currentView === "none" ? listQuery.data?.total : summary?.none;
   const imageQueriesFetching = useIsFetching({ queryKey: ["edm", "images", id] });
@@ -541,7 +535,13 @@ export function EdmPage() {
   };
   const copyCommand = async () => {
     try {
-      const input: EdmCommandInput = { theme: "当前 EDM 活动", count: summary?.total ?? 1 };
+      const targetRows = selectedRows.length ? selectedRows : (listQuery.data?.rows ?? []).filter((row) => row.stock_status === "in_stock");
+      const skus = targetRows.map((row) => row.sku).slice(0, 30);
+      const input: EdmCommandInput = {
+        theme: "当前 EDM 活动",
+        count: skus.length || summary?.total || 1,
+        ...(skus.length ? { skus } : {}),
+      };
       const command = await api.edm.buildCommand(id, input);
       await api.shell.copyText(command);
       toast.success("edm-builder 指令已复制。");
@@ -735,7 +735,6 @@ export function EdmPage() {
         right={<>
           {missingImageCount !== undefined && <div className="si-edm-summary">
             <span className="si-edm-info-item"><span>首图</span><InfoTooltip label="首图选择规则" content="优先使用抓取首图；手动地址用于补充且不会被同步覆盖；两者都没有时显示缺图。" /></span>
-            {(discountTiers.length === 0 || !discountTierCapability.available) && <span className="si-edm-info-item"><span>折扣</span><InfoTooltip label="折扣档位说明" content={discountTiers.length === 0 ? "当前项目未配置折扣档位；配置可选百分比后即可逐行选择。" : `折扣档位暂时只读。${discountTierCapability.message}`} /></span>}
           </div>}
           <FilterCheckbox label="仅展示父 SKU" checked={Boolean(query.filters?.parent_only && groupingEnabled)} onCheckedChange={onParentOnlyChange} />
           <span className="si-table-result-count">显示 {listQuery.data?.rows.length ?? 0} / {listQuery.data?.total ?? 0} 条</span>

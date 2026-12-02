@@ -58,31 +58,30 @@ describe("Drawer and Toast", () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it("tints the native title bar while a Drawer is open and restores white after close", async () => {
+  it("keeps the native title bar untinted while a Drawer opens and closes", async () => {
     const setTitleBarOverlayColor = vi.fn();
     installTitleBarBridge(setTitleBarOverlayColor);
     render(<DrawerHarness />);
 
     fireEvent.click(screen.getByRole("button", { name: "打开详情" }));
-    await waitFor(() => expect(setTitleBarOverlayColor).toHaveBeenLastCalledWith("#BCBEBD"));
+    expect(await screen.findByRole("dialog", { name: "库存详情" })).toBeTruthy();
+    expect(setTitleBarOverlayColor).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "关闭抽屉" }));
-    await waitFor(() => expect(setTitleBarOverlayColor).toHaveBeenLastCalledWith("#FFFFFF"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(setTitleBarOverlayColor).not.toHaveBeenCalled();
   });
 
-  it("keeps the tint until the final Drawer closes and clears it when an open Drawer unmounts", async () => {
+  it("keeps the native title bar untinted across multiple stacked Drawers", () => {
     const setTitleBarOverlayColor = vi.fn();
     installTitleBarBridge(setTitleBarOverlayColor);
     const view = render(<MultipleDrawerHarness />);
 
     fireEvent.click(screen.getByRole("button", { name: "同时打开两个" }));
-    expect(setTitleBarOverlayColor).toHaveBeenNthCalledWith(1, "#BCBEBD");
-    expect(setTitleBarOverlayColor).toHaveBeenNthCalledWith(2, "#8C8F8D");
-    // Radix 把非顶层 modal 隐藏在可访问树外；测试直接触发其中一个抽屉的关闭回调。
+    expect(setTitleBarOverlayColor).not.toHaveBeenCalled();
     const closeButtons = screen.getAllByRole("button", { name: "关闭抽屉", hidden: true });
     fireEvent.click(closeButtons[1]!);
-    expect(setTitleBarOverlayColor).toHaveBeenLastCalledWith("#BCBEBD");
     view.unmount();
-    expect(setTitleBarOverlayColor).toHaveBeenLastCalledWith("#FFFFFF");
+    expect(setTitleBarOverlayColor).not.toHaveBeenCalled();
   });
 
   it("degrades safely when the Desktop bridge is missing or throws", () => {
