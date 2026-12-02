@@ -77,7 +77,7 @@ describe("workspace.create", () => {
     expect(manifest.paths["seo.blog"]).toBe("03-seo/blog");
     expect(skills.skills.length).toBeGreaterThan(0);
     expect(skills.skills.some((skill) => skill.name === "edm-builder")).toBe(false);
-    expect(await readFile(path.join(target, ".env"), "utf8")).toBe("");
+    expect(await readFile(path.join(target, ".env"), "utf8")).toContain("API Key");
     expect(await readFile(path.join(target, ".gitignore"), "utf8")).toContain(".env");
     expect(readme).toContain("workspace-map");
     expect(readme).toContain("03-seo/blog");
