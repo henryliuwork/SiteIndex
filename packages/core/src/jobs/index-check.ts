@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
-import { pathsFor, type SeoPage } from "@siteindex/shared";
+import { pathsFor, type SeoIndexHistoryEntry, type SeoPage } from "@siteindex/shared";
+import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { writeJsonl } from "../io/jsonl";
 import { resolveProjectLayoutOrLegacy } from "../io/project-layout";
@@ -11,6 +12,8 @@ const CAPTCHA_SELECTOR = "iframe[src*='recaptcha'], #captcha-form, form[action*=
 export interface IndexCheckOptions {
   projectPath: string;
   pages: SeoPage[];
+  /** Optional explicit subset of URLs to check (e.g. single page from Drawer). */
+  urls?: string[];
   executablePath: string;
   launchBrowser: BrowserLauncher;
   checkedAt?: string;
@@ -66,7 +69,12 @@ function defaultWait(milliseconds: number): Promise<void> {
 
 export async function runIndexCheck(options: IndexCheckOptions): Promise<IndexCheckResult> {
   if (!options.executablePath.trim()) throw siteError("BROWSER_UNAVAILABLE", "请由调用方提供 Chrome 或 Edge 的 executablePath。");
-  const eligible = options.pages.filter((page) => typeof page.url === "string" && /^https?:\/\//i.test(page.url));
+  const requestedSet = options.urls?.length ? new Set(options.urls.map((u) => normalizeUrl(u))) : null;
+  const eligible = options.pages.filter((page) =>
+    typeof page.url === "string" &&
+    /^https?:\/\//i.test(page.url) &&
+    (!requestedSet || requestedSet.has(normalizeUrl(page.url))),
+  );
   const selected = eligible.slice(0, INDEX_CHECK_LIMIT);
   if (selected.length === 0) return { checked: 0, indexed: 0, not_indexed: 0, unchecked: 0, captcha: false };
 
@@ -81,11 +89,13 @@ export async function runIndexCheck(options: IndexCheckOptions): Promise<IndexCh
   const random = options.random ?? Math.random;
   const wait = options.wait ?? defaultWait;
   const checkedAt = options.checkedAt ?? new Date().toISOString().slice(0, 10);
+  const checkedAtIso = options.checkedAt && options.checkedAt.includes("T") ? options.checkedAt : new Date().toISOString();
   let checked = 0;
   let indexed = 0;
   let notIndexed = 0;
   let captcha = false;
   const updated = new Map<string, SeoPage>();
+  const historyEntries: SeoIndexHistoryEntry[] = [];
   try {
     const page = await browser.newPage();
     try {
@@ -101,7 +111,16 @@ export async function runIndexCheck(options: IndexCheckOptions): Promise<IndexCh
           break;
         }
         const present = await hasTargetResult(page, target.url);
+        const previous = typeof target.google_indexed === "boolean" ? target.google_indexed : null;
         updated.set(target.url, { ...target, google_indexed: present, index_checked_at: checkedAt });
+        historyEntries.push({
+          url: target.url,
+          checked_at: checkedAtIso,
+          indexed: present,
+          previous_indexed: previous,
+          changed: previous !== null && previous !== present,
+          source: "browser",
+        });
         checked += 1;
         if (present) indexed += 1;
         else notIndexed += 1;
@@ -117,6 +136,12 @@ export async function runIndexCheck(options: IndexCheckOptions): Promise<IndexCh
     const rows = options.pages.map((page) => updated.get(page.url) ?? page);
     const paths = pathsFor(await resolveProjectLayoutOrLegacy(options.projectPath));
     await writeJsonl(path.join(options.projectPath, paths.seoPages), rows as unknown as Record<string, unknown>[], "seo_page");
+    if (historyEntries.length > 0) {
+      const historyPath = path.join(options.projectPath, paths.seoIndexHistory);
+      await mkdir(path.dirname(historyPath), { recursive: true });
+      const lines = historyEntries.map((entry) => JSON.stringify(entry)).join("\n") + "\n";
+      await appendFile(historyPath, lines, "utf8");
+    }
   }
   return {
     checked,

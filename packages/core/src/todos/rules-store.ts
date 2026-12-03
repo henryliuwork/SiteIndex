@@ -20,6 +20,7 @@ const SEO_BUILTIN_RULES: readonly TodoRuleConfigItem[] = Object.entries(SEO_RULE
   name: `SEO：${label}`,
   module: "seo",
   description: `当页面存在「${label}」问题时生成待办。`,
+  condition: `SEO 抓取发现页面存在未解决的「${label}」（规则 ${rule}）且该规则未被全局忽略。`,
   severity: "mid",
   builtin: true,
   enabled: true,
@@ -31,6 +32,7 @@ export const BUILTIN_TODO_RULES: readonly TodoRuleConfigItem[] = [
     name: "库存状态未知",
     module: "products",
     description: "在售 SKU 最新库存状态为未知时生成待办。",
+    condition: "在售 SKU（status = active）在最新库存快照中 stock_status = unknown。",
     severity: "mid",
     builtin: true,
     enabled: true,
@@ -40,6 +42,7 @@ export const BUILTIN_TODO_RULES: readonly TodoRuleConfigItem[] = [
     name: "Feed 缺席但页面仍有货",
     module: "products",
     description: "商品从 Feed 消失但页面仍显示有货时生成高优待办。",
+    condition: "库存事件记录到 feed_anomaly（Feed 中缺失该 SKU，但回访商品页仍显示有货），且后续同步尚未恢复。",
     severity: "high",
     builtin: true,
     enabled: true,
@@ -49,6 +52,7 @@ export const BUILTIN_TODO_RULES: readonly TodoRuleConfigItem[] = [
     name: "SKU 分组碰撞",
     module: "products",
     description: "推算出的父 SKU 与现有子 SKU 冲突时提醒核查分组规则。",
+    condition: "已启用父子 SKU 分组，且按当前规则推导出的虚拟父 SKU 与 Feed 中已存在的在售 SKU 重名。",
     severity: "mid",
     builtin: true,
     enabled: true,
@@ -58,6 +62,7 @@ export const BUILTIN_TODO_RULES: readonly TodoRuleConfigItem[] = [
     name: "产品目录缺口",
     module: "products",
     description: "全站目录与产品源存在未收录或缺失商品时提醒补齐。",
+    condition: "Sitemap 或站内商品页存在未出现在商品目录/Feed 中的商品 URL。",
     severity: "mid",
     builtin: true,
     enabled: true,
@@ -68,6 +73,7 @@ export const BUILTIN_TODO_RULES: readonly TodoRuleConfigItem[] = [
     name: "可推广商品缺少可用图片",
     module: "edm",
     description: "可参与 EDM 推广的有货商品缺少可用图片 URL 时生成待办。",
+    condition: "商品 stock_status = in_stock、未标记 exclude_edm，且既无 Feed 首图也无手动图片 URL。",
     severity: "mid",
     builtin: true,
     enabled: true,
@@ -77,6 +83,7 @@ export const BUILTIN_TODO_RULES: readonly TodoRuleConfigItem[] = [
     name: "同步任务失败",
     module: "runs",
     description: "最近一次每日或每周同步失败或部分失败时生成待办。",
+    condition: "每日同步（daily）或每周同步（weekly）最近一次运行状态为 failed 或 partial。",
     severity: "high",
     builtin: true,
     enabled: true,
@@ -86,6 +93,7 @@ export const BUILTIN_TODO_RULES: readonly TodoRuleConfigItem[] = [
     name: "同步数据过期",
     module: "runs",
     description: "每日同步超过 36 小时或每周同步超过 14 天未成功时提醒。",
+    condition: "距最近一次成功的 daily 运行超过 36 小时，或距最近一次成功的 weekly 运行超过 14 天。",
     severity: "mid",
     builtin: true,
     enabled: true,
@@ -114,11 +122,13 @@ function normalizeCustomRules(raw: unknown): Omit<TodoRuleConfigItem, "builtin">
     const module: TodoRuleModule = item.module && VALID_MODULES.has(item.module) ? item.module : "custom";
     const severity: Severity = item.severity && VALID_SEVERITIES.has(item.severity) ? item.severity : "mid";
     const description = typeof item.description === "string" && item.description.trim() ? item.description.trim() : undefined;
+    const condition = typeof item.condition === "string" && item.condition.trim() ? item.condition.trim() : undefined;
     result.push({
       id,
       name,
       module,
       ...(description ? { description } : {}),
+      ...(condition ? { condition } : {}),
       severity,
       enabled: item.enabled !== false,
     });

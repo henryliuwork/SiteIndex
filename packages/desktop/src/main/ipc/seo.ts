@@ -43,5 +43,7 @@ export function createSeoHandlers(context: IpcContext): IpcHandlerImplementation
       context.withProject(id, (projectId) =>
         context.jobs.run({ projectPath: context.projects.resolveProject(projectId), job: "index-check" }),
       ),
+    "seo.indexHistory": (...args) =>
+      context.withProject(args[0], (id) => context.core.seo.indexHistory!(id, args[1] as string | undefined)),
   };
 }

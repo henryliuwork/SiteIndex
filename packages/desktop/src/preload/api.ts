@@ -116,6 +116,8 @@ export function createApiBridge(transport: IpcTransport): SiteIndexApi {
       listSkus: (...args) => invoke<SiteIndexApi["inventory"]["listSkus"]>("inventory.listSkus", ...args),
       dailyReport: (...args) => invoke<SiteIndexApi["inventory"]["dailyReport"]>("inventory.dailyReport", ...args),
       exportCsv: (...args) => invoke<SiteIndexApi["inventory"]["exportCsv"]>("inventory.exportCsv", ...args),
+      skuTimeline: (...args) =>
+        invoke<NonNullable<SiteIndexApi["inventory"]["skuTimeline"]>>("inventory.skuTimeline", ...args),
     },
     products: {
       list: (...args) => invoke<SiteIndexApi["products"]["list"]>("products.list", ...args),
@@ -157,6 +159,8 @@ export function createApiBridge(transport: IpcTransport): SiteIndexApi {
       getPage: (...args) => invoke<SiteIndexApi["seo"]["getPage"]>("seo.getPage", ...args),
       googleSiteUrl: (...args) => invoke<SiteIndexApi["seo"]["googleSiteUrl"]>("seo.googleSiteUrl", ...args),
       checkIndex: (...args) => invoke<SiteIndexApi["seo"]["checkIndex"]>("seo.checkIndex", ...args),
+      indexHistory: (...args) =>
+        invoke<NonNullable<SiteIndexApi["seo"]["indexHistory"]>>("seo.indexHistory", ...args),
     },
     content: {
       summary: (...args) => invoke<SiteIndexApi["content"]["summary"]>("content.summary", ...args),
