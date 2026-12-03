@@ -3,7 +3,7 @@ import { api, apiErrorMessage } from "../api";
 import { ApiErrorNotice } from "./ApiErrorNotice";
 import { Button } from "./primitives";
 import { useToast } from "./overlays";
-import { displayVersion, useAnyRunningJob, useUpdatesController, type UpdateAction, type UpdateStatus } from "../updates";
+import { displayVersion, formatUpdatePercent, useAnyRunningJob, useUpdatesController, type UpdateAction, type UpdateStatus } from "../updates";
 import "./update-reminder.css";
 
 function actionFor(status: UpdateStatus): UpdateAction | "manual" | null {
@@ -37,8 +37,9 @@ export function UpdateReminder({ collapsed }: { collapsed: boolean }) {
       catch (cause) { toast.error("无法打开下载页面：" + apiErrorMessage(cause, "请稍后重试。")); }
     } else if (action && action !== "manual") await controller.run(action);
   };
+  const percent = formatUpdatePercent(status.percent);
   const label = status.state === "downloading"
-    ? `正在下载 ${Math.max(0, Math.min(100, status.percent ?? 0))}%`
+    ? `正在下载 ${percent}%`
     : status.state === "ready" ? "新版本已就绪"
       : status.state === "error" ? "检查更新失败"
         : `有新版本 v${displayVersion(status.latest)}`;
@@ -58,8 +59,8 @@ export function UpdateReminder({ collapsed }: { collapsed: boolean }) {
       {status.state === "error" ? <ApiErrorNotice className="si-update-error-notice" label={label} error={controller.query.error} detail={status.error} /> : <strong>{label}</strong>}
       {status.state === "available" && <span>SiteIndex {displayVersion(status.current)}</span>}
     </div>
-    {status.state === "downloading" && <div className="si-update-progress" role="progressbar" aria-label="更新下载进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.max(0, Math.min(100, status.percent ?? 0))}>
-      <span style={{ width: `${Math.max(0, Math.min(100, status.percent ?? 0))}%` }} />
+    {status.state === "downloading" && <div className="si-update-progress" role="progressbar" aria-label="更新下载进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+      <span style={{ width: `${percent}%` }} />
     </div>}
     {status.state === "ready" && runningQuery.data && <span className="si-update-deferred">将在当前任务完成后安装</span>}
     {status.state === "ready" && runningQuery.isLoading && <small className="si-update-deferred" role="status">正在读取当前任务状态…</small>}

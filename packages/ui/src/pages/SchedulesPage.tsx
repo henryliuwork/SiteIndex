@@ -304,7 +304,7 @@ export function SchedulesPage() {
   const openProjectRuns = (row: ScheduleProjectRow) => navigate(`/p/${row.project.id}/runs`);
   const hasSystemTasks = typeof api.schedule.listSystemTasks === "function";
   const hasOrphans = typeof api.schedule.listOrphans === "function";
-  return <PageFrame kind="global" scroll="table" header={<PageHeader title="定时任务" meta={mode ? `当前模式：${mode}` : undefined} actions={<>
+  return <PageFrame kind="global" scroll="table" header={<PageHeader title="项目任务" meta={mode ? `当前模式：${mode}` : undefined} actions={<>
     {hasSystemTasks && <Button aria-controls="si-schedule-system-panel" aria-expanded={openUtility === "system"} onClick={() => setOpenUtility((current) => current === "system" ? null : "system")}>系统计划任务</Button>}
     {hasOrphans && <Button aria-controls="si-schedule-orphans-panel" aria-expanded={openUtility === "orphans"} onClick={() => setOpenUtility((current) => current === "orphans" ? null : "orphans")}>孤立任务</Button>}
   </>} />}>

@@ -81,7 +81,7 @@ async function renderSettings(options: { settings?: AppSettings; wordpress?: boo
 }
 
 describe("AppSettingsPage background options", () => {
-  it("exposes stable selectors for the Webhook and WordPress password fields", async () => {
+  it("exposes stable selectors for WordPress password fields and hides the removed notifications tab", async () => {
     const bridge = createCredentialBridge();
     await renderSettings({ wordpress: true, bridge });
 
@@ -89,59 +89,56 @@ describe("AppSettingsPage background options", () => {
     expect(await screen.findByTestId("app-settings-wordpress-application-password")).toBe(screen.getByLabelText("应用程序密码"));
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-    fireEvent.click(screen.getByRole("tab", { name: "通知" }));
-    expect(await screen.findByTestId("app-settings-dingtalk-webhook")).toBe(screen.getByLabelText("钉钉机器人 Webhook"));
+    expect(screen.queryByRole("tab", { name: "通知" })).toBeNull();
   });
 
-  it("keeps another session's notification change and retries only the edited field after refresh", async () => {
+  it("keeps another session's setting change and retries only the edited field after refresh", async () => {
     const { mockApi, save, externalUpdate } = await renderSettings();
-    fireEvent.click(await screen.findByRole("tab", { name: "通知" }));
-    externalUpdate({ notify: { on_success: true } as AppSettings["notify"] });
-    fireEvent.click(screen.getByRole("checkbox", { name: "失败时" }));
+    const closeToTray = await screen.findByRole("checkbox", { name: /关闭窗口时最小化到托盘/ });
+    externalUpdate({ launch_at_login: true });
+    fireEvent.click(closeToTray);
 
     await screen.findByText("配置已在别处更新");
-    expect(save).toHaveBeenLastCalledWith({ notify: { on_failure: false } }, {
-      revision: "1", dirty_paths: ["notify.on_failure"], clear: [],
+    expect(save).toHaveBeenLastCalledWith({ close_to_tray: false }, {
+      revision: "1", dirty_paths: ["close_to_tray"], clear: [],
     });
-    expect((await mockApi.settings.get()).notify).toMatchObject({ on_success: true, on_failure: true });
+    expect(await mockApi.settings.get()).toMatchObject({ launch_at_login: true, close_to_tray: true });
 
     fireEvent.click(screen.getByRole("button", { name: "刷新设置" }));
     await waitFor(() => expect(screen.queryByText("配置已在别处更新")).toBeNull());
-    fireEvent.click(screen.getByRole("checkbox", { name: "失败时" }));
-    await waitFor(async () => expect((await mockApi.settings.get()).notify).toMatchObject({ on_success: true, on_failure: false }));
-    expect(save).toHaveBeenLastCalledWith({ notify: { on_failure: false } }, {
-      revision: "2", dirty_paths: ["notify.on_failure"], clear: [],
+    fireEvent.click(screen.getByRole("checkbox", { name: /关闭窗口时最小化到托盘/ }));
+    await waitFor(async () => expect(await mockApi.settings.get()).toMatchObject({ launch_at_login: true, close_to_tray: false }));
+    expect(save).toHaveBeenLastCalledWith({ close_to_tray: false }, {
+      revision: "2", dirty_paths: ["close_to_tray"], clear: [],
     });
   });
 
-  it("skips unchanged inputs and marks an intentional cleared webhook", async () => {
+  it("skips unchanged inputs and marks an intentional cleared browser path", async () => {
     const { save } = await renderSettings();
     fireEvent.blur(await screen.findByLabelText("本机设备名"));
     expect(save).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("tab", { name: "通知" }));
-    const webhook = screen.getByLabelText("钉钉机器人 Webhook");
-    fireEvent.change(webhook, { target: { value: "synthetic-hook" } });
-    fireEvent.blur(webhook);
+    fireEvent.click(screen.getByRole("tab", { name: "浏览器与命令行" }));
+    const browserInput = screen.getByLabelText("自定义路径");
+    fireEvent.change(browserInput, { target: { value: "C:/Custom/chrome.exe" } });
+    fireEvent.blur(browserInput);
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    fireEvent.change(webhook, { target: { value: "" } });
-    fireEvent.blur(webhook);
+    fireEvent.change(browserInput, { target: { value: "" } });
+    fireEvent.blur(browserInput);
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
-    expect(save).toHaveBeenLastCalledWith({ notify: { dingtalk_webhook: null } }, {
-      revision: "2", dirty_paths: ["notify.dingtalk_webhook"], clear: ["notify.dingtalk_webhook"],
+    expect(save).toHaveBeenLastCalledWith({ browser: { channel: "chrome", executable_path: null } }, {
+      revision: "2", dirty_paths: ["browser.channel", "browser.executable_path"], clear: ["browser.executable_path"],
     });
   });
 
   it("keeps another unsaved field in the draft after a checkbox save", async () => {
     const { mockApi } = await renderSettings();
-    fireEvent.click(await screen.findByRole("tab", { name: "通知" }));
-    const webhook = screen.getByLabelText("钉钉机器人 Webhook") as HTMLInputElement;
-    fireEvent.change(webhook, { target: { value: "synthetic-pending-hook" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: "成功时" }));
-    await waitFor(async () => expect((await mockApi.settings.get()).notify.on_success).toBe(true));
-    expect(webhook.value).toBe("synthetic-pending-hook");
-    fireEvent.blur(webhook);
-    await waitFor(async () => expect((await mockApi.settings.get()).notify.dingtalk_webhook).toBe("synthetic-pending-hook"));
+    const deviceInput = await screen.findByLabelText("本机设备名") as HTMLInputElement;
+    fireEvent.change(deviceInput, { target: { value: "Office-PC-Draft" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /开机时启动 SiteIndex/ }));
+    await waitFor(async () => expect((await mockApi.settings.get()).launch_at_login).toBe(true));
+    expect(deviceInput.value).toBe("Office-PC-Draft");
+    fireEvent.blur(deviceInput);
+    await waitFor(async () => expect((await mockApi.settings.get()).device_name).toBe("Office-PC-Draft"));
   });
 
   it("keeps untouched browser and notification fields when a nested patch is saved", async () => {

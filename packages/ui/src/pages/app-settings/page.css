@@ -37,7 +37,13 @@
 .si-update-settings-row .si-update-progress { width: min(100%, 360px); }
 .si-update-notes { color: var(--color-ink-2); font-size: var(--fs-body); }
 .si-update-notes summary { width: fit-content; color: var(--color-brand-strong); cursor: pointer; }
-.si-update-notes pre { max-height: 180px; margin: var(--space-2) 0 0; overflow: auto; color: var(--color-muted); font: var(--fw-body) var(--fs-body)/1.6 var(--font-sans); white-space: pre-wrap; }
+.si-release-notes-markdown { display: grid; gap: var(--space-2); max-height: 220px; margin-top: var(--space-2); padding: var(--space-3); overflow: auto; border: 1px solid var(--color-line-soft); border-radius: var(--radius-control); background: var(--color-subtle); color: var(--color-ink-2); font-size: var(--fs-body); line-height: 1.6; }
+.si-release-notes-markdown p { margin: 0; }
+.si-release-notes-heading { color: var(--color-ink); font-weight: 600; }
+.si-release-notes-heading.is-level-1, .si-release-notes-heading.is-level-2 { font-size: var(--fs-sub-title); }
+.si-release-notes-markdown ul, .si-release-notes-markdown ol { display: grid; gap: var(--space-1); margin: 0; padding-left: var(--space-4); }
+.si-release-notes-markdown strong { color: var(--color-ink); font-weight: 600; }
+.si-release-notes-markdown code { padding: 0 var(--space-1); border-radius: 4px; background: var(--color-neutral-soft); color: var(--color-ink); font-family: var(--font-mono); font-size: var(--fs-caption); }
 @media (max-width: 900px) { .si-app-setting-row { grid-template-columns: 160px minmax(0,1fr) auto; gap: var(--space-2); } .si-notify-row { grid-template-columns: 160px minmax(0,1fr); } .si-notify-row > span { display: none; } }
 @media (max-width: 640px) { .si-app-settings-card { padding-right: var(--space-4); padding-left: var(--space-4); } .si-app-setting-row { grid-template-columns: 1fr; align-items: start; gap: var(--space-2); } .si-app-setting-row > .si-button, .si-app-setting-row > .si-chip, .si-app-setting-row > .si-platform-actions, .si-update-settings-actions { justify-self: start; } .si-project-root-row > .si-button { margin-top: 0; } .si-browser-detected > span:nth-child(2) { display: grid; } .si-setting-path { margin-left: 0; } }
 

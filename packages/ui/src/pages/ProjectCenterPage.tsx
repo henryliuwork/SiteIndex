@@ -8,7 +8,7 @@ import { Link, useNavigate } from "react-router-dom";
 import type { CreateWorkspaceOnlyInput, Kpi, ListQuery, ProjectSummary, RunLog, SeoIssue, WorkspaceCreateInput } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Card, Chip, ConfirmDialog, DataTable, Drawer, EmptyState, formatDateTime, InfoTooltip, Input, InputWithAction, KpiCard, Notice, PageFrame, PageHeader, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, EmptyState, formatDateTime, InfoTooltip, Input, InputWithAction, KpiCard, Notice, PageFrame, PageHeader, useToast } from "../components";
 import { feedConfigurationStatus, projectWarningAction } from "./project-center/feed-action";
 import { WorkspaceImportCheckDialog } from "./project-center/workspace-import-dialog";
 import { workspaceDirectoryTree, workspacePathJoin } from "./new-project/workspace-preview";
@@ -66,9 +66,15 @@ function runSummary(run: RunLog): string {
   return Object.entries(counts).slice(0, 4).map(([name, count]) => (name === "restock" ? "+" : name === "out_of_stock" || name === "oos" ? "−" : "") + count + " " + (labels[name] ?? name)).join(" · ");
 }
 
-function RunDetail({ run }: { run: RunLog }) {
+type ProjectRunLog = RunLog & {
+  project_id: string;
+  project_name: string;
+};
+
+function RunDetail({ run }: { run: ProjectRunLog }) {
   return (
     <dl className="si-detail-list">
+      <div><dt>项目</dt><dd>{run.project_name}</dd></div>
       <div><dt>任务</dt><dd>{jobNames[run.job] ?? run.job}</dd></div>
       <div><dt>开始时间</dt><dd>{formatDateTime(run.started_at)}</dd></div>
       <div><dt>结束时间</dt><dd>{run.finished_at ? formatDateTime(run.finished_at) : "仍在运行"}</dd></div>
@@ -118,7 +124,7 @@ function scheduleVerificationLabel(check: ScheduleVerificationDisplay): string {
   return "系统计划任务：" + labels[check.result.state] + (check.result.message ? " · " + check.result.message : "");
 }
 
-function ProjectCard({
+function ProjectRow({
   project, onOpenFolder, onRemove, onImportCheck, canImportCheck, scheduleVerification,
 }: {
   project: ProjectSummary;
@@ -141,14 +147,47 @@ function ProjectCard({
     ["上新", project.today.new], ["移除", project.today.removed],
   ] as const;
   return (
-    <Card className={"si-project-card" + (showWarning ? " is-warning" : "")}>
-      <div className="si-project-card-heading">
-        <div className="si-project-heading-copy">
-          <Link to={"/p/" + project.id} className="si-project-title">{project.name}</Link>
+    <article className={"si-project-row" + (showWarning ? " is-warning" : "")}>
+      <div className="si-project-row-main">
+        <div className="si-project-row-identity">
+          <div className="si-project-row-title-line">
+            <Link to={"/p/" + project.id} className="si-project-title">{project.name}</Link>
+            <Chip tone={warning?.tone ?? (project.sync.state === "ok" ? "ok" : "neutral")}>{statusLabel(project)}</Chip>
+          </div>
           <span className="si-project-domain">{project.domain} · {platformNames[project.platform]}</span>
         </div>
+        {project.sync.state !== "never" ? (
+          <div className="si-project-row-metrics">
+            <div className="si-project-row-stat">
+              <span>SKU / 产品</span>
+              <strong>{project.sku_count.toLocaleString("zh-CN")} / {project.product_count.toLocaleString("zh-CN")}</strong>
+            </div>
+            <div className="si-project-row-stat">
+              <span>有货率</span>
+              <strong>{project.online_rate === null ? "—" : (project.online_rate * 100).toFixed(1) + "%"}</strong>
+            </div>
+            <div className="si-project-row-stat">
+              <span>博客</span>
+              <strong>{project.blog_count}</strong>
+            </div>
+            <div className="si-project-row-changes" aria-label="今日库存变化">
+              {chips.filter(([, count]) => count > 0).map(([label, count]) => (
+                <Chip key={label} tone={label === "缺货" ? "danger" : label === "到货" ? "ok" : "neutral"}>{label}{label === "到货" ? " +" : " "}{count}</Chip>
+              ))}
+              {chips.every(([, count]) => count === 0) && <span className="si-muted">今日无变化</span>}
+            </div>
+          </div>
+        ) : (
+          <div className="si-project-row-metrics">
+            <span className="si-muted">尚未完成首次同步</span>
+          </div>
+        )}
+        <div className="si-project-row-meta">
+          <span>最近同步 {formatSyncTime(project.sync.at)}</span>
+          <span>执行设备 {project.runner_device ?? "—"}</span>
+        </div>
         <div className="si-project-card-actions">
-          <Chip tone={warning?.tone ?? (project.sync.state === "ok" ? "ok" : "neutral")}>{statusLabel(project)}</Chip>
+          <Button size="small" icon={<FolderOpen size={14} />} onClick={() => onOpenFolder(project.path)}>打开文件夹</Button>
           {(typeof api.projects.remove === "function" || canImportCheckForProject) && <ProjectActionsMenu
             project={project}
             onRemove={onRemove}
@@ -166,25 +205,9 @@ function ProjectCard({
           {warningAction === "feed" && !knownCloudSync && <Link to={"/p/" + project.id + "/settings/config"}>填写 feed</Link>}
           {warningAction === "runs" && !knownCloudSync && <Link to={"/p/" + project.id + "/runs"}>{project.sync.state === "never" ? "立即同步" : project.sync.state === "failed" || project.sync.state === "partial" ? "查看运行问题" : "查看运行记录"}</Link>}
           {warningAction === "project" && <Link to={"/p/" + project.id}>查看项目</Link>}
-          <button type="button" onClick={() => onOpenFolder(project.path)}>打开文件夹</button>
         </div>
       </div>}
-      {project.sync.state !== "never" && <div className="si-project-stats">
-        <div><span>SKU / 产品</span><strong>{project.sku_count.toLocaleString("zh-CN")} / {project.product_count.toLocaleString("zh-CN")}</strong></div>
-        <div><span>有货率</span><strong>{project.online_rate === null ? "—" : (project.online_rate * 100).toFixed(1) + "%"}</strong></div>
-        <div><span>博客</span><strong>{project.blog_count}</strong></div>
-      </div>}
-      {project.sync.state !== "never" && <div className="si-project-changes" aria-label="今日库存变化">
-        {chips.filter(([, count]) => count > 0).map(([label, count]) => (
-          <Chip key={label} tone={label === "缺货" ? "danger" : label === "到货" ? "ok" : "neutral"}>{label}{label === "到货" ? " +" : " "}{count}</Chip>
-        ))}
-        {chips.every(([, count]) => count === 0) && <span className="si-muted">今日无变化</span>}
-      </div>}
-      <footer className="si-project-card-footer">
-        <span>最近同步 {formatSyncTime(project.sync.at)}</span>
-        <span>执行设备 {project.runner_device ?? "—"}</span>
-      </footer>
-    </Card>
+    </article>
   );
 }
 
@@ -452,13 +475,33 @@ export function ProjectCenterPage() {
   const projects = projectsQuery.data ?? [];
   const primary = projects[0];
   const scheduleQuery = useQuery({ queryKey: ["schedule", primary?.id], queryFn: () => api.schedule.get(primary!.id), enabled: Boolean(primary) });
-  const runsQuery = useQuery({ queryKey: ["runs", primary?.id, "recent"], queryFn: () => api.jobs.history(primary!.id, 3), enabled: Boolean(primary) });
+  const projectIdsKey = projects.map((project) => project.id).join(",");
+  const runsQuery = useQuery<ProjectRunLog[]>({
+    queryKey: ["runs", "center-recent", projectIdsKey],
+    queryFn: async () => {
+      const lists = await Promise.all(
+        projects.map(async (project) => {
+          const items = await api.jobs.history(project.id, 3);
+          return items.map((run) => ({
+            ...run,
+            project_id: project.id,
+            project_name: project.name,
+          }));
+        }),
+      );
+      return lists
+        .flat()
+        .sort((a, b) => b.started_at.localeCompare(a.started_at))
+        .slice(0, 6);
+    },
+    enabled: projects.length > 0,
+  });
   const [addExistingOpen, setAddExistingOpen] = useState(false);
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
   const dialogReturnFocusRef = useRef<HTMLElement | null>(null);
   const toast = useToast();
   const [settingRoot, setSettingRoot] = useState(false);
-  const [selectedRun, setSelectedRun] = useState<RunLog | null>(null);
+  const [selectedRun, setSelectedRun] = useState<ProjectRunLog | null>(null);
   const [runQuery, setRunQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
   const [attentionExpanded, setAttentionExpanded] = useState(false);
   const [projectToRemove, setProjectToRemove] = useState<ProjectSummary | null>(null);
@@ -466,11 +509,12 @@ export function ProjectCenterPage() {
   const [removingProject, setRemovingProject] = useState(false);
   const [scheduleVerifications, setScheduleVerifications] = useState<Record<string, ScheduleVerificationDisplay>>({});
 
-  const runColumns = useMemo<ColumnDef<RunLog, unknown>[]>(() => [
-    { id: "started_at", accessorKey: "started_at", header: "时间", meta: { width: 140, grow: 0, minWidth: 128, text: "single" }, cell: ({ row }) => <span className="si-mono">{formatRunTime(row.original.started_at)}</span>, enableSorting: true },
+  const runColumns = useMemo<ColumnDef<ProjectRunLog, unknown>[]>(() => [
+    { id: "started_at", accessorKey: "started_at", header: "时间", meta: { width: 140, grow: 0, minWidth: 128, text: "single" }, cell: ({ row }) => <span className="si-tabular">{formatRunTime(row.original.started_at)}</span>, enableSorting: true },
+    { id: "project_name", accessorKey: "project_name", header: "项目", meta: { width: 148, grow: 0, minWidth: 120, text: "single" }, cell: ({ row }) => <span className="si-run-project">{row.original.project_name}</span>, enableSorting: true },
     { id: "job", accessorKey: "job", header: "任务", meta: { width: 112, grow: 0, minWidth: 100, text: "single" }, cell: ({ row }) => <span>{jobNames[row.original.job] ?? row.original.job}</span>, enableSorting: true },
-    { id: "summary", accessorFn: runSummary, header: "执行摘要", meta: { width: 320, grow: 1, minWidth: 220, text: "single" }, cell: ({ row }) => <span className="si-run-summary">{runSummary(row.original)}</span> },
-    { id: "status", accessorKey: "status", header: "状态", meta: { width: 96, grow: 0, minWidth: 88, text: "single" }, cell: ({ row }) => <CenterStatus status={row.original.status === "ok" ? "ok" : row.original.status === "failed" ? "failed" : row.original.status === "partial" ? "partial" : "never"} /> },
+    { id: "summary", accessorFn: runSummary, header: "执行摘要", enableSorting: false, meta: { width: 280, grow: 1, minWidth: 200, text: "single" }, cell: ({ row }) => <span className="si-run-summary">{runSummary(row.original)}</span> },
+    { id: "status", accessorKey: "status", header: "状态", enableSorting: false, meta: { width: 96, grow: 0, minWidth: 88, text: "single" }, cell: ({ row }) => <CenterStatus status={row.original.status === "ok" ? "ok" : row.original.status === "failed" ? "failed" : row.original.status === "partial" ? "partial" : "never"} /> },
   ], []);
   const runs = useMemo(() => {
     const source = [...(runsQuery.data ?? [])];
@@ -588,9 +632,9 @@ export function ProjectCenterPage() {
             {scheduleQuery.isError && <ApiErrorNotice className="si-center-query-error" label="定时计划加载失败。" error={scheduleQuery.error} onRetry={() => void scheduleQuery.refetch()} />}
           </div>
         </div>
-        <section className="si-project-grid" aria-label="项目列表">
-          {projects.length === 0 ? <div className="si-project-empty"><EmptyState icon={<FolderOpen size={22} />} title="还没有项目">新建项目，或添加本机存储中已有的 SiteIndex 项目文件夹。</EmptyState></div> : <>
-            {projects.map((project) => <ProjectCard
+        <section className="si-project-list" aria-label="项目列表">
+          {projects.length === 0 ? <div className="si-project-empty"><EmptyState icon={<FolderOpen size={22} />} title="还没有项目">新建项目，或添加本机存储中已有的 SiteIndex 项目文件夹。</EmptyState></div> : (
+            projects.map((project) => <ProjectRow
               key={project.id}
               project={project}
               onOpenFolder={(path) => void openFolder(path)}
@@ -598,9 +642,8 @@ export function ProjectCenterPage() {
               onImportCheck={(target) => setProjectForImportCheck(target)}
               canImportCheck={workspaceCapabilities.importCheckAvailable}
               scheduleVerification={scheduleVerifications[project.id]}
-            />)}
-            <Link className="si-new-project-card" to="/new/url"><Plus size={22} /><strong>新建项目</strong></Link>
-          </>}
+            />)
+          )}
         </section>
         <section className="si-recent-runs" aria-label="最近运行">
           {runsQuery.isLoading ? <>
@@ -620,10 +663,10 @@ export function ProjectCenterPage() {
             query={runQuery}
             onQueryChange={setRunQuery}
             onRowClick={setSelectedRun}
-            getRowId={(run) => run.run_id}
+            getRowId={(run) => `${run.project_id}:${run.run_id}`}
             height={138}
-            rowHeight={46}
-            showHeader={false}
+            rowHeight={40}
+            showHeader={true}
             showPagination={false}
             toolbar={<div className="si-recent-heading">
               <h2>最近运行</h2>

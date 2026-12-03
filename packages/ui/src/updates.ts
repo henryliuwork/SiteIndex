@@ -41,13 +41,17 @@ export function displayVersion(version?: string | null): string {
   return stableVersion || "…";
 }
 
+export function formatUpdatePercent(percent?: number | null): number {
+  return Math.round(Math.max(0, Math.min(100, percent ?? 0)));
+}
+
 export function updateStatusLabel(status: UpdateStatus | undefined, loading = false): string {
   if (!status) return loading ? "正在检查更新…" : "尚未检查更新";
   switch (status.state) {
     case "idle": return status.latest ? "已是最新版本" : "没有可用更新";
     case "checking": return "正在检查更新…";
     case "available": return `有新版本 v${displayVersion(status.latest)}`;
-    case "downloading": return `正在下载 ${Math.max(0, Math.min(100, status.percent ?? 0))}%`;
+    case "downloading": return `正在下载 ${formatUpdatePercent(status.percent)}%`;
     case "ready": return "新版本已就绪";
     case "unsupported": return `有新版本 v${displayVersion(status.latest)}`;
     case "error": return "检查更新失败";
