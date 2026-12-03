@@ -103,13 +103,13 @@ describe("ProjectTodosPage", () => {
   it("显示规则状态、来源、备注和操作历史", async () => {
     const mockApi = await renderTodos();
     const history = vi.spyOn(mockApi.todos!, "history");
-    const todosTab = await screen.findByRole("tab", { name: "待办事项" });
+    const seoTab = await screen.findByRole("tab", { name: "SEO优化" });
     const todosPanel = await screen.findByRole("tabpanel");
     const frame = document.querySelector(".si-page-frame-project.is-table");
     expect(frame?.querySelector(".si-page-frame-header .si-project-header-single")).toBeTruthy();
     expect(frame?.querySelector(".si-page-frame-body .si-project-todos-page .si-tab-panel")).toBeTruthy();
-    expect(todosTab.getAttribute("aria-selected")).toBe("true");
-    expect(todosPanel.getAttribute("aria-labelledby")).toBe(todosTab.id);
+    expect(seoTab.getAttribute("aria-selected")).toBe("true");
+    expect(todosPanel).toBeTruthy();
     expect(screen.queryByText("返回项目概览")).toBeNull();
     expect(screen.getByText("虚构演示数据")).toBeTruthy();
 

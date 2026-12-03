@@ -48,14 +48,13 @@ describe("ProjectHeader compact layout", () => {
     const scoped = within(container);
 
     expect(PROJECT_TABS.map(({ value }) => value)).toEqual([
-      "overview", "todos", "products", "seo", "content", "edm", "design", "runs", "settings",
+      "overview", "products", "seo", "content", "edm", "design", "runs", "settings",
     ]);
 
     const destinations = [
       ["概览", "/p/demo-store"],
-      ["待办事项", "/p/demo-store/todos"],
       ["产品管理", "/p/demo-store/products"],
-      ["SEO", "/p/demo-store/seo"],
+      ["SEO优化", "/p/demo-store/seo"],
       ["博客管理", "/p/demo-store/content"],
       ["EDM", "/p/demo-store/edm"],
       ["设计Token", "/p/demo-store/design"],
@@ -198,9 +197,9 @@ describe("ProjectHeader compact layout", () => {
       const menu = screen.getByRole("menu", { name: "更多项目页面" });
       fireEvent.keyDown(menu, { key: "ArrowDown" });
       expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
-      fireEvent.click(within(menu).getByRole("menuitem", { name: "SEO" }));
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "SEO优化" }));
       expect(screen.getByTestId("current-path").textContent).toBe("/p/demo-store/seo");
-      await waitFor(() => expect(screen.getByRole("tab", { name: "SEO" })).toBe(document.activeElement));
+      await waitFor(() => expect(screen.getByRole("tab", { name: "SEO优化" })).toBe(document.activeElement));
     } finally {
       rectSpy.mockRestore();
       if (oldClientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", oldClientWidth);
