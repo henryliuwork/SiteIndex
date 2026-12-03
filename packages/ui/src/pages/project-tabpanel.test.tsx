@@ -37,7 +37,7 @@ const pageCases = [
     file: "DesignPage.tsx",
     tab: "design",
     projectIdExpression: "project.id",
-    normal: "si-design-layout",
+    normal: "si-design-panel",
     loading: "designQuery.isLoading",
     error: "designQuery.isError",
     empty: "暂无颜色角色数据",
