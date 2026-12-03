@@ -127,7 +127,7 @@ describe("ProjectCenterPage add existing project flow", () => {
     await waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("正在校验系统计划任务…")).toBeTruthy();
     resolveVerification({ state: "path_mismatch", message: "系统任务指向旧路径。" });
-    const projectCard = document.querySelector(".si-project-card");
+    const projectCard = document.querySelector(".si-project-row");
     expect(projectCard).toBeTruthy();
     expect(await within(projectCard as HTMLElement).findByText(/系统计划任务：路径不一致/)).toBeTruthy();
     await waitFor(() => expect(get).toHaveBeenCalledWith("cedar-shop"));
@@ -635,7 +635,7 @@ describe("ProjectCenterPage local-storage policy", () => {
     fireEvent.focus(storageHelp);
     expect((await screen.findByRole("tooltip")).textContent).toContain("仅支持本机非同步目录");
     const projectLink = await screen.findByRole("link", { name: "Demo Store" });
-    const card = projectLink.closest(".si-project-card");
+    const card = projectLink.closest(".si-project-row");
     expect(card).toBeTruthy();
     expect(within(card as HTMLElement).getByText("已识别第三方同步目录 · 只读")).toBeTruthy();
     expect(within(card as HTMLElement).queryByRole("link", { name: "填写 feed" })).toBeNull();

@@ -15,7 +15,7 @@ export function createSettingsMock(): SiteIndexApi["settings"] {
       revision += 1;
       return { ...settingsState, revision: String(revision) };
     }),
-    detectBrowser: () => reply<BrowserStatus>({ available: true, name: "Microsoft Edge mock", path: "C:/Program Files/Microsoft/Edge/Application/msedge.exe" }),
+    detectBrowser: () => reply<BrowserStatus>({ available: true, name: "Google Chrome mock", path: "C:/Program Files/Google/Chrome/Application/chrome.exe" }),
     cliStatus: () => reply<CliStatus>({ installed: false, path: "C:/SiteIndex/bin/siteindex.cmd" }),
     installCli: () => reply<CliStatus>({ installed: true, path: "C:/SiteIndex/bin/siteindex.cmd" }),
     chooseDirectory: (defaultPath) => reply(defaultPath ?? "C:/SiteIndex/Projects"),

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Activity, Boxes, FolderKanban, PanelLeftClose, PanelLeftOpen, Settings, Sparkles, TriangleAlert } from "lucide-react";
+import { Activity, Boxes, PanelLeftClose, PanelLeftOpen, Settings, Sparkles, TriangleAlert } from "lucide-react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { UpdateReminder } from "./update-reminder";
 import { formatDateTime, formatPlatformLabel } from "./utils";
@@ -36,7 +36,7 @@ interface SideNavProps {
   runnerProject?: string | null;
 }
 
-export function SideNav({ projects = [], deviceName, runnerProject }: SideNavProps) {
+export function SideNav({ projects = [] }: SideNavProps) {
   const [collapsed, setCollapsed] = useState(() => typeof window !== "undefined" && window.innerWidth <= 1100);
   const { pathname } = useLocation();
   const navClass = ({ isActive }: { isActive: boolean }): string => "si-nav-link" + (isActive ? " active" : "");
@@ -52,7 +52,13 @@ export function SideNav({ projects = [], deviceName, runnerProject }: SideNavPro
   return (
     <aside className={"si-side-nav" + (collapsed ? " is-collapsed" : "")} aria-label="主导航">
       <Link to="/" className="si-brand" title="SiteIndex">
-        <span className="si-brand-mark" aria-hidden="true"><FolderKanban size={16} /></span>
+        <span className="si-brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28" focusable="false">
+            <rect width="32" height="32" rx="7" fill="currentColor" />
+            <path d="M8 9h7l2 2h7v13H8z" fill="none" stroke="#fff" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
+            <path d="M11 15h10M11 19h7" stroke="#fff" strokeLinecap="round" strokeWidth="2" />
+          </svg>
+        </span>
         <span className="si-brand-name">SiteIndex</span>
       </Link>
       <button
@@ -68,14 +74,11 @@ export function SideNav({ projects = [], deviceName, runnerProject }: SideNavPro
       <NavLink to="/" end className={navClass} title="项目中心">
         <Boxes size={17} aria-hidden="true" /><span className="si-nav-label">项目中心</span>
       </NavLink>
+      <NavLink to="/schedules" className={navClass} title="项目任务">
+        <Activity size={17} aria-hidden="true" /><span className="si-nav-label">项目任务</span>
+      </NavLink>
       <NavLink to="/skills" className={navClass} title="Skill 中心">
         <Sparkles size={17} aria-hidden="true" /><span className="si-nav-label">Skill 中心</span>
-      </NavLink>
-      <NavLink to="/schedules" className={navClass} title="定时任务">
-        <Activity size={17} aria-hidden="true" /><span className="si-nav-label">定时任务</span>
-      </NavLink>
-      <NavLink to="/settings" className={navClass} title="设置">
-        <Settings size={17} aria-hidden="true" /><span className="si-nav-label">设置</span>
       </NavLink>
       <div className="si-nav-caption">项目</div>
       <div className="si-nav-projects">
@@ -90,10 +93,11 @@ export function SideNav({ projects = [], deviceName, runnerProject }: SideNavPro
           </NavLink>
         ))}
       </div>
-      <UpdateReminder collapsed={collapsed} />
-      <div className="si-runner">
-        <strong>{deviceName ? `本机 · ${deviceName}` : "本机"}</strong>
-        {runnerProject && <span>{runnerProject} 的执行设备</span>}
+      <div className="si-side-nav-footer">
+        <UpdateReminder collapsed={collapsed} />
+        <NavLink to="/settings" className={navClass} title="全局设置">
+          <Settings size={17} aria-hidden="true" /><span className="si-nav-label">全局设置</span>
+        </NavLink>
       </div>
     </aside>
   );

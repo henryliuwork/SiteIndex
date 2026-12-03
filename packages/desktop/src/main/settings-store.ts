@@ -31,7 +31,7 @@ function createDefaults(settingsDirectory: string, deviceName: string): AppSetti
     close_to_tray: true,
     launch_at_login: false,
     cache_dir: join(settingsDirectory, "cache"),
-    browser: { channel: "msedge", executable_path: null },
+    browser: { channel: "chrome", executable_path: null },
     notify: { on_failure: true, on_success: false, oos_threshold: null, dingtalk_webhook: null },
     skill_platforms: [],
     conflict_patterns: [],
@@ -60,7 +60,9 @@ function normalizeSettings(value: unknown, defaults: AppSettings): AppSettings {
     browser: {
       ...browser,
       channel:
-        browser.channel === "chrome" || browser.channel === "custom" ? browser.channel : defaults.browser.channel,
+        browser.channel === "msedge" || browser.channel === "chrome" || browser.channel === "custom"
+          ? browser.channel
+          : defaults.browser.channel,
       executable_path:
         typeof browser.executable_path === "string" || browser.executable_path === null
           ? browser.executable_path

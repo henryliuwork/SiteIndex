@@ -1,5 +1,4 @@
-.si-update-reminder { display: grid; gap: var(--space-2); margin-top: auto; padding: var(--space-2); border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-surface); }
-.si-update-reminder + .si-runner { margin-top: 0; }
+.si-update-reminder { display: grid; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-surface); }
 .si-update-reminder-heading { display: grid; gap: var(--space-1); min-width: 0; }
 .si-update-reminder-heading strong { color: var(--color-ink); font-size: var(--fs-body); font-weight: 650; }
 .si-update-reminder-heading small { color: var(--color-muted); font-size: var(--fs-body); }

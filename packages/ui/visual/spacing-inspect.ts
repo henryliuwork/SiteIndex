@@ -138,6 +138,27 @@ const probe = String.raw`(() => {
       if (gap >= -0.5 && gap < 0.5) add("S6", other, "相邻带边框/背景块相贴。", "~" + key(block));
     }
   }
+  for (const seg of document.querySelectorAll("main .si-segmented")) {
+    if (!visible(seg)) continue;
+    const segBox = rect(seg);
+    if (Math.abs(segBox.height - 32) > 1.5) {
+      add("S8", seg, "子 Tab 容器高度 " + round(segBox.height) + "px，应为 32px。");
+    }
+    for (const btn of seg.querySelectorAll("button")) {
+      if (!visible(btn)) continue;
+      const btnBox = rect(btn);
+      const btnStyle = getComputedStyle(btn);
+      if (Math.abs(btnBox.height - 28) > 1.5 || parseFloat(btnStyle.paddingLeft) < 11 || parseFloat(btnStyle.paddingRight) < 11) {
+        add("S8", btn, "子 Tab 按钮尺寸/内边距不符合规范（高度 " + round(btnBox.height) + "px，左右内边距 " + round(parseFloat(btnStyle.paddingLeft)) + "/" + round(parseFloat(btnStyle.paddingRight)) + "px）。");
+      }
+      if (btn.classList.contains("active")) {
+        const bg = btnStyle.backgroundColor.replace(/\s+/g, "");
+        if (bg === "rgb(27,31,36)" || bg === "rgb(0,0,0)" || parseInt(btnStyle.fontWeight, 10) !== 600) {
+          add("S8", btn, "激活态子 Tab 样式不符合规范（背景 " + btnStyle.backgroundColor + "，字重 " + btnStyle.fontWeight + "）。");
+        }
+      }
+    }
+  }
   const activeTab = document.querySelector(".si-project-header-single .si-tabs [role='tab'][aria-selected='true']");
   if (activeTab && visible(activeTab)) {
     const tab = rect(activeTab), header = rect(activeTab.closest(".si-project-header-single"));

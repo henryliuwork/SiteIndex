@@ -4,7 +4,8 @@ import { Plus } from "lucide-react";
 import type { AppSettings, AppSettingsSnapshot, SettingsPatch, SkillPlatform } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
 import { ApiErrorNotice, Button, Card, Chip, InfoTooltip, Input, InputWithAction, Notice, PageFrame, PageHeader, TabPanel, Tabs, useToast } from "../components";
-import { displayVersion, updateStatusLabel, useAnyRunningJob, useUpdatesController } from "../updates";
+import { ReleaseNotesMarkdown } from "../components/release-notes-markdown";
+import { displayVersion, formatUpdatePercent, updateStatusLabel, useAnyRunningJob, useUpdatesController } from "../updates";
 import { WordPressCredentialsCard } from "./app-settings/wordpress-credentials";
 import "./app-settings/page.css";
 
@@ -12,7 +13,6 @@ const RELEASES_URL = "https://github.com/henryliuwork/SiteIndex/releases/latest"
 const settingsTabs = [
   { value: "basic", label: "基本信息" },
   { value: "environment", label: "浏览器与命令行" },
-  { value: "notifications", label: "通知" },
   { value: "skills", label: "Agent 平台" },
   { value: "about", label: "关于" },
 ] as const;
@@ -51,7 +51,6 @@ export function AppSettingsPage() {
   const [saveConflict, setSaveConflict] = useState(false);
   const [testingBrowser, setTestingBrowser] = useState(false);
   const [installingCli, setInstallingCli] = useState(false);
-  const [sendingTestNotification, setSendingTestNotification] = useState(false);
   const [openingLogs, setOpeningLogs] = useState(false);
 
   useEffect(() => {
@@ -103,12 +102,6 @@ export function AppSettingsPage() {
     }
   };
 
-  const saveNotify = <K extends keyof AppSettings["notify"],>(key: K, value: AppSettings["notify"][K]) => {
-    if (!draft) return;
-    setDraft({ ...draft, notify: { ...draft.notify, [key]: value } });
-    void saveSettings({ notify: { [key]: value } });
-  };
-
   const saveBrowserPath = () => {
     if (draft) void saveSettings({ browser: { channel: draft.browser.channel, executable_path: draft.browser.executable_path } });
   };
@@ -153,19 +146,6 @@ export function AppSettingsPage() {
     }
   };
 
-  const sendTestNotification = async () => {
-    if (!api.settings.sendTestNotification || sendingTestNotification) return;
-    setSendingTestNotification(true);
-    try {
-      await api.settings.sendTestNotification();
-      toast.success("测试通知已发送");
-    } catch (error) {
-      toast.error("发送测试通知失败：" + apiErrorMessage(error, "请稍后重试"));
-    } finally {
-      setSendingTestNotification(false);
-    }
-  };
-
   const openLogs = async () => {
     if (!api.settings.openLogs || openingLogs) return;
     setOpeningLogs(true);
@@ -203,7 +183,7 @@ export function AppSettingsPage() {
     if (draft) void saveSettings({ skill_platforms: draft.skill_platforms });
   };
 
-  const stateHeader = <PageHeader title="设置" />;
+  const stateHeader = <PageHeader title="全局设置" />;
   if (settingsQuery.isError) return <PageFrame kind="global" scroll="content" header={stateHeader}><ApiErrorNotice page label="软件设置加载失败。" error={settingsQuery.error} onRetry={() => void settingsQuery.refetch()} /></PageFrame>;
   if (settingsQuery.isLoading || !draft) return <PageFrame kind="global" scroll="content" header={stateHeader}><div className="si-page-loading" role="status">正在加载软件设置…</div></PageFrame>;
 
@@ -214,7 +194,7 @@ export function AppSettingsPage() {
   const manualUpdateUrl = updates.status?.state === "unsupported" ? updates.status.manual_url : undefined;
 
   return (
-    <PageFrame kind="global" scroll="content" header={<PageHeader title="设置" meta={<InfoTooltip label="设置文件位置" content={<><code>{settingsPath}</code>，只对本机生效。</>} />} />}>
+    <PageFrame kind="global" scroll="content" header={<PageHeader title="全局设置" meta={<InfoTooltip label="设置文件位置" content={<><code>{settingsPath}</code>，只对本机生效。</>} />} />}>
     <div className="si-page si-app-settings-page">
       <Tabs value={activeTab} options={settingsTabs} onChange={setActiveTab} ariaLabel="软件设置分区" tabIdPrefix="app-settings-tab" panelIdPrefix="app-settings-panel" />
       {saveConflict && <Notice tone="warn" title="配置已在别处更新" action={<Button onClick={() => void settingsQuery.refetch().then((result) => { if (result.data) { setDraft(result.data); setSaveConflict(false); } })}>刷新设置</Button>}>当前草稿未覆盖其他窗口的修改。刷新后可重新编辑。</Notice>}
@@ -263,8 +243,8 @@ export function AppSettingsPage() {
         <ol className="si-project-migration-steps">
           <li><span aria-hidden="true">①</span><span className="si-sr-only">第 1 步：</span>先在文件管理器里把项目文件夹移到新位置。</li>
           <li><span aria-hidden="true">②</span><span className="si-sr-only">第 2 步：</span>在项目中心移除旧项目（仅取消登记，不删文件）。</li>
-          <li><span aria-hidden="true">③</span><span className="si-sr-only">第 3 步：</span>在项目中心点击“添加已有项目”，选择新位置。添加完成后，到“定时任务”页点“校验”，确认系统计划任务指向新位置；如果提示路径不一致，点“修复”。</li>
-          <li><span aria-hidden="true">④</span><span className="si-sr-only">第 4 步：</span>在“定时任务”页确认计划任务已重新启用。</li>
+          <li><span aria-hidden="true">③</span><span className="si-sr-only">第 3 步：</span>在项目中心点击“添加已有项目”，选择新位置。添加完成后，到“项目任务”页点“校验”，确认系统计划任务指向新位置；如果提示路径不一致，点“修复”。</li>
+          <li><span aria-hidden="true">④</span><span className="si-sr-only">第 4 步：</span>在“项目任务”页确认计划任务已重新启用。</li>
         </ol>
       </Card>}
 
@@ -279,7 +259,7 @@ export function AppSettingsPage() {
         <div className="si-app-setting-row si-browser-path-row">
           <label htmlFor="si-browser-path">自定义路径</label>
           <InputWithAction action={<Button disabled={testingBrowser} onClick={() => void testBrowser()}>{testingBrowser ? "检测中…" : "测试"}</Button>}>
-            <Input id="si-browser-path" className="si-setting-input si-setting-mono" placeholder="留空则自动使用 Edge / Chrome" value={draft.browser.executable_path ?? ""} onChange={(event) => setDraft({ ...draft, browser: { ...draft.browser, channel: event.target.value ? "custom" : "msedge", executable_path: event.target.value || null } })} onBlur={saveBrowserPath} />
+            <Input id="si-browser-path" className="si-setting-input si-setting-mono" placeholder="留空则自动使用 Chrome / Edge" value={draft.browser.executable_path ?? ""} onChange={(event) => setDraft({ ...draft, browser: { ...draft.browser, channel: event.target.value ? "custom" : "chrome", executable_path: event.target.value || null } })} onBlur={saveBrowserPath} />
           </InputWithAction>
         </div>
       </Card>
@@ -298,25 +278,6 @@ export function AppSettingsPage() {
         </div>
       </Card>
       </>}
-
-      {activeTab === "notifications" && <Card className="si-app-settings-card">
-        <h2>通知</h2>
-        <div className="si-app-setting-row si-notify-row">
-          <strong>系统通知</strong>
-          <div className="si-notify-options">
-            <label><input type="checkbox" checked={draft.notify.on_failure} onChange={(event) => saveNotify("on_failure", event.target.checked)} />失败时</label>
-            <label><input type="checkbox" checked={draft.notify.on_success} onChange={(event) => saveNotify("on_success", event.target.checked)} />成功时</label>
-            <label><input type="checkbox" checked={draft.notify.oos_threshold !== null} onChange={(event) => saveNotify("oos_threshold", event.target.checked ? 0.12 : null)} />新缺货达到阈值时</label>
-            {draft.notify.oos_threshold !== null && <label className="si-threshold-field">阈值 <input aria-label="新缺货阈值百分比" type="number" min="0" max="100" step="1" value={Math.round(draft.notify.oos_threshold * 100)} onChange={(event) => setDraft({ ...draft, notify: { ...draft.notify, oos_threshold: Number(event.target.value) / 100 } })} onBlur={() => void saveSettings({ notify: { oos_threshold: draft.notify.oos_threshold } })} />%</label>}
-          </div>
-          <span />
-        </div>
-        <div className="si-app-setting-row">
-          <label htmlFor="si-dingtalk-webhook">钉钉机器人 Webhook</label>
-          <input id="si-dingtalk-webhook" data-testid="app-settings-dingtalk-webhook" className="si-setting-input si-setting-mono" type="password" autoComplete="new-password" placeholder="https://oapi.dingtalk.com/robot/send?access_token=…" value={draft.notify.dingtalk_webhook ?? ""} onChange={(event) => setDraft({ ...draft, notify: { ...draft.notify, dingtalk_webhook: event.target.value || null } })} onBlur={() => void saveSettings({ notify: { dingtalk_webhook: draft.notify.dingtalk_webhook } })} />
-          {api.settings.sendTestNotification && <Button disabled={sendingTestNotification} onClick={() => void sendTestNotification()}>{sendingTestNotification ? "发送中…" : "发送测试"}</Button>}
-        </div>
-      </Card>}
 
       {activeTab === "skills" && <Card className="si-app-settings-card">
         <h2>Agent 平台 Skill 目录</h2>
@@ -354,8 +315,8 @@ export function AppSettingsPage() {
             {updates.status?.state === "ready" && runningJobsQuery.isLoading && <small role="status">正在读取当前任务状态…</small>}
             {updates.status?.state === "ready" && runningJobsQuery.projectsQuery.isError && <ApiErrorNotice label="项目列表读取失败，暂时无法确认当前是否有任务运行。" error={runningJobsQuery.projectsQuery.error} onRetry={() => void runningJobsQuery.projectsQuery.refetch()} />}
             {updates.status?.state === "ready" && runningJobsQuery.isError && <ApiErrorNotice label="当前任务状态读取失败。" error={runningJobsQuery.error} onRetry={() => void runningJobsQuery.refetch()} />}
-            {updates.status?.state === "downloading" && <div className="si-update-progress" role="progressbar" aria-label="更新下载进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.max(0, Math.min(100, updates.status.percent ?? 0))}><span style={{ width: `${Math.max(0, Math.min(100, updates.status.percent ?? 0))}%` }} /></div>}
-            {updates.status?.notes?.trim() && <details className="si-update-notes"><summary>查看更新说明</summary><pre>{updates.status.notes}</pre></details>}
+            {updates.status?.state === "downloading" && <div className="si-update-progress" role="progressbar" aria-label="更新下载进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={formatUpdatePercent(updates.status.percent)}><span style={{ width: `${formatUpdatePercent(updates.status.percent)}%` }} /></div>}
+            {updates.status?.notes?.trim() && <details className="si-update-notes"><summary>查看更新说明</summary><ReleaseNotesMarkdown content={updates.status.notes} /></details>}
           </div>
           <div className="si-update-settings-actions">
             {updates.status?.state === "available" && <Button size="small" disabled={Boolean(updates.busy)} onClick={() => void updates.run("download")}>{updates.busy === "download" ? "开始下载…" : "下载更新"}</Button>}

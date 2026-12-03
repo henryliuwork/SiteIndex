@@ -282,7 +282,7 @@ export const notifyProjectChanged = (id: ProjectId): void => projectsChanged.for
 export const settingsState: AppSettings = {
   device_id: "mock-device", device_name: "演示设备", projects_root: mockMode === "empty-root" ? "" : "D:/SiteIndex/projects",
   close_to_tray: true, launch_at_login: false,
-  extra_projects: [], cache_dir: "C:/SiteIndex/Cache", browser: { channel: "msedge", executable_path: null },
+  extra_projects: [], cache_dir: "C:/SiteIndex/Cache", browser: { channel: "chrome", executable_path: null },
   notify: { on_failure: true, on_success: false, oos_threshold: 0.12, dingtalk_webhook: null },
   skill_platforms: [
     { id: "claude-code", name: "Claude Code", dir: "%USERPROFILE%/.claude/skills", detected: true },
