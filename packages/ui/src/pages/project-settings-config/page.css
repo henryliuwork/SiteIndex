@@ -2,8 +2,10 @@
 .si-project-config-page > .si-tab-panel { display: flex; flex-direction: column; gap: var(--space-4); }
 .si-config-layout { display: grid; grid-template-columns: minmax(160px, 184px) minmax(0, 1fr); align-items: start; gap: var(--space-4); }
 .si-config-outline { position: sticky; top: 0; z-index: 1; display: grid; gap: var(--space-1); padding: var(--space-3); border: 1px solid var(--color-line); border-radius: 10px; background: var(--color-surface); }
-.si-config-outline button { min-height: var(--control-height); padding: 0 var(--space-3); border: 0; border-radius: 6px; background: transparent; color: var(--color-ink-2); font: inherit; font-size: var(--fs-body); text-align: left; cursor: pointer; }
-.si-config-outline button:hover, .si-config-outline button.active { background: var(--color-neutral-soft); color: var(--color-ink); font-weight: 600; }
+.si-config-outline button { position: relative; min-height: var(--control-height); padding: 0 var(--space-3); border: 0; border-radius: 6px; background: transparent; color: var(--color-ink-2); font: inherit; font-size: var(--fs-body); text-align: left; cursor: pointer; transition: color 120ms ease, background-color 120ms ease; }
+.si-config-outline button:hover:not(.active) { background: var(--color-subtle); color: var(--color-ink); }
+.si-config-outline button.active { background: var(--color-brand-soft); color: var(--color-brand-strong); font-weight: 600; }
+.si-config-outline button.active::before { position: absolute; top: var(--space-1); bottom: var(--space-1); left: 0; width: 3px; border-radius: 2px; background: var(--color-brand); content: ""; }
 .si-config-outline button:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
 .si-config-sections { display: grid; gap: var(--space-4); min-width: 0; }
 .si-config-group-section { display: grid; gap: var(--space-3); min-width: 0; scroll-margin-top: var(--space-4); }

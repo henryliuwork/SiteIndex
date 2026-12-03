@@ -1,4 +1,5 @@
 .si-runs-page { gap: var(--space-4); }
+.si-runs-tabs { display: flex; align-items: center; }
 .si-runs-layout { display: grid; grid-template-columns: minmax(0,1fr) 340px; align-items: start; gap: var(--space-5); }
 .si-runs-main, .si-runs-side { display: grid; min-width: 0; align-content: start; gap: var(--space-4); }
 .si-runs-job-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: var(--space-3); }

@@ -248,46 +248,10 @@ describe("EdmPage D-3 只读检查", () => {
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/p/demo/edm"));
   });
 
-  it("能力缺失或仍待接线时隐藏整个页头入口", async () => {
-    await renderEdmPage(false, false, undefined, false, false, { scenarioMissing: true, pendingHandlers: [] });
-    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
-    expect(screen.queryByRole("menuitem", { name: "EDM 只读检查" })).toBeNull();
-    cleanup();
-    await renderEdmPage(false, false, undefined, false, false, {
-      pendingHandlers: ["edm.candidates", "edm.mediaGaps", "edm.campaignSafety"],
-    });
-    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
-    expect(screen.queryByRole("menuitem", { name: "EDM 只读检查" })).toBeNull();
-  });
-
-  it("在页头更多打开三个只读分段，并展示候选清单", async () => {
+  it("v0.9.5 已移除 EDM 只读检查抽屉入口", async () => {
     await renderEdmPage(false);
-    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "EDM 只读检查" }));
-    const dialog = screen.getByRole("dialog", { name: "EDM 只读检查" });
-    expect(within(dialog).getByRole("button", { name: "候选清单" })).toBeTruthy();
-    expect(within(dialog).getByRole("button", { name: "缺图清单" })).toBeTruthy();
-    expect(within(dialog).getByRole("button", { name: "发送前安全检查" })).toBeTruthy();
-    expect(await within(dialog).findByText(/按 SKU 顺序排列，不代表推荐排名/)).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "发送前安全检查" }));
-    expect(within(dialog).getByText("请先在图片表勾选 SKU 并选择活动日期。")).toBeTruthy();
-  });
-
-  it("候选查询失败可重试，空结果显示空状态", async () => {
-    let calls = 0;
-    const candidatesImplementation: NonNullable<SiteIndexApi["edm"]["candidates"]> = async () => {
-      calls += 1;
-      if (calls === 1) throw new Error("演示查询失败");
-      return { data: { rows: [], total: 0 }, metadata: { sources: [], collected_at: null, missing_fields: [], quality: "complete", anomalies: [] } };
-    };
-    await renderEdmPage(false, true, undefined, false, false, { candidatesImplementation });
-    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "EDM 只读检查" }));
-    const dialog = screen.getByRole("dialog", { name: "EDM 只读检查" });
-    expect(await within(dialog).findByText("候选清单加载失败。")).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "重试" }));
-    expect(await within(dialog).findByText("暂无符合条件的候选 SKU。")).toBeTruthy();
-    expect(calls).toBe(2);
+    expect(screen.queryByRole("menuitem", { name: "EDM 只读检查" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "EDM 只读检查" })).toBeNull();
   });
 });
 
@@ -335,15 +299,15 @@ describe("EdmPage D-5", () => {
     expect(frame?.querySelector(".si-page-frame-body .si-edm-page .si-tab-panel")).toBeTruthy();
   });
 
-  it("将缺图数量放在筛选项中，页头更多收纳整页操作", async () => {
+  it("将缺图数量放在筛选项中，页头提供打开项目文件夹圆形按钮并移除生成命令", async () => {
     await renderEdmPage(true);
     const missingImageButton = await screen.findByRole("button", { name: /^缺图\s+\d+$/ });
     expect(missingImageButton.closest(".si-edm-filterbar")).toBeTruthy();
     expect(screen.getByRole("button", { name: "首图选择规则" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "EDM 任务与提示" })).toBeNull();
+    expect(screen.getByRole("button", { name: "打开项目文件夹" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "生成命令" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
-    expect(screen.getByRole("menuitem", { name: "打开项目文件夹" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "生成命令" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "交互模拟（仅本地演示，不会上传或写入台账）" })).toBeTruthy();
   });
 
@@ -381,9 +345,8 @@ describe("EdmPage D-5", () => {
   it("SKU 清单导出契约和后端未就绪时不显示导出入口", async () => {
     await renderEdmPage(true);
 
-    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
-    expect(screen.getByRole("button", { name: "生成命令" })).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: "复制 edm-builder 指令" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "打开项目文件夹" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "生成命令" })).toBeNull();
     expect(screen.queryByRole("button", { name: /导出.*清单/ })).toBeNull();
   }, 15_000);
 
@@ -392,31 +355,32 @@ describe("EdmPage D-5", () => {
       exportReady: true,
       exportResult: { status: "cancelled", sku_count: 0, missing_image_count: 0 },
     });
-    expect(await screen.findByRole("button", { name: "生成命令" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "导出 SKU 清单" }));
+    fireEvent.click(await screen.findByRole("button", { name: "导出 SKU 清单" }));
     await waitFor(() => expect(exportIndex).toHaveBeenCalledWith("demo"));
     expect(await screen.findByText("演示模式：未写入文件。")).toBeTruthy();
     expect(screen.queryByText(/清单已保存/)).toBeNull();
   }, 15_000);
 
-  it("生成命令主按钮复用现有复制操作", async () => {
-    const { mockApi } = await renderEdmPage(true);
-    const buildCommand = vi.spyOn(mockApi.edm, "buildCommand");
+  it("多选后在表格工具栏原位显示复制 SKU，按逗号拼接复制到剪贴板", async () => {
+    const rows = [
+      mediaImageRow("SKU-ALPHA", "https://demo-store.example.test/demo/a.jpg"),
+      mediaImageRow("SKU-BETA", "https://demo-store.example.test/demo/b.jpg"),
+    ];
+    const { mockApi } = await renderEdmPage(true, true, rows);
     const copyText = vi.spyOn(mockApi.shell, "copyText");
-    fireEvent.click(await screen.findByRole("button", { name: "生成命令" }));
-    await waitFor(() => expect(buildCommand).toHaveBeenCalledWith("demo", expect.objectContaining({ theme: "当前 EDM 活动" })));
-    await waitFor(() => expect(copyText).toHaveBeenCalledWith(expect.stringContaining("edm-builder")));
-    expect(await screen.findByText("edm-builder 指令已复制。")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
+    const copyBtn = await screen.findByRole("button", { name: "复制 SKU" });
+    expect(copyBtn.closest(".si-edm-selection-toolbar")).toBeTruthy();
+    fireEvent.click(copyBtn);
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("SKU-ALPHA,SKU-BETA"));
+    expect(await screen.findByText("已复制 2 个 SKU。")).toBeTruthy();
   }, 15_000);
 
-  it("移除折扣档位列及说明，并支持复制完整 EDM 指令", async () => {
-    const { mockApi } = await renderEdmPage(true, false, undefined, false, false, { discountTiers: [] });
+  it("移除折扣档位列及说明", async () => {
+    await renderEdmPage(true, false, undefined, false, false, { discountTiers: [] });
     expect(await screen.findByRole("button", { name: "列设置" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "折扣档位说明" })).toBeNull();
     expect(screen.queryByText("折扣档位")).toBeNull();
-    const copyText = vi.spyOn(mockApi.shell, "copyText");
-    fireEvent.click(screen.getByRole("button", { name: "生成命令" }));
-    await waitFor(() => expect(copyText).toHaveBeenCalledWith(expect.stringContaining("edm-builder")));
   }, 15_000);
 
   it("未启用分组时点击父 SKU 筛选展示 Core 预览并引导到项目设置", async () => {
@@ -529,7 +493,7 @@ describe("EdmPage media preparation prototype", () => {
     expect(await screen.findByText("选择表格行后可预览逐 SKU 结果；该演示不调用 media.prepare、Job 或外部服务。")).toBeTruthy();
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
 
-    const button = await screen.findByRole("button", { name: /模拟获取图片 URL/ });
+    const button = (await screen.findAllByRole("button", { name: /模拟获取图片 URL/ }))[0]!;
     expect(button.hasAttribute("disabled")).toBe(false);
     fireEvent.click(button);
 
@@ -556,7 +520,7 @@ describe("EdmPage media preparation prototype", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
     fireEvent.click(await screen.findByRole("combobox", { name: "模拟媒体准备结果" }));
     fireEvent.click(await screen.findByRole("option", { name: optionLabel }));
-    fireEvent.click(await screen.findByRole("button", { name: /模拟获取图片 URL/ }));
+    fireEvent.click((await screen.findAllByRole("button", { name: /模拟获取图片 URL/ }))[0]!);
 
     expect(await screen.findByText(new RegExp(errorCode + ".*模拟批次提前停止.*尚未开始"))).toBeTruthy();
     const results = screen.getByRole("list", { name: "模拟逐 SKU 结果" });
@@ -579,7 +543,7 @@ describe("EdmPage media preparation prototype", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
     fireEvent.click(await screen.findByRole("combobox", { name: "模拟媒体准备结果" }));
     fireEvent.click(await screen.findByRole("option", { name: optionLabel }));
-    fireEvent.click(await screen.findByRole("button", { name: /模拟获取图片 URL/ }));
+    fireEvent.click((await screen.findAllByRole("button", { name: /模拟获取图片 URL/ }))[0]!);
 
     expect(await screen.findByText(/本批次没有触发权限失败/)).toBeTruthy();
     expect(screen.queryByText(/模拟批次提前停止/)).toBeNull();
@@ -597,10 +561,9 @@ describe("EdmPage media preparation prototype", () => {
 
   it("图片准备被版本门禁关闭时不渲染可执行按钮", async () => {
     await renderEdmPage(true, false, undefined, true, false, { pendingHandlers: ["media.prepare"] });
-    await screen.findByRole("button", { name: "更多操作" });
+    await screen.findByRole("button", { name: "打开项目文件夹" });
     expect(screen.queryByText("展开 EDM 导出与重启恢复原型（仅本地 mock）")).toBeNull();
     expect(screen.queryByRole("button", { name: /模拟获取图片 URL|获取图片 URL/ })).toBeNull();
-    expect(screen.queryByRole("checkbox", { name: "选择当前页全部行" })).toBeNull();
   });
 
   it("图片准备门禁解除且 IPC 可用时显示选择与执行操作", async () => {
@@ -663,7 +626,7 @@ describe("EdmPage media preparation prototype", () => {
   it("真实模式在 Desktop 另存门禁仍关闭时不渲染可执行清单按钮", async () => {
     await renderEdmPage(true, false);
 
-    await screen.findByRole("button", { name: "更多操作" });
+    await screen.findByRole("button", { name: "打开项目文件夹" });
     expect(screen.queryByRole("button", { name: "导出 SKU 清单" })).toBeNull();
   });
 

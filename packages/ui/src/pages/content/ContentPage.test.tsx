@@ -106,12 +106,12 @@ describe("ContentPage 博客重新抓取", () => {
       </MemoryRouter>
     </ToastProvider></QueryClientProvider>);
     await waitFor(() => expect(listBlog).toHaveBeenCalledWith("demo", expect.objectContaining({ filters: { issue: "no_schema" } })));
-    const summary = await screen.findByRole("group", { name: "内容摘要" });
+    const noLinksButton = await screen.findByRole("button", { name: /无站内链接/ });
     const frame = document.querySelector(".si-page-frame-project.is-table");
     expect(frame?.querySelector(".si-page-frame-header .si-project-header-single")).toBeTruthy();
     expect(frame?.querySelector(".si-page-frame-body .si-content-page .si-tab-panel")).toBeTruthy();
     expect(screen.getByTestId("settings-location").textContent).toBe("/p/demo/content?issue=no_schema");
-    fireEvent.click(within(summary).getByRole("button", { name: /无站内链接/ }));
+    fireEvent.click(noLinksButton);
     await waitFor(() => expect(screen.getByTestId("settings-location").textContent).toBe("/p/demo/content?issue=no_links"));
     await waitFor(() => expect(listBlog).toHaveBeenCalledWith("demo", expect.objectContaining({ filters: { issue: "no_links" } })));
   });
@@ -155,19 +155,19 @@ describe("ContentPage 博客重新抓取", () => {
 
     await waitFor(() => expect(listKeywords).toHaveBeenCalled());
     const refreshButton = await screen.findByRole("button", { name: "重新抓取博客" });
-    const summaryLine = await screen.findByRole("group", { name: "内容摘要" });
-    expect(within(summaryLine).getByRole("button", { name: /无站内链接/ })).toBeTruthy();
-    expect(within(summaryLine).getByRole("button", { name: /缺少 Schema/ })).toBeTruthy();
-    expect(within(summaryLine).getByRole("button", { name: /链接缺货产品/ })).toBeTruthy();
-    expect(within(summaryLine).getByRole("button", { name: "数据来源时间" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /无站内链接/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /缺 schema/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /链接缺货产品/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "博客识别时间说明" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "内容摘要" })).toBeNull();
     expect(screen.queryByText(/^最近识别：/)).toBeNull();
     expect(screen.queryByRole("button", { name: /关键词映射/ })).toBeNull();
     expect(screen.getAllByRole("button", { name: "重新抓取博客" })).toHaveLength(1);
-    fireEvent.click(within(summaryLine).getByRole("button", { name: /无站内链接/ }));
+    fireEvent.click(screen.getByRole("button", { name: /无站内链接/ }));
     await waitFor(() => expect(listBlog).toHaveBeenCalledWith("demo", expect.objectContaining({
       filters: expect.objectContaining({ issue: "no_links" }),
     })));
-    fireEvent.click(within(summaryLine).getByRole("button", { name: /无站内链接/ }));
+    fireEvent.click(screen.getByRole("button", { name: /全部/ }));
     fireEvent.click(refreshButton);
     await waitFor(() => expect(run).toHaveBeenCalledWith({ projectPath: expect.any(String), job: "weekly" }));
     const runningButton = await screen.findByRole("button", { name: "抓取中…" });

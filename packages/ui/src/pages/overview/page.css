@@ -90,6 +90,35 @@
   margin: 0;
 }
 
+.si-overview-reminder-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.si-overview-reminder-list li {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-inline);
+}
+
+.si-overview-reminder-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--gap-inline);
+}
+
+.si-overview-reminder-copy a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .si-overview-module-list {
   display: grid;
   gap: var(--gap-inline);

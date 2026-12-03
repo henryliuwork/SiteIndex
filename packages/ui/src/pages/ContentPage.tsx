@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import type { BlogFilters, BlogPost, JobProgress, JobResult, Keyword, KeywordFilters, ListQuery } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
 import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, DataTable, DetailPanel, FilterBar, FilterPill, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, SummaryLine, TableToolbar, formatDateTime, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, DataTable, DetailPanel, FilterBar, FilterPill, InfoTooltip, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, TableToolbar, formatDateTime, useToast } from "../components";
 import { blogIndexNotice, blogRecognitionCounts, blogRecognitionNeedsRecrawl, getBlogRecognitionConfigUpdatedAt, hasBlogRecognitionConfig } from "./content/blog-recognition";
 
 type ContentView = "blog" | "keywords";
@@ -133,12 +133,14 @@ export function ContentPage() {
   const showBlogRecognitionEmpty = view === "blog" && blogs?.total === 0 && !hasBlogFilters;
   const lastRecognizedAt = seoSummaryQuery.data?.crawled_at ?? null;
   const blogListNotice = blogIndexNotice(blogConfig, blogConfigUpdatedAt, latestSuccessfulWeeklyStartedAt, blogs?.total ?? 0);
-  const summaryItems = blogSummaryMetrics.flatMap(({ key, label }) => {
-    const value = summary?.kpis.find((item) => item.key === key)?.value;
-    if (value === undefined || !/^\d+$/.test(value)) return [];
-    return [{ id: key, label, value: Number(value), active: blogQuery.filters?.issue === key,
-      onToggle: () => setBlogIssue(blogQuery.filters?.issue === key ? undefined : key) }];
-  });
+  const blogSummaryCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const { key } of blogSummaryMetrics) {
+      const value = summary?.kpis.find((item) => item.key === key)?.value;
+      if (value !== undefined && /^\d+$/.test(value)) map.set(key, Number(value));
+    }
+    return map;
+  }, [summary]);
   const viewOptions: { value: ContentView; label: string }[] = [
     { value: "blog" as const, label: "博客文章" },
     ...(SHOW_KEYWORD_MAPPING ? [{ value: "keywords" as const, label: "关键词映射" }] : []),
@@ -215,20 +217,25 @@ export function ContentPage() {
   if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在加载项目信息…</div>;
   if (projectQuery.isError || !project) return <ApiErrorNotice page label="项目内容加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
 
+  const blogRecognitionNote = `博客识别配置：Sitemap ${blogConfigCounts.sitemaps} 条、URL 规则 ${blogConfigCounts.rules} 条；最近识别${seoSummaryQuery.isLoading ? "时间读取中" : seoSummaryQuery.isError ? "时间读取失败" : lastRecognizedAt ? `于 ${formatDateTime(lastRecognizedAt)}` : "时间未知"}`;
   const tableToolbar = <TableToolbar className="si-content-toolbar si-content-toolbar-table"
     left={<>
       <SearchInput value={(view === "blog" ? blogQuery : keywordQuery).search ?? ""} onSearch={setSearch} label="搜索内容" placeholder={view === "keywords" ? "搜索关键词或主题簇" : "搜索标题或关键词"} />
-      {view === "blog" && <FilterBar className="si-content-filterbar">{blogIssues.map((item) => <FilterPill key={item.value} currentValue={blogQuery.filters?.issue ?? "all"} value={item.value} onValueChange={(value) => setBlogIssue(!value || value === "all" ? undefined : value)}>{item.label}</FilterPill>)}</FilterBar>}
+      {view === "blog" && <FilterBar className="si-content-filterbar">{blogIssues.map((item) => {
+        const count = item.value && item.value !== "all" ? blogSummaryCounts.get(item.value) : undefined;
+        return <FilterPill key={item.value} currentValue={blogQuery.filters?.issue ?? "all"} value={item.value} onValueChange={(value) => setBlogIssue(!value || value === "all" ? undefined : value)}>{count !== undefined ? `${item.label} ${count}` : item.label}</FilterPill>;
+      })}</FilterBar>}
       {view === "keywords" && <FilterBar className="si-content-filterbar">{roleOptions.map((item) => <FilterPill key={item.value} currentValue={keywordQuery.filters?.role ?? "all"} value={item.value} onValueChange={(value) => setKeywordQuery((current) => ({ ...current, page: 1, filters: { ...current.filters, role: !value || value === "all" ? undefined : value } }))}>{item.label}</FilterPill>)}{statusOptions.map((item) => <FilterPill key={item.value} currentValue={keywordQuery.filters?.status ?? "all"} value={item.value} onValueChange={(value) => setKeywordQuery((current) => ({ ...current, page: 1, filters: { ...current.filters, status: !value || value === "all" ? undefined : value } }))}>{item.label}</FilterPill>)}</FilterBar>}
     </>}
-    right={<span className="si-table-result-count">显示 {view === "blog" ? blogs?.rows.length ?? 0 : keywords?.rows.length ?? 0} / {view === "blog" ? blogs?.total ?? 0 : keywords?.total ?? 0} 条</span>}
+    right={<>
+      <InfoTooltip label="博客识别时间说明" content={blogRecognitionNote} />
+      <span className="si-table-result-count">显示 {view === "blog" ? blogs?.rows.length ?? 0 : keywords?.rows.length ?? 0} / {view === "blog" ? blogs?.total ?? 0 : keywords?.total ?? 0} 条</span>
+    </>}
   />;
 
-  return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="content" hasTabPanel actions={<><Button variant="primary" disabled={recrawlStarting || Boolean(recrawlRunId) || !project.path} onClick={() => void recrawlBlogs()}>{recrawlStarting ? "正在启动…" : recrawlRunId ? "抓取中…" : "重新抓取博客"}</Button><Button onClick={() => navigate(`/p/${id}/settings/config?section=blog-recognition`)}>博客识别设置</Button></>} overflow={[{ label: "导出 CSV", onSelect: () => void exportRows() }, { label: "打开项目文件夹", onSelect: () => void openProjectFolder() }]} />}>
+  return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="content" hasTabPanel actions={<><Button variant="primary" disabled={recrawlStarting || Boolean(recrawlRunId) || !project.path} onClick={() => void recrawlBlogs()}>{recrawlStarting ? "正在启动…" : recrawlRunId ? "抓取中…" : "重新抓取博客"}</Button><Button onClick={() => navigate(`/p/${id}/settings/config?section=blog-recognition`)}>博客识别设置</Button></>} overflow={[{ label: "导出 CSV", onSelect: () => void exportRows() }]} />}>
     <div className="si-page si-content-page">
     <ProjectTabPanel projectId={project.id} tab="content">
-    {summaryItems.length > 0 && <SummaryLine items={summaryItems} ariaLabel="内容摘要"
-      timeNote={`博客识别配置：Sitemap ${blogConfigCounts.sitemaps} 条、URL 规则 ${blogConfigCounts.rules} 条；最近识别${seoSummaryQuery.isLoading ? "时间读取中" : seoSummaryQuery.isError ? "时间读取失败" : lastRecognizedAt ? `于 ${formatDateTime(lastRecognizedAt)}` : "时间未知"}`} />}
     {recrawlProgress && <Notice tone="info" title="博客抓取进行中">{recrawlProgress}</Notice>}
     {view === "blog" && blogListNotice && <Notice tone="warn">{blogListNotice}</Notice>}
     {summaryQuery.isError && <ApiErrorNotice label="内容概览加载失败。" error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} />}

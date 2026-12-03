@@ -15,6 +15,7 @@ import { ApiErrorNotice, Button, Chip, DataTable, Drawer, EmptyState, FilterBar,
 import { SeoFilterChip, SeoMultiFilter, SeoSingleFilter } from "./seo/filters";
 import { SeoScenarioSections } from "./seo/drawer/scenario-sections";
 import { SeoPageTable } from "./seo/page-table";
+import { SeoTodosPanel } from "./seo/seo-todos-panel";
 import { searchTextFromSearchParams, seoRouteFiltersFromSearchParams, updateSeoSearchParams, type SeoSearchParamPatch, type SeoView } from "./seo/query-params";
 
 const pageTypes: { value: PageType | "all"; label: string }[] = [
@@ -172,6 +173,14 @@ function SeoDetail({
 export function SeoPage() {
   const { id = "demo" } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
+  const hasTodosApi = typeof api.todos?.list === "function";
+  const seoTab: "pages" | "todos" = hasTodosApi && searchParams.get("tab") === "todos" ? "todos" : "pages";
+  const setSeoTab = (next: "pages" | "todos") => {
+    const params = new URLSearchParams(searchParams);
+    if (next === "todos") params.set("tab", "todos");
+    else params.delete("tab");
+    setSearchParams(params, { replace: true });
+  };
   const initialRouteFilters = seoRouteFiltersFromSearchParams(searchParams);
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -507,12 +516,21 @@ export function SeoPage() {
     />}>
     <div className={`si-page si-seo-page${api.seo.listPageRows ? " has-page-table" : ""}`}>
     <ProjectTabPanel projectId={project.id} tab="seo">
+      {seoTab === "todos" ? <>
+        {hasTodosApi && <div className="si-seo-top-row">
+          <Segmented value={seoTab} options={[{ value: "pages", label: "页面与问题" }, { value: "todos", label: "SEO 待办" }]} onChange={setSeoTab} ariaLabel="SEO优化板块" />
+        </div>}
+        <SeoTodosPanel id={id} />
+      </> : <>
       {!api.seo.listPageRows && <>
+        {hasTodosApi && <div className="si-seo-view-switch">
+          <Segmented value={seoTab} options={[{ value: "pages", label: "页面与问题" }, { value: "todos", label: "SEO 待办" }]} onChange={setSeoTab} ariaLabel="SEO优化板块" />
+        </div>}
         <div className="si-seo-kpis">{summaryQuery.isLoading ? <div className="si-query-loading" role="status">正在加载 SEO 概览…</div> : summaryQuery.isError || !summary ? <ApiErrorNotice label="SEO 概览加载失败。" error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : summary.kpis.map((metric) => <KpiCard key={metric.key} metric={metric} />)}</div>
         {summary?.crawled_at && <p className="si-seo-data-date">SEO 抓取数据截至 {formatDateTime(summary.crawled_at)}</p>}
       </>}
       {progressText && <Notice className="si-seo-progress" tone="info">{progressText}{progressPct != null && ` · ${progressPct}%`}</Notice>}
-      {api.seo.listPageRows ? <SeoPageTable id={id} summary={summary} onOpen={showPageDetail} /> : <>
+      {api.seo.listPageRows ? <SeoPageTable id={id} summary={summary} onOpen={showPageDetail} leading={hasTodosApi ? <Segmented value={seoTab} options={[{ value: "pages", label: "页面与问题" }, { value: "todos", label: "SEO 待办" }]} onChange={setSeoTab} ariaLabel="SEO优化板块" /> : undefined} /> : <>
       <div className="si-seo-view-switch">
         <Segmented value={view} options={views} onChange={changeView} ariaLabel="SEO 视图" />
       </div>
@@ -543,6 +561,7 @@ export function SeoPage() {
           {orphansQuery.isLoading ? <span role="status">正在加载孤立页面…</span> : orphansQuery.isError ? <ApiErrorNotice label="孤立页面加载失败。" error={orphansQuery.error} onRetry={() => void orphansQuery.refetch()} /> : orphansQuery.data?.length ? orphansQuery.data.map((url) => <button type="button" key={url} onClick={() => showPageDetail(url)}><code>{displayPath(url)}</code><span>查看详情</span></button>) : <span>没有孤立页面。</span>}
         </div>
       </details>}
+      </>}
       </>}
     </ProjectTabPanel>
     <Drawer open={Boolean(selectedUrl)} onOpenChange={(open) => { if (!open) { setSelectedUrl(null); setSelectedLink(null); } }} title={detailQuery.data?.title || (selectedUrl ? displayPath(selectedUrl) : "页面详情")}>

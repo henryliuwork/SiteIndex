@@ -81,11 +81,11 @@ describe("OverviewPage 布局和操作", () => {
 
     await waitFor(() => expect(screen.getByRole("region", { name: "产品管理" }).textContent).toContain("75%"));
     const modules = document.querySelectorAll(".si-overview-module");
-    expect([...modules].map((module) => module.getAttribute("aria-label"))).toEqual(["待办", "产品管理", "SEO", "内容", "网站主色", "最近抓取任务记录"]);
+    expect([...modules].map((module) => module.getAttribute("aria-label"))).toEqual(["系统提醒", "产品管理", "SEO", "内容", "网站主色", "最近抓取任务记录"]);
     await waitFor(() => expect(document.querySelectorAll(".si-overview-module-metric[href]").length).toBeGreaterThanOrEqual(8));
     const links = [...document.querySelectorAll<HTMLAnchorElement>(".si-overview-module-metric[href]")].slice(0, 8);
     expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
-      ["未完成3", "/p/demo/todos?status=active"],
+      ["SEO 待办1", "/p/demo/seo?tab=todos"],
       ["在线率75%", "/p/demo/products?summary_metric=in_stock"],
       ["今日变化2", "/p/demo/products?summary_metric=changed"],
       ["长期缺货3", "/p/demo/products?summary_metric=out_of_stock_7d"],
@@ -94,7 +94,6 @@ describe("OverviewPage 布局和操作", () => {
       ["本次新增问题页4", "/p/demo/seo?summary=new"],
       ["未收录页面3", "/p/demo/seo?summary=unindexed"],
     ]);
-    expect(screen.getByText("本周到期").nextElementSibling?.textContent).toBe("—");
     expect(mockApi.seo.listPageRows).toHaveBeenCalledWith("demo", { page: 1, pageSize: 1, filters: {} });
     expect(mockApi.inventory.summary).toHaveBeenCalledWith("demo", 30);
   });
@@ -175,10 +174,10 @@ describe("OverviewPage 布局和操作", () => {
     const mockApi = createMockApi();
     mockApi.todos!.list = vi.fn(async () => { throw new Error("待办读取失败"); });
     await renderOverview(mockApi);
-    expect(await screen.findByText("待办加载失败。")).toBeTruthy();
+    expect(await screen.findByText("系统提醒加载失败。")).toBeTruthy();
     expect(screen.getByRole("region", { name: "产品管理" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "SEO" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("region", { name: "待办" }).querySelector("button")!);
+    fireEvent.click(screen.getByRole("region", { name: "系统提醒" }).querySelector("button")!);
     await waitFor(() => expect(mockApi.todos!.list).toHaveBeenCalledTimes(2));
   });
 
@@ -193,7 +192,7 @@ describe("OverviewPage 布局和操作", () => {
     mockApi.seo.listPageRows = vi.fn(async (id, query) => ({ ...await listPageRows(id, query),
       summary: { latest_crawl_date: null, open_pages: 0, new_pages: 0, unindexed_pages: 0, fixed_pages: 0 } }));
     await renderOverview(mockApi);
-    expect(await screen.findByText("尚无可用的规则检查结果，运行同步后将自动生成待办。")).toBeTruthy();
+    expect(await screen.findByText("尚无可用的规则检查结果，运行同步后将自动生成提醒。")).toBeTruthy();
     expect(screen.getByText("尚无产品管理业务日数据，请先同步商品。")).toBeTruthy();
     expect(await screen.findByText("尚无 SEO 抓取数据，请先运行抓取。")).toBeTruthy();
     expect(screen.getByRole("region", { name: "产品管理" }).querySelectorAll(".si-overview-module-metric")).toHaveLength(0);
@@ -205,7 +204,7 @@ describe("OverviewPage 布局和操作", () => {
 
     expect(await screen.findByRole("region", { name: "最近抓取任务记录" })).toBeTruthy();
     await screen.findByText("README · 项目概况");
-    expect(await screen.findByRole("region", { name: "待办" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "系统提醒" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "快捷操作" })).toBeNull();
     expect(screen.getByRole("button", { name: "立即同步" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "打开项目文件夹" })).toBeTruthy();
