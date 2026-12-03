@@ -2,6 +2,7 @@
 import { pathsFor, type SeoIndexHistoryEntry, type SeoPage } from "@siteindex/shared";
 import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
+import { backupJobOutputs } from "../io/job-backup";
 import { writeJsonl } from "../io/jsonl";
 import { resolveProjectLayoutOrLegacy } from "../io/project-layout";
 import type { BrowserLauncher, BrowserPage, BrowserSession } from "../browser/automation";
@@ -135,6 +136,7 @@ export async function runIndexCheck(options: IndexCheckOptions): Promise<IndexCh
   if (updated.size > 0) {
     const rows = options.pages.map((page) => updated.get(page.url) ?? page);
     const paths = pathsFor(await resolveProjectLayoutOrLegacy(options.projectPath));
+    await backupJobOutputs(options.projectPath, "index-check", [paths.seoPages, paths.seoIndexHistory]);
     await writeJsonl(path.join(options.projectPath, paths.seoPages), rows as unknown as Record<string, unknown>[], "seo_page");
     if (historyEntries.length > 0) {
       const historyPath = path.join(options.projectPath, paths.seoIndexHistory);

@@ -29,6 +29,7 @@
 │   ├── edm/         ← 用户或 EDM 技能管理的导出文件
 │   ├── reports/     daily/YYYY-MM-DD.md · weekly/YYYY-Www.md
 │   ├── archive/     YYYY-MM/*.gz
+│   ├── _backup/     <job>/（每个任务写入前自动保留最近 1 份有效备份与 manifest.json，不膨胀磁盘）
 │   └── logs/        runs.jsonl · validation.json · jobs/{runId}.log
 └── …                              ← 用户自己的工作目录（软件不创建、不读写）
 ```

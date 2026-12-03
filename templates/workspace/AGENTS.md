@@ -13,10 +13,16 @@
 <!-- siteindex:auto:start id="agents-core" -->
 <!-- siteindex:auto:end id="agents-core" -->
 
-## 二、两条基本原则
+## 二、两条基本原则（适用 GrokBot / QwenPaw / OpenMausBot / Claude Code / Codex 等多 Agent）
 
 1. **板块目录只放产物**：每个板块固定少量子目录，需要分组时按当期需要临时建。
-2. **agent 要读的数据一律在 `_site-index/`**：它由 SiteIndex 维护，agent 只读；需要写入的台账只能通过 `siteindex ledger upsert`（或 MCP 的写入工具），不要直接编辑数据文件。
+2. **agent 要读的数据一律在 `_site-index/`**：它由 SiteIndex 维护，agent 只读；需要写入的台账只能通过 `siteindex ledger upsert`（或 MCP 的写入工具），不要直接编辑数据文件。各板块数据入口：
+   - 产品与库存：`_site-index/views/products.jsonl`、`_site-index/views/sku_stock.jsonl`、`_site-index/inventory/latest.json`
+   - SEO 与收录：`_site-index/seo/pages.jsonl`、`_site-index/seo/issues.jsonl`、`_site-index/seo/index_history.jsonl`
+   - 博客管理：`_site-index/content/blog.jsonl`
+   - EDM 与首图：`_site-index/edm/sku_images.jsonl`
+   - 设计 Token：`_site-index/design/tokens.json`、`_site-index/design/brand.md`
+   - 自动备份：每次抓取写入前，SiteIndex 在 `_site-index/_backup/<job>/` 自动保留最近 1 份有效备份（含 `manifest.json`），仅覆盖最新一份不膨胀磁盘；禁止 agent 修改或删除备份目录。
 
 ## 三、落盘与审核
 

@@ -16,6 +16,7 @@ import {
 } from "@siteindex/shared";
 import { atomicWrite } from "../io/atomic-write";
 import { compareKeys } from "../io/compare";
+import { backupJobOutputs } from "../io/job-backup";
 import { readJsonl, type JsonRecord } from "../io/jsonl";
 import { resolveProjectLayoutOrLegacy } from "../io/project-layout";
 import type { BrowserLauncher, BrowserPage, BrowserSession } from "../browser/automation";
@@ -506,6 +507,7 @@ export async function runDesign(options: DesignJobOptions): Promise<{ targets: n
 
   const tokens = makeTokens(samples, targets, options.extractedAt ?? new Date().toISOString());
   const brandName = typeof options.config.brand?.name === "string" && options.config.brand.name ? options.config.brand.name : options.config.domain;
+  await backupJobOutputs(options.projectPath, "design", [paths.designTokens, paths.designBrand]);
   await atomicWrite(path.join(options.projectPath, paths.designTokens), `${JSON.stringify(tokens, null, 2)}\n`);
   await atomicWrite(path.join(options.projectPath, paths.designBrand), brandMarkdown(brandName, tokens, options.config, paths.designScreenshots));
   return { targets: targets.length, screenshots: screenshotCount, tokens };

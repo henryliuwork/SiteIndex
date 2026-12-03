@@ -7,6 +7,7 @@ import { parseDocument } from "htmlparser2";
 import { DEFAULT_DESCRIPTION_RANGE, DEFAULT_TITLE_RANGE, pathsFor, gradeDescriptionLength, gradeTitleLength, type BlogPost, type Category, type ProductDetails, type ProductFaqItem, type SeoIssue, type SeoLink, type SeoPage, type SeoRule, type SiteConfig, type SiteKeyPageType, type SitePolicyFact, type SiteTechProfile, type SkuRecord, type TodoRuleFinding } from "@siteindex/shared";
 import { atomicWrite } from "../io/atomic-write";
 import { compareKeys } from "../io/compare";
+import { backupJobOutputs } from "../io/job-backup";
 import { readJsonl, writeJsonl } from "../io/jsonl";
 import { resolveProjectLayoutOrLegacy } from "../io/project-layout";
 import { categorySlug, categorySlugForUrl } from "./category-url-rule";
@@ -1458,6 +1459,14 @@ export async function runWeekly(projectPath: string, config: SiteConfig, options
     await writeJsonl(path.join(projectPath, relative), data as Record<string, unknown>[], schema);
     counts[step] = data.length;
   };
+  await backupJobOutputs(projectPath, "weekly", [
+    paths.seoPages,
+    paths.seoIssues,
+    paths.seoLinks,
+    paths.blogIndex,
+    paths.productDetails,
+    paths.categories,
+  ]);
   await output("pages", paths.seoPages, rows.map((row) => ({ ...row.page, links_internal_in: rows.reduce((n, candidate) => n + candidate.links.filter((link) => link.url === row.page.url).length, 0) })), "seo_page", counts);
   if (selected.includes("pages")) {
     const catalog = reconcilePageCatalog(rows, skuRows, stock, date, config.currency);
