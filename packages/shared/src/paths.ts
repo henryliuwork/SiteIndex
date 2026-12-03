@@ -41,6 +41,8 @@ export const PATHS = {
   seoPages: "index/seo/pages.jsonl",
   seoIssues: "index/seo/issues.jsonl",
   seoLinks: "index/seo/links.jsonl",
+  /** Append-only Google index status check history per URL. */
+  seoIndexHistory: "index/seo/index_history.jsonl",
   gscSearchAnalytics: "index/gsc/history.json",
 
   /** Rule-derived project todos; regenerated from source indexes and deduped by rule plus canonical subject. */
@@ -108,6 +110,7 @@ const WORKSPACE_PATHS: ProjectPaths = {
   seoPages: "_site-index/seo/pages.jsonl",
   seoIssues: "_site-index/seo/issues.jsonl",
   seoLinks: "_site-index/seo/links.jsonl",
+  seoIndexHistory: "_site-index/seo/index_history.jsonl",
   gscSearchAnalytics: "_site-index/gsc/history.json",
   todos: "_site-index/todos/findings.jsonl",
   todoStates: "_site-index/todos/manual-state.jsonl",

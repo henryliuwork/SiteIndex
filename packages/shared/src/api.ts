@@ -43,11 +43,14 @@ import type { ErrorDetail } from "./errors";
 import type { ProjectPaths } from "./paths";
 import type { JobProgress, JobRequest, JobResult, SchedulableJob } from "./jobs";
 import type {
+  InventorySkuTimeline,
+  InventoryTimelineRange,
   ProjectTodosResult,
   SaveTodoRulesInput,
   ScenarioAnomaly,
   ScenarioDataQuality,
   ScenarioQueryResult,
+  SeoIndexHistoryEntry,
   TodoManualHistoryEntry,
   TodoManualState,
   TodoRuleConfigItem,
@@ -903,6 +906,8 @@ export interface SiteIndexApi {
     listSkus(id: ProjectId, q: ListQuery<SkuStockFilters>): Promise<PageResult<SkuStockView>>;
     dailyReport(id: ProjectId, date: ISODate): Promise<string | null>; // Markdown
     exportCsv(id: ProjectId, q: ListQuery<SkuStockFilters>): Promise<string>; // 保存后的文件路径
+    /** Returns daily or period-aggregated stock timeline for a SKU across 30/60/90/180/365 days or all history. */
+    skuTimeline?(id: ProjectId, sku: string, range: InventoryTimelineRange): Promise<InventorySkuTimeline>;
   };
   /** v0.2.0 新增能力尚未由 UI / Desktop 实现，保持命名空间可选以兼容旧 bridge 与 mock。 */
   sku?: {
@@ -954,6 +959,8 @@ export interface SiteIndexApi {
     getPage(id: ProjectId, url: string): Promise<SeoPage | null>;
     googleSiteUrl(url: string): Promise<string>; // 返回 https://www.google.com/search?q=site:…
     checkIndex(id: ProjectId, urls?: string[]): Promise<{ runId: string }>; // 批量，后台 Job
+    /** Returns append-only Google index check history for one URL (or recent project changes when url is omitted). */
+    indexHistory?(id: ProjectId, url?: string): Promise<SeoIndexHistoryEntry[]>;
   };
   content: {
     summary(id: ProjectId): Promise<ContentSummary>;

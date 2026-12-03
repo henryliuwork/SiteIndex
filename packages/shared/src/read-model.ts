@@ -135,6 +135,8 @@ export interface TodoRuleConfigItem {
   name: string;
   module: TodoRuleModule;
   description?: string;
+  /** Detailed human-readable rule judgment logic / threshold criteria. */
+  condition?: string;
   severity: Severity;
   builtin: boolean;
   enabled: boolean;
@@ -144,4 +146,39 @@ export interface TodoRuleConfigItem {
 export interface SaveTodoRulesInput {
   disabled_builtin_ids: string[];
   custom_rules: Omit<TodoRuleConfigItem, "builtin">[];
+}
+
+export type InventoryTimelineRange = 30 | 60 | 90 | 180 | 365 | "all";
+
+export interface InventoryTimelineSegment {
+  start_date: string;
+  end_date: string;
+  /** Dominant status for this day or period ("i"=in_stock, "o"=out_of_stock, "p"=preorder, "."=no_data, "u"=unknown). */
+  code: "i" | "o" | "p" | "u" | ".";
+  in_stock_days: number;
+  out_of_stock_days: number;
+  preorder_days: number;
+  unknown_days: number;
+  no_data_days: number;
+  /** Optional concise note of events that occurred in this day/period. */
+  events?: string[];
+}
+
+export interface InventorySkuTimeline {
+  sku: string;
+  range: InventoryTimelineRange;
+  granularity: "day" | "period";
+  start_date: string;
+  end_date: string;
+  online_rate: number | null;
+  segments: InventoryTimelineSegment[];
+}
+
+export interface SeoIndexHistoryEntry {
+  url: string;
+  checked_at: string;
+  indexed: boolean;
+  previous_indexed: boolean | null;
+  changed: boolean;
+  source?: "browser" | "manual";
 }
