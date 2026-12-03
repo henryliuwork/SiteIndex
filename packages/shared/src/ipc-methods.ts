@@ -38,6 +38,7 @@ export const API_INVOKE_METHODS = [
   "inventory.listSkus",
   "inventory.dailyReport",
   "inventory.exportCsv",
+  "inventory.skuTimeline",
   "products.list",
   "products.get",
   "products.skuBrief",
@@ -64,6 +65,7 @@ export const API_INVOKE_METHODS = [
   "seo.getRuleSettings",
   "seo.googleSiteUrl",
   "seo.checkIndex",
+  "seo.indexHistory",
   "content.summary",
   "content.listBlog",
   "content.listKeywords",
@@ -131,8 +133,8 @@ export const API_EVENT_METHODS = [
 ] as const;
 
 export const PENDING_HANDLERS: readonly string[] = [
-  "todos.listRules",
-  "todos.saveRules",
+  "inventory.skuTimeline",
+  "seo.indexHistory",
   "gsc.status",
   "gsc.connect",
   "gsc.disconnect",
