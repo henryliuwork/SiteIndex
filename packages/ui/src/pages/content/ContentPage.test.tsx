@@ -254,6 +254,7 @@ describe("ContentPage DataTable 列契约", () => {
     expect(byId(emptyKeywordDefs, "target_url")?.meta?.allEmpty).toBe(true);
     expect(byId(emptyKeywordDefs, "search_volume")?.meta?.allEmpty).toBe(true);
     expect(byId(emptyKeywordDefs, "current_rank")?.meta?.allEmpty).toBe(true);
-    expect(byId(blogDefs, "links_products")?.meta?.align).toBe("end");
+    expect(byId(blogDefs, "links_products")).toBeUndefined();
+    expect(byId(blogDefs, "actions")?.meta?.align).toBe("center");
   });
 });

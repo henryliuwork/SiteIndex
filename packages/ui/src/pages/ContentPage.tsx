@@ -8,8 +8,9 @@ import { api, apiErrorMessage } from "../api";
 import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Chip, DataTable, DetailPanel, FilterBar, FilterPill, InfoTooltip, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, TableToolbar, formatDateTime, useToast } from "../components";
 import { blogIndexNotice, blogRecognitionCounts, blogRecognitionNeedsRecrawl, getBlogRecognitionConfigUpdatedAt, hasBlogRecognitionConfig } from "./content/blog-recognition";
+import { ContentCalendarView } from "./content/ContentCalendarView";
 
-type ContentView = "blog" | "keywords";
+type ContentView = "blog" | "calendar" | "keywords";
 export const SHOW_KEYWORD_MAPPING = false;
 type IssueFilter = BlogFilters["issue"] | "all";
 type RoleFilter = KeywordFilters["role"] | "all";
@@ -54,17 +55,17 @@ function isAllMissing<T>(rows: readonly T[], valueFor: (row: T) => unknown): boo
   });
 }
 
-export function blogColumns(rows: readonly BlogPost[] = []): ColumnDef<BlogPost, unknown>[] {
+export function blogColumns(rows: readonly BlogPost[] = [], onOpenUrl?: (url: string) => void): ColumnDef<BlogPost, unknown>[] {
   return [
-    { id: "title", accessorKey: "title", header: "标题", meta: { width: 320, grow: 2, minWidth: 220, text: "clamp2" }, enableHiding: false, cell: ({ row }) => <span className="si-content-title-cell"><strong>{row.original.title}</strong><code>{row.original.slug}</code></span>, enableSorting: true },
+    { id: "title", accessorKey: "title", header: "标题", meta: { width: 340, grow: 2, minWidth: 220, text: "clamp2" }, enableHiding: false, cell: ({ row }) => <span className="si-content-title-cell"><strong>{row.original.title}</strong><code>{row.original.slug}</code></span>, enableSorting: true },
     { id: "published_at", accessorKey: "published_at", header: "发布", meta: { width: 112, grow: 0, minWidth: 100, text: "single" }, cell: ({ row }) => <code className="si-content-date">{row.original.published_at}</code>, enableSorting: true },
-    { id: "word_count", accessorKey: "word_count", header: "字数", meta: { width: 76, grow: 0, minWidth: 68, align: "end", text: "single", ...(isAllMissing(rows, (row) => row.word_count) ? { allEmpty: true } : {}) }, cell: ({ row }) => row.original.word_count ?? "—", enableSorting: true },
+    { id: "word_count", accessorKey: "word_count", header: "字数", meta: { width: 80, grow: 0, minWidth: 72, align: "end", text: "single", ...(isAllMissing(rows, (row) => row.word_count) ? { allEmpty: true } : {}) }, cell: ({ row }) => row.original.word_count ?? "—", enableSorting: true },
     { id: "primary_keyword", accessorKey: "primary_keyword", header: "主关键词", meta: { width: 180, grow: 1, minWidth: 140, text: "single", defaultHidden: true, ...(isAllMissing(rows, (row) => row.primary_keyword) ? { allEmpty: true } : {}) }, cell: ({ row }) => row.original.primary_keyword || <span className="si-muted">未登记</span>, enableSorting: true },
     { id: "links_internal", accessorKey: "links_internal", header: "内链 出/入", meta: { width: 104, grow: 0, minWidth: 96, align: "end", text: "single" }, cell: ({ row }) => (row.original.links_internal.length + " / " + (row.original.links_in ?? 0)), enableSorting: false },
-    { id: "links_products", accessorKey: "links_products", header: "链接产品", meta: { width: 108, grow: 0, minWidth: 96, align: "end", text: "single" }, cell: ({ row }) => row.original.linked_out_of_stock?.length ? <Chip tone="warn">{row.original.linked_out_of_stock.length} · 含缺货</Chip> : <Chip tone="neutral">{row.original.links_products.length}</Chip>, enableSorting: false },
     { id: "schema", accessorKey: "has_faq", header: "Schema", meta: { width: 176, grow: 0, minWidth: 164, text: "single" }, cell: ({ row }) => row.original.has_faq ? <Chip tone="ok">BlogPosting · FAQ</Chip> : <Chip tone="danger">缺失</Chip>, enableSorting: true },
     { id: "impressions", header: "展现", meta: { width: 88, grow: 0, minWidth: 80, defaultHidden: true, text: "single" }, cell: () => "—" },
     { id: "clicks", header: "点击", meta: { width: 88, grow: 0, minWidth: 80, defaultHidden: true, text: "single" }, cell: () => "—" },
+    { id: "actions", header: "链接", meta: { width: 64, grow: 0, minWidth: 64, sticky: "right", align: "center", text: "single" }, enableHiding: false, enableSorting: false, cell: ({ row }) => <Button size="small" variant="quiet" icon={<ExternalLink size={14} />} aria-label={`打开 ${row.original.title}`} title="打开文章" onClick={(event) => { event.stopPropagation(); onOpenUrl?.(row.original.url); }} /> },
   ];
 }
 
@@ -142,11 +143,16 @@ export function ContentPage() {
     return map;
   }, [summary]);
   const viewOptions: { value: ContentView; label: string }[] = [
-    { value: "blog" as const, label: "博客文章" },
+    { value: "blog" as const, label: "文章列表" },
+    { value: "calendar" as const, label: "内容日历" },
     ...(SHOW_KEYWORD_MAPPING ? [{ value: "keywords" as const, label: "关键词映射" }] : []),
   ];
-  const activeQuery = view === "blog" ? blogListQuery : keywordListQuery;
-  const blogColumnDefs = useMemo(() => blogColumns(blogs?.rows ?? []), [blogs?.rows]);
+  const activeQuery = view === "keywords" ? keywordListQuery : blogListQuery;
+  const openExternal = async (url: string, label: string) => {
+    try { await api.shell.openExternal(url); toast.success(`已打开${label}。`); }
+    catch (cause) { toast.error(apiErrorMessage(cause, `无法打开${label}。`)); }
+  };
+  const blogColumnDefs = useMemo(() => blogColumns(blogs?.rows ?? [], (url) => void openExternal(url, "文章")), [blogs?.rows]);
   const keywordColumnDefs = useMemo(() => keywordColumns(keywords?.rows ?? []), [keywords?.rows]);
 
   useEffect(() => {
@@ -210,10 +216,6 @@ export function ContentPage() {
     try { await api.shell.openPath(projectQuery.data?.summary.path ?? ""); toast.success("已打开项目文件夹。"); }
     catch (cause) { toast.error(apiErrorMessage(cause, "无法打开项目文件夹。")); }
   };
-  const openExternal = async (url: string, label: string) => {
-    try { await api.shell.openExternal(url); toast.success(`已打开${label}。`); }
-    catch (cause) { toast.error(apiErrorMessage(cause, `无法打开${label}。`)); }
-  };
   if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在加载项目信息…</div>;
   if (projectQuery.isError || !project) return <ApiErrorNotice page label="项目内容加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
 
@@ -239,11 +241,13 @@ export function ContentPage() {
     {recrawlProgress && <Notice tone="info" title="博客抓取进行中">{recrawlProgress}</Notice>}
     {view === "blog" && blogListNotice && <Notice tone="warn">{blogListNotice}</Notice>}
     {summaryQuery.isError && <ApiErrorNotice label="内容概览加载失败。" error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} />}
-    {SHOW_KEYWORD_MAPPING && <div className="si-content-view-switch">
-      <Segmented value={view} options={viewOptions} onChange={setView} ariaLabel="内容视图" />
-    </div>}
+    <div className="si-content-view-switch">
+      <Segmented value={view} options={viewOptions} onChange={setView} ariaLabel="博客管理视图" />
+    </div>
     <div className={`si-content-table-frame${view === "blog" && showBlogRecognitionEmpty ? " is-recognition-empty" : ""}`}>
-      {activeQuery.isLoading && !activeQuery.data ? <div className="si-query-loading" role="status">正在加载{view === "blog" ? "博客文章" : "关键词映射"}…</div> : activeQuery.isError && !activeQuery.data ? <ApiErrorNotice label={`${view === "blog" ? "博客文章" : "关键词映射"}加载失败。`} error={activeQuery.error} onRetry={() => void activeQuery.refetch()} /> : <>
+      {view === "calendar" ? (
+        <ContentCalendarView projectId={id} onSelectPost={setSelected} onOpenUrl={(url) => void openExternal(url, "文章")} />
+      ) : activeQuery.isLoading && !activeQuery.data ? <div className="si-query-loading" role="status">正在加载{view === "blog" ? "博客文章" : "关键词映射"}…</div> : activeQuery.isError && !activeQuery.data ? <ApiErrorNotice label={`${view === "blog" ? "博客文章" : "关键词映射"}加载失败。`} error={activeQuery.error} onRetry={() => void activeQuery.refetch()} /> : <>
         {activeQuery.isError && <ApiErrorNotice label={`${view === "blog" ? "博客文章" : "关键词映射"}更新失败，仍显示上次结果。`} error={activeQuery.error} onRetry={() => void activeQuery.refetch()} />}
         {view === "blog" && <DataTable tableId="content.blog" rows={activeQuery.isFetching || showBlogRecognitionEmpty ? [] : blogs?.rows ?? []} total={showBlogRecognitionEmpty ? 0 : blogs?.total ?? 0} columns={blogColumnDefs} query={blogQuery} onQueryChange={setBlogQuery} onRowClick={setSelected} getRowId={(row) => row.slug} height="fill" rowHeight={52} showPagination emptyTitle={activeQuery.isFetching ? "正在更新博客文章…" : showBlogRecognitionEmpty ? "" : "没有博客文章"} emptyDescription={activeQuery.isFetching || showBlogRecognitionEmpty ? "" : "调整筛选条件或检查内容目录。"} toolbar={tableToolbar} />}
         {view === "keywords" && <DataTable tableId="content.keywords" rows={activeQuery.isFetching ? [] : keywords?.rows ?? []} total={keywords?.total ?? 0} columns={keywordColumnDefs} query={keywordQuery} onQueryChange={setKeywordQuery} onRowClick={setSelected} getRowId={(row) => row.keyword} height="fill" rowHeight={52} showPagination emptyTitle={activeQuery.isFetching ? "正在更新关键词…" : "没有关键词"} emptyDescription={activeQuery.isFetching ? "" : "在关键词台账中添加目标关键词。"} toolbar={tableToolbar} />}
