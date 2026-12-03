@@ -587,6 +587,7 @@ export function ProjectTodosPage() {
                   <span className="si-todo-rule-info">
                     <strong>{rule.name}</strong>
                     {rule.description && <small>{rule.description}</small>}
+                    {rule.condition && <span className="si-todo-rule-condition">判断逻辑：{rule.condition}</span>}
                   </span>
                 </label>
                 <div className="si-todo-rule-meta">

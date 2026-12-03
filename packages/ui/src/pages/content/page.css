@@ -74,7 +74,7 @@ min-width: 0; max-width: 100%; overflow: hidden; color: var(--color-ink); font-s
 }
 
 .si-content-title-cell code,.si-content-date,.si-content-url {
-color: var(--color-muted); font-family: var(--font-mono); font-size: var(--fs-mono);
+color: var(--color-muted); font-family: var(--font-sans); font-size: var(--fs-body); font-variant-numeric: tabular-nums;
 }
 
 .si-content-keyword-cell small {

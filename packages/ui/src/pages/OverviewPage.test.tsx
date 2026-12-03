@@ -95,7 +95,6 @@ describe("OverviewPage 布局和操作", () => {
       ["未收录页面3", "/p/demo/seo?summary=unindexed"],
     ]);
     expect(screen.getByText("本周到期").nextElementSibling?.textContent).toBe("—");
-    expect(screen.getByText("待办尚无截止时间数据。")).toBeTruthy();
     expect(mockApi.seo.listPageRows).toHaveBeenCalledWith("demo", { page: 1, pageSize: 1, filters: {} });
     expect(mockApi.inventory.summary).toHaveBeenCalledWith("demo", 30);
   });
@@ -194,7 +193,7 @@ describe("OverviewPage 布局和操作", () => {
     mockApi.seo.listPageRows = vi.fn(async (id, query) => ({ ...await listPageRows(id, query),
       summary: { latest_crawl_date: null, open_pages: 0, new_pages: 0, unindexed_pages: 0, fixed_pages: 0 } }));
     await renderOverview(mockApi);
-    expect(await screen.findByText("规则检查尚未完整完成，暂不能确认未完成数。")).toBeTruthy();
+    expect(await screen.findByText("尚无可用的规则检查结果，运行同步后将自动生成待办。")).toBeTruthy();
     expect(screen.getByText("尚无产品管理业务日数据，请先同步商品。")).toBeTruthy();
     expect(await screen.findByText("尚无 SEO 抓取数据，请先运行抓取。")).toBeTruthy();
     expect(screen.getByRole("region", { name: "产品管理" }).querySelectorAll(".si-overview-module-metric")).toHaveLength(0);

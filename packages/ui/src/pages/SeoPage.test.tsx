@@ -411,7 +411,8 @@ describe("SeoPage 单页面表", () => {
     await waitFor(() => expect(listPageRows).toHaveBeenCalledWith("demo", expect.objectContaining({
       filters: expect.objectContaining({ rules: ["desc_missing"], status: "open" }),
     })));
-    expect(screen.getByText("问题类型 · Meta description 缺失")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "问题类型 · 已选 1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /清除筛选/ })).toBeTruthy();
   });
 
   it("勾选页面后按实际待处理问题数确认批量处理", async () => {
@@ -470,7 +471,6 @@ describe("SeoPage 概览跳转筛选", () => {
     await renderSeoPage(mockApi, "/p/demo/seo?rule=desc_missing&status=open");
 
     expect(await screen.findByRole("button", { name: "问题类型 · 已选 1" })).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "移除筛选：状态 · 待处理" })).toBeTruthy();
     await waitFor(() => expect(listIssues).toHaveBeenCalledWith("demo", expect.objectContaining({
       filters: expect.objectContaining({ rules: ["desc_missing"], status: "open" }),
     })));

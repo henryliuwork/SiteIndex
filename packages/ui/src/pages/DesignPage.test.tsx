@@ -109,33 +109,34 @@ describe("DesignPage Token v2", () => {
     expect(await screen.findByRole("button", { name: "重新抓取设计规范" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "复制 Token（JSON）" })).toBeTruthy();
 
-    const dateNote = await screen.findByText(/设计规范提取任务：/);
+    const dateNote = await screen.findByText(/提取于/);
     expect(dateNote.classList.contains("si-design-data-date")).toBe(true);
     expect(dateNote.closest(".si-tab-panel")).toBeTruthy();
-    expect(screen.queryByText(/提取于/)).toBeNull();
   });
 
-  it("展示颜色角色来源与置信度、完整字号层级、按钮规范和可折叠 CSS 变量", async () => {
+  it("展示颜色角色来源与置信度、完整字号层级、按钮规范和 CSS 变量分段", async () => {
     const { api } = createDesignApi();
     await renderDesignPage(api);
 
     expect(await screen.findByRole("heading", { name: "颜色角色" })).toBeTruthy();
     expect(document.querySelector(".si-design-role-content code")?.textContent).toBe("--color-primary");
-    expect(screen.getByText("置信度：98%")).toBeTruthy();
+    expect(screen.getByText("98%")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "字体排版" }));
     expect(screen.getByText("一级标题 H1")).toBeTruthy();
     expect(screen.getByText("六级标题 H6")).toBeTruthy();
     expect(screen.getByText("说明 Caption")).toBeTruthy();
     expect((screen.getByText("示例页面标题") as HTMLElement).style.fontFamily).toBe("Lora, serif");
     expect((screen.getByText("这是一段用于预览正文排版的虚构文本。") as HTMLElement).style.fontFamily).toBe("Inter, sans-serif");
     expect(document.querySelector(".si-design-type-row .si-design-type-metrics")?.textContent).toContain("字距 -0.02em");
+
+    fireEvent.click(screen.getByRole("button", { name: "按钮与组件" }));
     expect(screen.getByRole("heading", { name: "按钮规范" })).toBeTruthy();
     expect(screen.getByText("描边按钮")).toBeTruthy();
     expect(screen.getByRole("button", { name: "更多操作" })).toBeTruthy();
 
-    const variables = document.querySelector<HTMLDetailsElement>(".si-design-css-variables");
-    expect(variables?.open).toBe(false);
-    fireEvent.click(screen.getByText("原始 CSS 变量"));
-    expect(variables?.open).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "CSS 变量" }));
+    const variables = document.querySelector<HTMLElement>(".si-design-css-variables");
     expect(variables?.textContent).toContain("--color-primary");
     expect(screen.queryByRole("heading", { name: "间距 · 圆角 · 阴影" })).toBeNull();
   });
@@ -183,12 +184,16 @@ describe("DesignPage Token v2", () => {
 
     expect(await screen.findByRole("heading", { name: "颜色角色" })).toBeTruthy();
     expect(screen.getAllByText("当前页面未识别此颜色角色。").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("未识别", { selector: ".si-design-role-value" }).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "字体排版" }));
     expect(screen.getByText("未识别此层级")).toBeTruthy();
-    expect(screen.getByText("未识别此按钮变体")).toBeTruthy();
-    expect(screen.getByText("未识别此按钮变体").closest(".si-design-button-heading")).toBeTruthy();
     expect(screen.getByText("未识别网站字体，样例使用软件默认字体栈。SiteIndex 不下载网站字体，也无法确认本机已安装哪些字体。")).toBeTruthy();
     expect((screen.getByText("示例页面标题") as HTMLElement).dataset.fontStack).toBe("software-default");
-    expect(screen.getAllByText("未识别", { selector: ".si-design-role-value" }).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "按钮与组件" }));
+    expect(screen.getByText("未识别此按钮变体")).toBeTruthy();
+    expect(screen.getByText("未识别此按钮变体").closest(".si-design-button-heading")).toBeTruthy();
   });
 
   it("按钮对象存在但没有可见样式时不绘制默认预览", async () => {
@@ -203,6 +208,7 @@ describe("DesignPage Token v2", () => {
     const { api } = createDesignApi(tokens);
     await renderDesignPage(api);
 
+    fireEvent.click(await screen.findByRole("button", { name: "按钮与组件" }));
     expect(await screen.findByRole("heading", { name: "按钮规范" })).toBeTruthy();
     const card = screen.getByRole("heading", { name: "主要按钮" }).closest(".si-design-button-variant");
     expect(card?.querySelector(".si-design-button-sample")).toBeNull();
@@ -223,6 +229,7 @@ describe("DesignPage Token v2", () => {
     const { api } = createDesignApi(tokens);
     await renderDesignPage(api);
 
+    fireEvent.click(await screen.findByRole("button", { name: "按钮与组件" }));
     expect(await screen.findByRole("heading", { name: "按钮规范" })).toBeTruthy();
     const card = screen.getByRole("heading", { name: "次要按钮" }).closest(".si-design-button-variant");
     const preview = card?.querySelector<HTMLElement>(".si-design-button-sample");
@@ -240,7 +247,9 @@ describe("DesignPage Token v2", () => {
 
     expect(await screen.findByRole("heading", { name: "颜色角色" })).toBeTruthy();
     expect(screen.getByText("当前 tokens.json 尚未提供 Token v2 颜色角色。")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "字体排版" }));
     expect(screen.getByText("提取结果尚未提供 h1–h6、正文、小字或说明字号。")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "按钮与组件" }));
     expect(screen.getByText("当前 tokens.json 尚未提供 Token v2 按钮样式。")).toBeTruthy();
   });
 

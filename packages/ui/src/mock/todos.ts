@@ -92,21 +92,22 @@ export function createTodosMock(): NonNullable<SiteIndexApi["todos"]> {
   const history = clone(demoHistory);
   let eventNumber = 0;
   let rules: TodoRuleConfigItem[] = [
-    { id: "inventory.unknown_stock", name: "库存状态未知", module: "products", description: "在售 SKU 最新库存状态为未知时生成待办。", severity: "mid", builtin: true, enabled: true },
-    { id: "inventory.feed_anomaly", name: "Feed 缺席但页面仍有货", module: "products", description: "商品从 Feed 消失但页面仍显示有货时生成高优待办。", severity: "high", builtin: true, enabled: true },
-    { id: "inventory.sku_grouping_collision", name: "SKU 分组碰撞", module: "products", description: "推算出的父 SKU 与现有子 SKU 冲突时提醒核查分组规则。", severity: "mid", builtin: true, enabled: true },
+    { id: "inventory.unknown_stock", name: "库存状态未知", module: "products", description: "在售 SKU 最新库存状态为未知时生成待办。", condition: "当 SKU 的 stock_status 为 unknown 时触发。", severity: "mid", builtin: true, enabled: true },
+    { id: "inventory.feed_anomaly", name: "Feed 缺席但页面仍有货", module: "products", description: "商品从 Feed 消失但页面仍显示有货时生成高优待办。", condition: "当最新同步记录中存在 type = feed_anomaly 的事件时触发。", severity: "high", builtin: true, enabled: true },
+    { id: "inventory.sku_grouping_collision", name: "SKU 分组碰撞", module: "products", description: "推算出的父 SKU 与现有子 SKU 冲突时提醒核查分组规则。", condition: "当规则推算出的父 SKU 与已存在的子 SKU 重名时触发。", severity: "mid", builtin: true, enabled: true },
     ...Object.entries(SEO_RULE_LABELS).slice(0, 6).map(([rule, label]) => ({
       id: `seo.issue.${rule}`,
       name: `SEO：${label}`,
       module: "seo" as const,
       description: `当页面存在「${label}」问题时生成待办。`,
+      condition: `当页面被检测到「${label}」且未被忽略时触发。`,
       severity: "mid" as const,
       builtin: true,
       enabled: true,
     })),
-    { id: "edm.promotable_missing_usable_image", name: "可推广商品缺少可用图片", module: "edm", description: "可参与 EDM 推广的有货商品缺少可用图片 URL 时生成待办。", severity: "mid", builtin: true, enabled: true },
-    { id: "sync.latest_run_failed", name: "同步任务失败", module: "runs", description: "最近一次每日或每周同步失败或部分失败时生成待办。", severity: "high", builtin: true, enabled: true },
-    { id: "sync.data_stale", name: "同步数据过期", module: "runs", description: "每日同步超过 36 小时或每周同步超过 14 天未成功时提醒。", severity: "mid", builtin: true, enabled: true },
+    { id: "edm.promotable_missing_usable_image", name: "可推广商品缺少可用图片", module: "edm", description: "可参与 EDM 推广的有货商品缺少可用图片 URL 时生成待办。", condition: "当有货且可推广的 SKU 缺少有效图片 URL 时触发。", severity: "mid", builtin: true, enabled: true },
+    { id: "sync.latest_run_failed", name: "同步任务失败", module: "runs", description: "最近一次每日或每周同步失败或部分失败时生成待办。", condition: "当最近一次 daily 或 weekly 同步状态为 failed 或 partial 时触发。", severity: "high", builtin: true, enabled: true },
+    { id: "sync.data_stale", name: "同步数据过期", module: "runs", description: "每日同步超过 36 小时或每周同步超过 14 天未成功时提醒。", condition: "当距上次成功 daily 同步超过 36 小时，或 weekly 同步超过 14 天时触发。", severity: "mid", builtin: true, enabled: true },
   ];
 
   return {

@@ -496,8 +496,8 @@ export function SeoPage() {
       activeTab="seo"
       hasTabPanel
       actions={<>
-        <Button variant="primary" icon={<Settings2 size={14} />} onClick={() => setRuleSettingsOpen(true)}>规则设置</Button>
-        <Button disabled={busy} icon={<Globe2 size={14} />} onClick={() => void checkIndex()}>{runKind === "index-check" ? "检查中…" : "重新检查收录"}</Button>
+        <Button variant="primary" disabled={busy} icon={<Globe2 size={14} />} onClick={() => void checkIndex()}>{runKind === "index-check" ? "检查中…" : "一键检查收录"}</Button>
+        <Button icon={<Settings2 size={14} />} onClick={() => setRuleSettingsOpen(true)}>规则设置</Button>
         <Button icon={<FileDown size={14} />} onClick={() => void exportIssues()}>导出</Button>
       </>}
       overflow={[
@@ -516,9 +516,6 @@ export function SeoPage() {
       <div className="si-seo-view-switch">
         <Segmented value={view} options={views} onChange={changeView} ariaLabel="SEO 视图" />
       </div>
-      {selectedConditions.length > 0 && <div className="si-seo-selected-filters" aria-label="已选筛选条件">
-        {selectedConditions.map((condition) => <SeoFilterChip key={condition.label} label={condition.label} onRemove={condition.onRemove} />)}
-      </div>}
       {activeListQuery.isLoading && !activeListQuery.data ? <div className="si-query-loading" role="status">正在加载{view === "issues" ? "问题清单" : view === "pages" ? "页面列表" : "内链列表"}…</div> : activeListQuery.isError && !activeListQuery.data ? <ApiErrorNotice label={`${view === "issues" ? "SEO 问题清单" : view === "pages" ? "SEO 页面列表" : "SEO 内链列表"}加载失败。`} error={activeListQuery.error} onRetry={() => void activeListQuery.refetch()} /> : <>
         {activeListQuery.isError && <ApiErrorNotice label="SEO 列表更新失败，仍显示上次结果。" error={activeListQuery.error} onRetry={() => void activeListQuery.refetch()} />}
         {view === "issues" && <DataTable
@@ -549,7 +546,7 @@ export function SeoPage() {
       </>}
     </ProjectTabPanel>
     <Drawer open={Boolean(selectedUrl)} onOpenChange={(open) => { if (!open) { setSelectedUrl(null); setSelectedLink(null); } }} title={detailQuery.data?.title || (selectedUrl ? displayPath(selectedUrl) : "页面详情")}>
-      {selectedUrl && <SeoScenarioSections key={selectedUrl} id={id} url={selectedUrl} issueActions={issueActionHandlers} overview={<>
+      {selectedUrl && <SeoScenarioSections key={selectedUrl} id={id} url={selectedUrl} issueActions={issueActionHandlers} onCheckIndex={() => void checkSingleIndex(selectedUrl)} overview={<>
         {selectedLink && <div className="si-seo-selected-link"><strong>内链关系</strong><span>来源：{displayPath(selectedLink.from)}</span><span>锚文本：{selectedLink.anchor || "（空锚文本）"}</span><span>目标类型：{pageTypeLabels[selectedLink.to_type]}</span>{selectedLink.nofollow && <Chip tone="warn">nofollow</Chip>}</div>}
         {detailQuery.isLoading ? <div className="si-query-loading" role="status">正在加载页面详情…</div> : detailQuery.isError ? <ApiErrorNotice label="页面详情加载失败。" error={detailQuery.error} onRetry={() => void detailQuery.refetch()} /> : detailQuery.data ? <SeoDetail
           page={detailQuery.data} titleRange={titleRange} descriptionRange={descriptionRange}

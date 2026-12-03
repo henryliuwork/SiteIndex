@@ -4,7 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Download, ExternalLink, FileText, Filter, Image as ImageIcon, MoreHorizontal, Plus, RefreshCw, Settings2, Tag, Trash2, TrendingUp, X } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { EXIT, type HistoryRange, type InventorySummary, type ListQuery, type ProductFilters, type ProductFull, type ProductVariantStock, type ProductView, type SkuGroupingRule, type SkuRecord, type SkuStockFilters, type SkuStockView, type StockStatus, type TagStat } from "@siteindex/shared";
+import { EXIT, type HistoryRange, type InventorySummary, type InventoryTimelineRange, type InventoryTimelineSegment, type ListQuery, type ProductFilters, type ProductFull, type ProductVariantStock, type ProductView, type SkuGroupingRule, type SkuRecord, type SkuStockFilters, type SkuStockView, type StockStatus, type TagStat } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
@@ -188,6 +188,56 @@ function ProductOverview({ detail, row, tags, isSaving, onAddTag, onCreateAndAdd
   </div>;
 }
 
+const timelineRangeOptions: { value: string; label: string }[] = [
+  { value: "30", label: "30天" },
+  { value: "60", label: "60天" },
+  { value: "90", label: "90天" },
+  { value: "180", label: "180天" },
+  { value: "365", label: "1年" },
+  { value: "all", label: "全部" },
+];
+
+const timelineStatusLabels: Record<InventoryTimelineSegment["code"], string> = {
+  i: "有货",
+  o: "缺货",
+  p: "预售",
+  u: "未知",
+  ".": "无记录",
+};
+
+const timelineCodeClasses: Record<InventoryTimelineSegment["code"], string> = {
+  i: "in_stock",
+  o: "out_of_stock",
+  p: "preorder",
+  u: "unknown",
+  ".": "absent",
+};
+
+function parseTimelineRange(value: string): InventoryTimelineRange {
+  if (value === "all") return "all";
+  const num = Number(value);
+  return num === 60 || num === 90 || num === 180 || num === 365 ? num : 30;
+}
+
+function segmentTotalDays(segment: InventoryTimelineSegment): number {
+  return segment.in_stock_days + segment.out_of_stock_days + segment.preorder_days + segment.unknown_days + segment.no_data_days;
+}
+
+function formatSegmentTooltip(segment: InventoryTimelineSegment): string {
+  const days = segmentTotalDays(segment);
+  const period = segment.start_date === segment.end_date
+    ? segment.start_date
+    : `${segment.start_date} ~ ${segment.end_date}（${days}天）`;
+  const status = timelineStatusLabels[segment.code];
+  const counts = days > 1
+    ? ` · 有货 ${segment.in_stock_days} 天 / 缺货 ${segment.out_of_stock_days} 天`
+    : "";
+  const events = segment.events?.length
+    ? ` · ${segment.events.join("；")}`
+    : "";
+  return `${period} · ${status}${counts}${events}`;
+}
+
 function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuChange, defaultRange = 90, loading, error, onRetry }: {
   projectId: string;
   row: ProductManagementRow;
@@ -200,7 +250,17 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
   onRetry: () => void;
 }) {
   const [range, setRange] = useState<HistoryRange>(defaultRange);
+  const [timelineRange, setTimelineRange] = useState<InventoryTimelineRange>(30);
+  const [hoveredSegment, setHoveredSegment] = useState<InventoryTimelineSegment | null>(null);
   useEffect(() => { setRange(defaultRange); }, [defaultRange, row.id]);
+  useEffect(() => { setHoveredSegment(null); }, [row.id, timelineRange]);
+  const hasTimelineApi = typeof api.inventory.skuTimeline === "function";
+  const timelineQuery = useQuery({
+    queryKey: ["inventory", "skuTimeline", projectId, row.sku, timelineRange],
+    queryFn: () => api.inventory.skuTimeline!(projectId, row.sku!, timelineRange),
+    enabled: Boolean(row.sku && hasTimelineApi),
+  });
+  const timeline = timelineQuery.data;
   const selectedVariant = variants.find((item) => item.sku === selectedSku);
   const pricePoints = selectedVariant?.stock?.price_history ?? [];
   const latestPriceDate = pricePoints.at(-1)?.date;
@@ -214,6 +274,9 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
         <h4>库存监控 · {row.sku ?? "产品"}</h4>
         {variants.length > 1 && <span className="si-muted">子 SKU：{inStockChildren} 有货 / {outStockChildren} 缺货（共 {variants.length} 个）</span>}
       </div>
+      {hasTimelineApi && row.sku && <div className="si-timeline-controls">
+        <Segmented value={String(timelineRange)} options={timelineRangeOptions} onChange={(value) => setTimelineRange(parseTimelineRange(value))} ariaLabel="库存状态时间范围" />
+      </div>}
       {row.stock ? <>
         <div className="si-product-history-facts">
           <span>当前状态持续：{formatInventoryDetailDuration(row.stock)}</span>
@@ -223,7 +286,38 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
           <span>最近变化：{row.stock.last_change ?? "无变化"}</span>
           <span>最近变化日期：{row.stock.last_change_at ?? "—"}</span>
         </div>
-        <InventoryHistoryCell row={row.stock} />
+        {hasTimelineApi && row.sku ? (
+          timelineQuery.isLoading ? <p className="si-muted" role="status">正在加载库存时间线…</p>
+            : timelineQuery.isError ? <ApiErrorNotice label="库存时间线加载失败。" error={timelineQuery.error} onRetry={() => void timelineQuery.refetch()} />
+              : timeline && timeline.segments.length > 0 ? <div className="si-inventory-timeline">
+                <div className="si-inventory-timeline-meta">
+                  <span>时间范围在线率：{timeline.online_rate == null ? "—" : `${Math.round(timeline.online_rate * 100)}%`}</span>
+                  <span>有货 {timeline.segments.reduce((sum, seg) => sum + seg.in_stock_days, 0)} 天 · 缺货 {timeline.segments.reduce((sum, seg) => sum + seg.out_of_stock_days, 0)} 天</span>
+                </div>
+                <div className="si-inventory-timeline-bar" role="list" aria-label="库存状态时间线" onMouseLeave={() => setHoveredSegment(null)}>
+                  {timeline.segments.map((segment) => {
+                    const tip = formatSegmentTooltip(segment);
+                    const active = hoveredSegment?.start_date === segment.start_date && hoveredSegment?.end_date === segment.end_date;
+                    return <button
+                      key={`${segment.start_date}-${segment.end_date}`}
+                      type="button"
+                      role="listitem"
+                      className={`si-timeline-cell is-${timelineCodeClasses[segment.code]}${active ? " is-active" : ""}`}
+                      title={tip}
+                      aria-label={tip}
+                      onMouseEnter={() => setHoveredSegment(segment)}
+                      onFocus={() => setHoveredSegment(segment)}
+                      onBlur={() => setHoveredSegment((current) => current?.start_date === segment.start_date ? null : current)}
+                    />;
+                  })}
+                </div>
+                <div className="si-inventory-timeline-readout" aria-live="polite">
+                  {hoveredSegment
+                    ? formatSegmentTooltip(hoveredSegment)
+                    : `${timeline.start_date} ~ ${timeline.end_date} · 悬停状态条查看对应日期与库存状态`}
+                </div>
+              </div> : <InventoryHistoryCell row={row.stock} />
+        ) : <InventoryHistoryCell row={row.stock} />}
       </> : <p className="si-muted">Core 尚未返回该 SKU 的库存历史。</p>}
     </section>
     <section className="si-product-history-section">
@@ -491,7 +585,7 @@ export function ProductsPage() {
     <ProjectTabPanel projectId={project.id} tab="products">
       {syncMessage && <Notice tone="info" title="库存同步进行中">{syncMessage}</Notice>}
       {guardAbortRunId && <Notice tone="warn" title="每日同步被商品消失比例保护拦截" action={<Button size="small" onClick={() => navigate(`/p/${id}/runs?run=${encodeURIComponent(guardAbortRunId)}`)}>查看运行记录</Button>}>本次同步未执行；可在运行记录中查看拦截原因。</Notice>}
-      {feedlessCollectionConfigured && <Notice tone="info" title="无 Feed 自动采集已启用">首次及每日同步优先使用 WooCommerce Store API；失败时回退商品 Sitemap/HTML。</Notice>}
+      {feedlessCollectionConfigured && <Notice tone="info" title="无 Feed 自动采集已启用">首次及每日同步自动按站点平台特征（Shopify / WooCommerce / Magento）采集商品，失败时回退商品 Sitemap/HTML。</Notice>}
       {!groupingEnabled && <Notice tone="warn" title="父 SKU 分组尚未启用">当前按 Core 返回的独立 SKU 展示。启用规则后，产品表会显示父 SKU 汇总。<Button size="small" onClick={() => setGroupingDrawerOpen(true)}>查看规则预览</Button></Notice>}
       {productListQuery.isFetching && productListQuery.data && <div className="si-inventory-query-state" role="status">正在更新产品列表…</div>}
       {productListQuery.isError && <ApiErrorNotice className="si-inventory-query-state" label="产品列表更新失败。" error={productListQuery.error} onRetry={() => void productListQuery.refetch()} />}

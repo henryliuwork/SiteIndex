@@ -105,7 +105,7 @@ describe("NewProjectWizardPage workspace step", () => {
     fireEvent.click(next);
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     fireEvent.focus(await screen.findByRole("button", { name: "无 Feed 时的商品采集" }));
-    expect((await screen.findByRole("tooltip")).textContent).toContain("首次同步会抓取商品：优先 Store API，不可用时回退 Sitemap/HTML；关闭则跳过商品同步。");
+    expect((await screen.findByRole("tooltip")).textContent).toContain("开启自动采集后，首次同步会按站点平台特征（Shopify / WooCommerce / Magento）采集商品，不可用时回退商品 Sitemap/HTML；关闭则跳过商品同步。");
   });
 
   it("checks the selected destination and sends the workspace options with project creation", async () => {

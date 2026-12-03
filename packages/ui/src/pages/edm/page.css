@@ -279,8 +279,9 @@
   max-width: 330px;
   overflow: hidden;
   color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: var(--fs-mono);
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -292,8 +293,9 @@
 
 .si-edm-sku {
   color: var(--color-ink);
-  font-family: var(--font-mono);
-  font-size: var(--fs-mono);
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  font-variant-numeric: tabular-nums;
 }
 
 .si-edm-product {

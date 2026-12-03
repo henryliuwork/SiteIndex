@@ -154,7 +154,7 @@ const probe = String.raw`(() => {
   }
   const expectedActions = {
     overview: ["立即同步", "打开项目文件夹"], products: ["立即同步", "趋势与分类在线率", "导出 CSV"],
-    seo: ["规则设置", "重新检查收录", "导出"], content: ["重新抓取博客", "博客识别设置"],
+    seo: ["一键检查收录", "规则设置", "导出"], content: ["重新抓取博客", "博客识别设置"],
     edm: ["生成命令", "导出"], design: ["重新抓取设计规范", "复制 Token"],
     readme: ["刷新 README", "编辑"], runs: ["立即运行"],
     "project-settings-config": ["保存"], "project-settings-categories": ["保存"], "project-settings-files": ["保存"],
