@@ -108,6 +108,8 @@ import {
 import { hasPriceChangeWithin } from "../inventory/price-history";
 import { parentStockRows } from "../inventory/parent-stock-view";
 import { productManagementSummary } from "../inventory/product-management-summary";
+import { buildSkuInventoryTimeline } from "../inventory/sku-timeline";
+import { collectShopifyProductsJson } from "../crawl/shopify-store-api";
 import { groupExplicitProductRows, groupProductRows } from "../products/parent-view";
 import { runDaily } from "../jobs/daily";
 import { readDailyOutputTransactionOverlay, recoverDailyOutputTransaction } from "../jobs/daily-output-transaction";
@@ -184,7 +186,9 @@ export interface CoreService {
   workspace: Pick<NonNullable<SiteIndexApi["workspace"]>, "check" | "create" | "importCheck">;
   overview: SiteIndexApi["overview"];
   sku: NonNullable<SiteIndexApi["sku"]>;
-  inventory: Pick<SiteIndexApi["inventory"], "summary" | "listSkus" | "dailyReport">;
+  inventory: Pick<SiteIndexApi["inventory"], "summary" | "listSkus" | "dailyReport"> & {
+    skuTimeline: NonNullable<SiteIndexApi["inventory"]["skuTimeline"]>;
+  };
   products: Pick<SiteIndexApi["products"], "list" | "get" | "setTags" | "listTags" | "createTag" | "deleteTag"> & {
     skuBrief: NonNullable<SiteIndexApi["products"]["skuBrief"]>;
     changes: NonNullable<SiteIndexApi["products"]["changes"]>;
@@ -393,17 +397,48 @@ async function productSourceSnapshot(config: SiteConfig, date: string): Promise<
       filtered: snapshot.filtered, feedItems: items.length };
   }
   if (!config.crawl.auto_collect_products) return null;
-  let storeReason = "";
-  try {
-    const store = await collectWooStoreApi(config);
-    if (store.rows.length) return { rows: store.rows, emptyReason: "", warnings: store.warnings, filtered: store.filtered };
-    storeReason = store.emptyReason ?? "";
-  } catch (error) {
-    storeReason = error instanceof Error ? error.message : "Store API 不可用。";
+  const reasons: string[] = [];
+  const tryShopify = async () => {
+    try {
+      const store = await collectShopifyProductsJson(config);
+      if (store.rows.length) return { rows: store.rows, emptyReason: "", warnings: store.warnings, filtered: store.filtered };
+      if (store.emptyReason) reasons.push(store.emptyReason);
+    } catch (error) {
+      reasons.push(error instanceof Error ? error.message : "Shopify /products.json 不可用。");
+    }
+    return null;
+  };
+  const tryWoo = async () => {
+    try {
+      const store = await collectWooStoreApi(config);
+      if (store.rows.length) return { rows: store.rows, emptyReason: "", warnings: store.warnings, filtered: store.filtered };
+      if (store.emptyReason) reasons.push(store.emptyReason);
+    } catch (error) {
+      reasons.push(error instanceof Error ? error.message : "WooCommerce Store API 不可用。");
+    }
+    return null;
+  };
+
+  if (config.platform === "shopify") {
+    const shopify = await tryShopify();
+    if (shopify) return shopify;
+  } else if (config.platform === "woocommerce") {
+    const woo = await tryWoo();
+    if (woo) return woo;
+  } else if (config.platform !== "magento") {
+    const shopify = await tryShopify();
+    if (shopify) return shopify;
+    const woo = await tryWoo();
+    if (woo) return woo;
   }
+
   const fallback = await collectWooSitemapHtml(config);
-  return { rows: fallback.rows, emptyReason: [storeReason, fallback.emptyReason].filter(Boolean).join("；"),
-    warnings: fallback.warnings, filtered: fallback.filtered };
+  return {
+    rows: fallback.rows,
+    emptyReason: [...reasons, fallback.emptyReason].filter(Boolean).join("；"),
+    warnings: fallback.warnings,
+    filtered: fallback.filtered,
+  };
 }
 
 function dailyResultCounts(source: ProductSourceSnapshot, daily: { status: string; counts: Record<string, number> }): Record<string, number> {
@@ -2458,6 +2493,29 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         throw siteError("PROJECT_UNREADABLE", "无法读取库存日报", String(error));
       }
     },
+    skuTimeline: async (id, sku, range) => {
+      const projectPath = resolve(id);
+      const paths = await pathsForProject(projectPath);
+      const snapshot = await load(projectPath);
+      const eventDirectory = absoluteProjectPath(projectPath, PATHS.eventsDir, paths);
+      let events: InventoryEvent[] = [];
+      try {
+        const files = (await readdir(eventDirectory)).filter((name) => /^\d{4}-\d{2}\.jsonl$/u.test(name)).sort(compareKeys);
+        const chunks = await Promise.all(files.map((name) => readJsonl(path.join(eventDirectory, name)).catch(() => [])));
+        events = chunks.flat() as unknown as InventoryEvent[];
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ENOTDIR") throw error;
+      }
+      const { rows: stockRows } = defaultProductStockRows(snapshot);
+      return buildSkuInventoryTimeline({
+        sku,
+        range,
+        latest: snapshot.latest,
+        skus: snapshot.skus,
+        events,
+        skuStock: stockRows,
+      });
+    },
   };
 
   const products: CoreService["products"] = {
@@ -2819,6 +2877,26 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       catch { throw siteError("UNKNOWN", "网站地址无效。", url); }
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw siteError("UNKNOWN", "网站地址必须使用 HTTP 或 HTTPS。", url);
       return `https://www.google.com/search?q=${encodeURIComponent(`site:${parsed.hostname}${parsed.pathname}`)}`;
+    },
+    indexHistory: async (id, url) => {
+      const projectPath = resolve(id);
+      const paths = await pathsForProject(projectPath);
+      const historyPath = path.join(projectPath, paths.seoIndexHistory);
+      try {
+        const raw = await readFile(historyPath, "utf8");
+        const entries = raw
+          .split(/\r?\n/u)
+          .filter((line) => line.trim().length > 0)
+          .flatMap((line) => {
+            try { return [JSON.parse(line) as import("@siteindex/shared").SeoIndexHistoryEntry]; }
+            catch { return []; }
+          });
+        const filtered = url ? entries.filter((entry) => entry.url === url) : entries;
+        return filtered.sort((a, b) => codeUnitCompare(b.checked_at, a.checked_at));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw siteError("PROJECT_UNREADABLE", "无法读取收录状态变化历史。", String(error));
+      }
     },
   };
 
