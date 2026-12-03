@@ -15,10 +15,11 @@ export interface PageHeaderOverflowAction {
   icon?: ReactNode;
 }
 
-export function PageHeaderActions({ actions, promoted = [], overflow = [], className = "si-page-header-actions" }: {
+export function PageHeaderActions({ actions, promoted = [], overflow = [], trailing, className = "si-page-header-actions" }: {
   actions?: ReactNode;
   promoted?: readonly PageHeaderOverflowAction[];
   overflow?: readonly PageHeaderOverflowAction[];
+  trailing?: ReactNode;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -35,7 +36,7 @@ export function PageHeaderActions({ actions, promoted = [], overflow = [], class
     event.preventDefault();
     menuItems.current[target]?.focus();
   };
-  if (!actions && overflow.length === 0) return null;
+  if (!actions && overflow.length === 0 && !trailing) return null;
   return <div className={className}>
     {actions}
     {promoted.map((item) => <Button key={item.label} variant="secondary" disabled={item.disabled} onClick={item.onSelect} data-promoted-action="true" icon={item.icon}>{item.label}</Button>)}
@@ -62,6 +63,7 @@ export function PageHeaderActions({ actions, promoted = [], overflow = [], class
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>}
+    {trailing}
   </div>;
 }
 

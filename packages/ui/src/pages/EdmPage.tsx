@@ -16,7 +16,6 @@ import { beginEdmExportAttempt, getEdmExportSafetyState, keepEdmExportAttemptBlo
 import { getMediaRecoveryDisplay, getMediaRetryReviewSkus, mediaRecoveryErrorMessage, type MediaRecoveryDisplay, type MediaRecoveryRowStatus } from "./edm/media-recovery";
 import { EDM_MEDIA_HISTORY_LIMIT, selectEdmMediaDisplay } from "./edm/media-history";
 import { EdmWorkflowPrototype } from "./edm/workflow-prototype";
-import { availableEdmScenarioTabs, EdmScenarioSections } from "./edm/drawer/scenario-sections";
 
 type ImageView = NonNullable<SkuImageFilters["view"]> | "all";
 function viewFromUrl(params: URLSearchParams): ImageView {
@@ -454,7 +453,7 @@ export function EdmPage() {
     || (mediaHistoryQuery.isError && !mediaSnapshotActive)
     || mediaDisplaySelection.kind === "history-truncated"
     || (mediaDisplaySelection.kind === "history" && mediaRunSnapshot?.state === "failed" && !mediaRunSnapshot.runId)
-    || (isMockApi ? mediaDemoOpen : mediaCapability.available && (selectedRows.length > 0 || mediaRunBusy || Boolean(mediaRunMessage)));
+    || (isMockApi ? mediaDemoOpen : mediaCapability.available && (mediaRunBusy || Boolean(mediaRunMessage)));
   const groupingEnabled = skuGrouping?.enabled === true;
   const groupingRule: SkuGroupingRule = skuGrouping?.rule ?? { type: "separator", value: "-" };
   const summary = summaryQuery.data;
@@ -649,12 +648,20 @@ export function EdmPage() {
     setPendingMediaPrepare(null);
     if (pending) await prepareMedia(pending.skus);
   };
+  const copySelectedSkus = async () => {
+    if (!selectedRows.length) return;
+    const text = selectedRows.map((row) => row.sku).join(",");
+    try {
+      await api.shell.copyText(text);
+      toast.success(`已复制 ${selectedRows.length} 个 SKU。`);
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause, "复制 SKU 失败。"));
+    }
+  };
   if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在加载项目信息…</div>;
   if (projectQuery.isError || !project) return <ApiErrorNotice page label="项目 EDM 页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
 
-  return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="edm" hasTabPanel actions={<><Button variant="primary" onClick={() => void copyCommand()}>生成命令</Button>{exportCapability.available && <Button disabled={exportMutation.isPending || exportSafetyBlocked} onClick={startExport}>{exportMutation.isPending ? "正在准备 SKU 清单…" : "导出 SKU 清单"}</Button>}</>} overflow={[
-      { label: "打开项目文件夹", onSelect: () => void openProjectFolder() },
-      ...(availableEdmScenarioTabs().length ? [{ label: "EDM 只读检查", onSelect: () => setScenarioDrawerOpen(true) }] : []),
+  return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="edm" hasTabPanel actions={exportCapability.available ? <Button variant="primary" disabled={exportMutation.isPending || exportSafetyBlocked} onClick={startExport}>{exportMutation.isPending ? "正在准备 SKU 清单…" : "导出 SKU 清单"}</Button> : undefined} overflow={[
       ...(isMockApi ? [{ label: "交互模拟（仅本地演示，不会上传或写入台账）", onSelect: () => setMediaDemoOpen(true) }] : []),
       ...(!isMockApi && recoveredMediaRun ? [{ label: "最近图片任务结果", onSelect: () => setMediaHistoryDrawerOpen(true) }] : []),
     ]} />}>
@@ -707,10 +714,7 @@ export function EdmPage() {
         })}
       </ul>}
       <EdmWorkflowPrototype key={id} projectName={project.name} projectSkuCount={summary?.total ?? 0} selectedSkus={selectedRows.map((row) => row.sku)} />
-    </div> : !isMockApi && mediaCapability.available && (selectedRows.length > 0 || mediaRunBusy || Boolean(mediaRunMessage)) ? <div className="si-edm-media-demo">
-      <div className="si-edm-media-demo-actions">
-        <Button variant="primary" disabled={selectedRows.length === 0 || mediaRunBusy || mediaHistoryCheckPending} onClick={requestMediaPreparation}>{mediaRunBusy ? "图片处理中…" : `获取图片 URL（${selectedRows.length}）`}</Button>
-      </div>
+    </div> : !isMockApi && mediaCapability.available && (mediaRunBusy || Boolean(mediaRunMessage)) ? <div className="si-edm-media-demo">
       {mediaRunProgress && <p role="status">{mediaRunProgress}</p>}
       {mediaRunMessage && <Notice tone={mediaRunTone} title={displayedMediaSnapshot?.state === "failed" && !displayedMediaSnapshot.runId ? "图片准备未启动" : "图片准备任务结果"}>{mediaRunMessage}</Notice>}
       {Object.keys(mediaRunStatuses).length > 0 && <ul className="si-edm-media-demo-results" aria-label="图片准备逐 SKU 结果">
@@ -725,9 +729,14 @@ export function EdmPage() {
     <DataTable
       tableId="edm.images" rows={listQuery.data?.rows ?? []} total={listQuery.data?.total ?? 0} columns={columns}
       query={query} onQueryChange={setQuery} onRowClick={setSelected} getRowId={(row) => row.sku} height="fill" rowHeight={48}
-      selectable={isMockApi || mediaCapability.available} onSelectionChange={isMockApi || mediaCapability.available ? setSelectedRows : undefined}
+      selectable onSelectionChange={setSelectedRows}
       emptyTitle={listQuery.isFetching && !listQuery.data?.rows.length ? "正在更新 SKU 图片…" : "没有 SKU 图片记录"} emptyDescription={listQuery.isFetching ? "" : "检查产品目录与 Feed 图片地址。"}
-      toolbar={<TableToolbar className="si-edm-toolbar"
+      toolbar={selectedRows.length > 0 ? <div className="si-edm-selection-toolbar">
+        <span>已选 {selectedRows.length} 个 SKU</span>
+        <Button size="small" onClick={() => void copySelectedSkus()}>复制 SKU</Button>
+        {!isMockApi && mediaCapability.available && <Button size="small" variant="primary" disabled={mediaRunBusy || mediaHistoryCheckPending} onClick={requestMediaPreparation}>{mediaRunBusy ? "图片处理中…" : `获取图片 URL（${selectedRows.length}）`}</Button>}
+        {isMockApi && mediaDemoOpen && <Button size="small" variant="primary" disabled={mediaDemoRunning} onClick={simulateMediaPreparation}>{mediaDemoRunning ? "模拟处理中…" : `模拟获取图片 URL（${selectedRows.length}）`}</Button>}
+      </div> : <TableToolbar className="si-edm-toolbar"
         left={<>
           <SearchInput value={query.search ?? ""} onSearch={setSearch} label="搜索 SKU 图片" placeholder="搜索 SKU、标题" />
           <FilterBar className="si-edm-filterbar">{viewOptions.map((item) => <FilterPill key={item.value} currentValue={currentView} value={item.value} onValueChange={(value) => setView(value || "all")}>{item.value === "none" && missingImageCount !== undefined ? `缺图 ${missingImageCount}` : item.label}</FilterPill>)}</FilterBar>
@@ -767,9 +776,6 @@ export function EdmPage() {
     <Drawer open={groupingDrawerOpen} onOpenChange={setGroupingDrawerOpen} title="配置父子 SKU 规则" description="仅当项目启用分组后，EDM 图片列表才会筛选父 SKU。预览由 Core 计算。" footer={<div className="si-edm-drawer-actions"><Button onClick={() => setGroupingDrawerOpen(false)}>关闭</Button><Button variant="primary" onClick={openGroupingSettings}>前往项目设置</Button></div>}>
       <Notice tone="warn" title="当前未启用父子 SKU 分组">“仅展示父 SKU”暂时不会改变 EDM 图片列表。先在项目设置中启用规则，再返回这里筛选。</Notice>
       <EdmGroupingPreview projectId={id} rule={groupingRule} enabled={groupingDrawerOpen} />
-    </Drawer>
-    <Drawer open={scenarioDrawerOpen} onOpenChange={setScenarioDrawerOpen} title="EDM 只读检查" width="wide">
-      {scenarioDrawerOpen && <EdmScenarioSections projectId={id} selectedSkus={selectedRows.map((row) => row.sku)} />}
     </Drawer>
     <Drawer open={mediaHistoryDrawerOpen} onOpenChange={setMediaHistoryDrawerOpen} title="最近图片任务结果">
       {recoveredMediaRun ? <MediaHistoryRecovery run={recoveredMediaRun} stale={mediaHistoryQuery.isError} /> : <p>暂无可显示的图片任务结果。</p>}

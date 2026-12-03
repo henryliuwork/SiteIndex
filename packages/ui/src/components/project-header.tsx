@@ -1,8 +1,10 @@
 import { cloneElement, isValidElement, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import * as Popover from "@radix-ui/react-popover";
-import { Cloud, MoreHorizontal } from "lucide-react";
+import * as Tooltip from "@radix-ui/react-tooltip";
+import { Cloud, FolderOpen, MoreHorizontal } from "lucide-react";
 import type { ProjectSummary } from "@siteindex/shared";
+import { api } from "../api";
 import { PageHeaderActions, type PageHeaderOverflowAction } from "./layout-primitives";
 import { usePageFrameKind } from "./page-frame";
 import { Button, TabPanel, Tabs } from "./primitives";
@@ -11,9 +13,8 @@ import "./project-header.css";
 
 export const PROJECT_TABS = [
   { value: "overview", label: "概览" },
-  { value: "todos", label: "待办事项" },
   { value: "products", label: "产品管理" },
-  { value: "seo", label: "SEO" },
+  { value: "seo", label: "SEO优化" },
   { value: "content", label: "博客管理" },
   { value: "edm", label: "EDM" },
   { value: "design", label: "设计Token" },
@@ -21,8 +22,8 @@ export const PROJECT_TABS = [
   { value: "settings", label: "设置" },
 ] as const;
 
-export type ProjectTab = (typeof PROJECT_TABS)[number]["value"] | "readme";
-type HeaderProject = Pick<ProjectSummary, "id" | "name" | "domain" | "platform" | "storage_location" | "sync">;
+export type ProjectTab = (typeof PROJECT_TABS)[number]["value"] | "todos" | "readme";
+type HeaderProject = Pick<ProjectSummary, "id" | "name" | "domain" | "platform" | "storage_location" | "sync"> & { path?: string };
 
 export function projectTabId(projectId: ProjectSummary["id"], tab: ProjectTab): string {
   return `project-tab-${encodeURIComponent(projectId)}-${tab}`;
@@ -91,8 +92,35 @@ export function fitPromotedActions(available: number, baseWidths: readonly numbe
   return 0;
 }
 
-function ProjectHeaderActions({ activeTab, actions, overflow = [] }: {
+function ProjectFolderButton({ path }: { path?: string }) {
+  if (!path) return null;
+  const openFolder = () => { void api.shell.openPath(path).catch(() => undefined); };
+  return <Tooltip.Provider delayDuration={150}>
+    <Tooltip.Root>
+      <Tooltip.Trigger asChild>
+        <button
+          type="button"
+          className="si-icon-circle-button"
+          aria-label="打开项目文件夹"
+          title="打开项目文件夹"
+          onClick={openFolder}
+        >
+          <FolderOpen size={15} aria-hidden="true" />
+        </button>
+      </Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content className="si-info-tooltip-content" side="bottom" align="end" sideOffset={6}>
+          打开项目文件夹
+          <Tooltip.Arrow className="si-info-tooltip-arrow" />
+        </Tooltip.Content>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  </Tooltip.Provider>;
+}
+
+function ProjectHeaderActions({ activeTab, projectPath, actions, overflow = [] }: {
   activeTab: ProjectTab;
+  projectPath?: string;
   actions?: ReactNode;
   overflow?: readonly PageHeaderOverflowAction[];
 }) {
@@ -113,7 +141,7 @@ function ProjectHeaderActions({ activeTab, actions, overflow = [] }: {
         .filter((node) => !node.hasAttribute("data-promoted-action"))
         .map((node) => node.getBoundingClientRect().width);
       const secondaryWidths = Array.from(probeRef.current?.children ?? [], (node) => node.getBoundingClientRect().width);
-      const resolvedTab = activeTab === "readme" ? "settings" : activeTab;
+      const resolvedTab = activeTab === "readme" ? "settings" : activeTab === "todos" ? "seo" : activeTab;
       const activeIndex = PROJECT_TABS.findIndex((tab) => tab.value === resolvedTab);
       const activeWidth = tabProbe.children[activeIndex]?.getBoundingClientRect().width ?? 0;
       if (!activeWidth || secondaryWidths.some((width) => !width)) return;
@@ -133,7 +161,7 @@ function ProjectHeaderActions({ activeTab, actions, overflow = [] }: {
   }, [activeTab, secondary.length]);
 
   return <div ref={slotRef} className="si-project-header-action-slot">
-    <PageHeaderActions actions={actions} promoted={secondary.slice(0, visibleCount)} overflow={overflow.slice(visibleCount)} className="si-project-header-actions" />
+    <PageHeaderActions actions={actions} promoted={secondary.slice(0, visibleCount)} overflow={overflow.slice(visibleCount)} trailing={<ProjectFolderButton path={projectPath} />} className="si-project-header-actions" />
     {secondary.length > 0 && <div ref={probeRef} className="si-project-header-actions si-project-header-action-measure" aria-hidden="true">
       {secondary.map((item) => <Button key={item.label} variant="secondary" tabIndex={-1} icon={item.icon}>{item.label}</Button>)}
     </div>}
@@ -150,7 +178,8 @@ function ProjectNavigation({ projectId, activeTab, hasTabPanel }: { projectId: s
   const menuItems = useRef<Array<HTMLButtonElement | null>>([]);
   const [visibleIndices, setVisibleIndices] = useState<number[]>(() => PROJECT_TABS.map((_, index) => index));
   const [open, setOpen] = useState(false);
-  const activeIndex = PROJECT_TABS.findIndex(({ value }) => value === activeTab);
+  const resolvedTab: (typeof PROJECT_TABS)[number]["value"] = activeTab === "readme" ? "settings" : activeTab === "todos" ? "seo" : activeTab;
+  const activeIndex = PROJECT_TABS.findIndex(({ value }) => value === resolvedTab);
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -195,7 +224,7 @@ function ProjectNavigation({ projectId, activeTab, hasTabPanel }: { projectId: s
 
   return <div ref={stripRef} className="si-project-tab-strip">
     <Tabs
-      value={activeTab}
+      value={resolvedTab}
       options={PROJECT_TABS.filter((_, index) => visibleIndices.includes(index))}
       ariaLabel="项目页面"
       tabIdPrefix={`project-tab-${encodeURIComponent(projectId)}`}
@@ -238,7 +267,7 @@ export function ProjectHeader({
   const inProjectFrame = usePageFrameKind() === "project";
   if (inProjectFrame) return <div className="si-project-header si-project-header-single">
     <ProjectNavigation projectId={project.id} activeTab={activeTab} hasTabPanel={hasTabPanel} />
-    <ProjectHeaderActions activeTab={activeTab} actions={actions} overflow={overflow} />
+    <ProjectHeaderActions activeTab={activeTab} projectPath={project.path} actions={actions} overflow={overflow} />
   </div>;
 
   const projectSubtitle = subtitle ?? `${project.domain} · ${platformLabels[project.platform]}`;

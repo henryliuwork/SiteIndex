@@ -57,7 +57,7 @@ function queryFromUrl(params: URLSearchParams): ListQuery<SeoPageTableFilters> {
       ...(summary && summaryFilters.has(summary) ? { summary: summary as NonNullable<SeoPageTableFilters["summary"]> } : {}) } };
 }
 
-export function SeoPageTable({ id, summary, onOpen }: { id: string; summary?: SeoSummary; onOpen: (url: string) => void }) {
+export function SeoPageTable({ id, summary, onOpen, leading }: { id: string; summary?: SeoSummary; onOpen: (url: string) => void; leading?: React.ReactNode }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -143,8 +143,11 @@ export function SeoPageTable({ id, summary, onOpen }: { id: string; summary?: Se
   };
 
   return <>
-    {pageSummary && <SummaryLine items={summaryItems} ariaLabel="SEO 摘要"
-      timeNote={summary?.crawled_at ? `SEO 抓取于 ${formatDateTime(summary.crawled_at)}` : undefined} />}
+    {(leading || pageSummary) && <div className="si-seo-top-row">
+      {leading}
+      {pageSummary && <SummaryLine items={summaryItems} ariaLabel="SEO 摘要"
+        timeNote={summary?.crawled_at ? `SEO 抓取于 ${formatDateTime(summary.crawled_at)}` : undefined} />}
+    </div>}
     {pageRows.isLoading && !pageRows.data ? <div className="si-query-loading" role="status">正在加载 SEO 页面…</div>
       : pageRows.isError && !pageRows.data ? <ApiErrorNotice label="SEO 页面列表加载失败。" error={pageRows.error} onRetry={() => void pageRows.refetch()} />
         : <>

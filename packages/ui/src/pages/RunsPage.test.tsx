@@ -75,6 +75,7 @@ async function renderRunsPageWithLogState(status: "running" | "ok" | "failed") {
 describe("RunsPage 媒体任务历史", () => {
   it("为每日计划行和计划任务状态提供稳定验收选择器", async () => {
     await renderRunsPage([]);
+    fireEvent.click(await screen.findByRole("button", { name: "定时计划" }));
 
     const dailyScheduleRow = await screen.findByTestId("runs-schedule-row-daily");
     expect(dailyScheduleRow.tagName).toBe("ARTICLE");
@@ -143,6 +144,7 @@ describe("RunsPage 媒体任务历史", () => {
       { run_id: "demo-weekly-guard", job: "weekly", started_at: "2026-11-17T08:00:00Z", finished_at: "2026-11-17T08:01:00Z", status: "failed", exit_code: EXIT.GUARD_ABORTED },
     ]);
 
+    fireEvent.click(await screen.findByRole("button", { name: "任务历史" }));
     expect(await screen.findByTestId("runs-history-entry-demo-guard-aborted")).toBeTruthy();
     expect(within(screen.getByTestId("runs-history-entry-demo-guard-aborted")).getByRole("button", { name: "强制重试" })).toBeTruthy();
     for (const runId of ["demo-ordinary-failure", "demo-legacy-failure", "demo-weekly-guard"]) {
@@ -213,7 +215,8 @@ describe("RunsPage 媒体任务历史", () => {
     }]);
 
     expect(await screen.findByText("上次运行：成功")).toBeTruthy();
-    const historyEntry = document.querySelector<HTMLElement>(".si-run-history-item")!;
+    fireEvent.click(screen.getByRole("button", { name: "任务历史" }));
+    const historyEntry = (await screen.findByTestId("runs-history-entry-demo-daily-history")) as HTMLElement;
     const started = historyEntry.querySelector(".si-run-history-time")?.textContent;
     expect(started).toBeTruthy();
     expect(document.querySelector(".si-runs-page")?.textContent?.split(started!)).toHaveLength(2);
@@ -225,6 +228,7 @@ describe("RunsPage 媒体任务历史", () => {
       run_id: "demo-skipped-run", job: "daily", started_at: "2026-11-20T08:00:00+08:00",
       finished_at: "2026-11-20T08:00:01+08:00", status: "skipped",
     }]);
+    fireEvent.click(await screen.findByRole("button", { name: "任务历史" }));
     const historyEntry = await screen.findByText("任务已跳过");
     expect(historyEntry.closest(".si-run-history-item")).toBeTruthy();
     expect(screen.queryByText("未在指定执行设备运行")).toBeNull();
@@ -240,6 +244,7 @@ describe("RunsPage 媒体任务历史", () => {
         counts: { feed_items: 2, written: 2, dropped_no_id: 0, dropped_duplicate: 0, dropped_missing_price_or_link: 0 } },
     ]);
 
+    fireEvent.click(await screen.findByRole("button", { name: "任务历史" }));
     await screen.findByText("Feed 丢弃 3 条：缺 SKU 1 · 重复 SKU 1 · 缺价格或链接 1");
     const [dropped, clean] = document.querySelectorAll<HTMLElement>(".si-run-history-item");
     expect(dropped?.querySelector(".si-run-history-summary")?.textContent).toContain("Feed 丢弃 3");
@@ -271,6 +276,7 @@ describe("RunsPage 媒体任务历史", () => {
       media_not_started_skus: ["DEMO-RUN-003"],
     }]);
 
+    fireEvent.click(await screen.findByRole("button", { name: "任务历史" }));
     const mediaJob = await screen.findByText("图片 URL 处理", { exact: true });
     const historyEntry = mediaJob.closest("details");
     expect(historyEntry).toBeTruthy();

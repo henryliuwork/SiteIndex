@@ -154,10 +154,7 @@ export function OverviewPage() {
       project={summary}
       activeTab="overview"
       hasTabPanel
-      actions={<>
-        <Button icon={<FolderOpen size={15} />} onClick={() => void openProjectFolder()}>打开项目文件夹</Button>
-        <Button variant="primary" icon={<RefreshCw size={15} />} disabled={running} onClick={() => void runSync()}>{running ? "同步中…" : "立即同步"}</Button>
-      </>}
+      actions={<Button variant="primary" icon={<RefreshCw size={15} />} disabled={running} onClick={() => void runSync()}>{running ? "同步中…" : "立即同步"}</Button>}
       overflow={[
         { label: "校验本地数据文件", onSelect: () => void validateFiles(), icon: <FileCheck2 size={14} /> },
         { label: "复制 agent 接入指令", onSelect: () => void copyInstruction(), disabled: !overview?.agent_instruction, icon: <Clipboard size={14} /> },

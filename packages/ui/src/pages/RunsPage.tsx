@@ -7,7 +7,7 @@ import { EXIT, type JobName, type JobProgress, type JobResult, type JobSchedule,
 import { Activity, CalendarClock, ClipboardCheck, FileText, Palette, Pencil, RefreshCw, Square } from "lucide-react";
 import { api, apiErrorMessage } from "../api";
 import { invalidateProjectDataQueries, invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, formatDateTime, InfoTooltip, Notice, PageFrame, Popover, ProjectHeader, ProjectTabPanel, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, formatDateTime, InfoTooltip, Notice, PageFrame, Popover, ProjectHeader, ProjectTabPanel, Segmented, useToast } from "../components";
 import { getMediaRecoveryDisplay } from "./edm/media-recovery";
 import "./runs/page.css";
 
@@ -333,6 +333,9 @@ export function RunsPage() {
     finally { setClaimingRunner(false); }
   };
 
+  const [activeTab, setActiveTab] = useState<"status" | "schedule" | "history">(() => focusedRunId ? "history" : "status");
+  useEffect(() => { if (focusedRunId) setActiveTab("history"); }, [focusedRunId]);
+
   if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在加载项目信息…</div>;
   if (projectQuery.isError || !projectQuery.data) return <ApiErrorNotice page label="项目运行页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
   const project = projectQuery.data.summary;
@@ -344,9 +347,17 @@ export function RunsPage() {
     <PageFrame kind="project" header={<ProjectHeader project={project} activeTab="runs" hasTabPanel actions={<Popover align="end" trigger={<Button variant="primary" disabled={Boolean(activeRun) || startingJob}>立即运行</Button>}><div className="si-runs-job-menu">{jobCards.map(({ job, title }) => <PopoverPrimitive.Close asChild key={job}><Button variant="quiet" onClick={() => void startJob(job)}>{title}</Button></PopoverPrimitive.Close>)}</div></Popover>} />}>
     <div className="si-page si-runs-page si-runs-page-v2">
       <ProjectTabPanel projectId={project.id} tab="runs">
+      <div className="si-runs-tabs">
+        <Segmented
+          value={activeTab}
+          options={[{ value: "status", label: "任务状态" }, { value: "schedule", label: "定时计划" }, { value: "history", label: "任务历史" }]}
+          onChange={setActiveTab}
+          ariaLabel="抓取任务板块"
+        />
+      </div>
       {activeRun && progress && <Notice tone="info" title={`${jobLabels[activeRun.job]}进行中`}>{progress.pct}% · {progress.message}</Notice>}
 
-      <section className="si-runs-block si-runs-execution">
+      {activeTab === "status" && <section className="si-runs-block si-runs-execution">
         <div className="si-runs-block-heading"><div><h2>任务状态</h2></div>
           <div className="si-runs-device-inline">
             {runnerQuery.isLoading ? <span className="si-muted">正在读取执行设备…</span> : runnerQuery.isError || !runnerState ? <ApiErrorNotice className="si-runs-inline-error" label="执行设备信息加载失败。" error={runnerQuery.error} onRetry={() => void runnerQuery.refetch()} /> : <>
@@ -379,9 +390,9 @@ export function RunsPage() {
             {logs.length ? logs.map((event, index) => <div key={`${event.runId}-${index}`} className={`si-run-log si-run-log-${event.level}`}><code>{formatDateTime(event.at)}</code><span>{event.message}</span>{event.step && <small>{stepLabel(event.step, index)}</small>}</div>) : <p>正在等待日志输出…</p>}
           </div>
         </div>}
-      </section>
+      </section>}
 
-      <section className="si-runs-block si-runs-schedule">
+      {activeTab === "schedule" && <section className="si-runs-block si-runs-schedule">
         <div className="si-runs-block-heading"><div className="si-runs-heading-with-info"><h2>定时计划</h2><InfoTooltip label="定时计划编辑说明" content="点击任务行的“编辑”调整执行时间；唤醒、补跑和失败通知在高级计划选项中设置。" /></div>
           <div className="si-schedule-mode"><span>运行模式</span>{scheduleRuntimeQuery.isLoading ? <span className="si-muted">正在读取…</span> : scheduleRuntimeQuery.isError ? <ApiErrorNotice className="si-schedule-runtime-error" label="运行模式读取失败。" error={scheduleRuntimeQuery.error} onRetry={() => void scheduleRuntimeQuery.refetch()} /> : <Chip tone={scheduleRuntimeQuery.data?.mode === "system" ? "ok" : "neutral"}>{scheduleRuntimeQuery.data?.mode === "system" ? "系统计划任务" : scheduleRuntimeQuery.data?.mode === "resident" ? "软件常驻（关闭后不执行）" : "不可用"}</Chip>}</div>
         </div>
@@ -400,9 +411,9 @@ export function RunsPage() {
           })}</div>
           <details className="si-schedule-options-details"><summary>高级计划选项</summary><div className="si-schedule-options">{optionLabels.map((option) => <label key={option.key}><input type="checkbox" checked={draft.options[option.key]} onChange={(event) => setDraft((current) => current ? { ...current, options: { ...current.options, [option.key]: event.target.checked } } : current)} /><span>{option.label}</span></label>)}</div><div className="si-schedule-actions"><Button variant="primary" disabled={savingSchedule} onClick={() => void saveSchedule()}>{savingSchedule ? "保存中…" : "保存计划"}</Button></div></details>
         </>}
-      </section>
+      </section>}
 
-      <section className="si-runs-block si-runs-history">
+      {activeTab === "history" && <section className="si-runs-block si-runs-history">
         <div className="si-runs-block-heading"><div><h2>运行历史</h2></div><Button size="small" onClick={() => void historyQuery.refetch()}>刷新</Button></div>
         {historyQuery.isLoading ? <div className="si-query-loading" role="status">正在加载运行历史…</div> : historyQuery.isError ? <ApiErrorNotice label="运行历史加载失败。" error={historyQuery.error} onRetry={() => void historyQuery.refetch()} /> : history.length ? <div className="si-run-history-list">
           {history.map((run) => <details className="si-run-history-item" data-testid={`runs-history-entry-${run.run_id}`} key={`${run.run_id}:${focusedRunId ?? ""}`} open={run.run_id === focusedRunId ? true : undefined}>
@@ -415,7 +426,7 @@ export function RunsPage() {
             </div>
           </details>)}
         </div> : <div className="si-run-history-empty-state"><strong>还没有运行记录</strong><span>手动执行或等待定时任务后，记录会显示在这里。</span></div>}
-      </section>
+      </section>}
       </ProjectTabPanel>
 
       <DialogPrimitive.Portal>
