@@ -21,20 +21,21 @@ export function Metric({ label, value, to, tone }: { label: string; value: strin
 export function TodoModule({ id, available, query }: { id: string; available: boolean; query: ModuleQuery<ProjectTodosResult> }) {
   const to = `/p/${encodeURIComponent(id)}/todos`;
   const result = query.data;
-  const trusted = result?.scan.status === "complete";
-  const unfinished = trusted ? result.items.filter((item) => !["done", "ignored"].includes(item.state.status)) : [];
+  const displayable = result?.scan.status === "complete" || result?.scan.status === "partial";
+  const isPartial = result?.scan.status === "partial";
+  const unfinished = displayable ? result.items.filter((item) => !["done", "ignored"].includes(item.state.status)) : [];
   const recent = [...unfinished].sort((left, right) => right.finding.last_seen_at.localeCompare(left.finding.last_seen_at)).slice(0, 3);
   return <Module title="待办" to={to}>
     {!available ? <Notice tone="warn">当前版本未提供项目待办数据。</Notice>
       : query.isPending ? <p role="status">正在加载待办…</p>
         : query.isError ? <ApiErrorNotice label="待办加载失败。" error={query.error} onRetry={() => void query.refetch()} />
-          : !trusted ? <Notice tone="warn">规则检查尚未完整完成，暂不能确认未完成数。</Notice>
+          : !displayable ? <Notice tone="warn">尚无可用的规则检查结果，运行同步后将自动生成待办。</Notice>
             : <>
               <div className="si-overview-module-metrics">
                 <Metric label="未完成" value={String(unfinished.length)} to={`${to}?status=active`} tone={unfinished.length ? "danger" : undefined} />
                 <Metric label="本周到期" value="—" />
               </div>
-              <p className="si-overview-module-hint">待办尚无截止时间数据。</p>
+              {isPartial && <p className="si-overview-module-hint">部分数据源尚未同步，当前仅展示已扫描来源的待办。</p>}
               {recent.length ? <ul className="si-overview-module-list">{recent.map((item) => <li key={item.finding.dedupe_key}>
                 <Link to={`${to}?status=active&todo=${encodeURIComponent(item.finding.dedupe_key)}`} title={item.finding.title}>{item.finding.title}</Link>
               </li>)}</ul> : <p className="si-overview-module-empty">当前没有未完成待办。</p>}

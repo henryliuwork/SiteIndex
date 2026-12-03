@@ -137,10 +137,14 @@ export function SeoPageTable({ id, summary, onOpen }: { id: string; summary?: Se
     finally { setUpdating(false); }
   };
 
+  const clearAllFilters = () => {
+    setQuery((current) => ({ ...current, page: 1, filters: {} }));
+    write({ summary: null, severity: null, status: null, rule: null, page_type: null, indexed: null });
+  };
+
   return <>
     {pageSummary && <SummaryLine items={summaryItems} ariaLabel="SEO 摘要"
       timeNote={summary?.crawled_at ? `SEO 抓取于 ${formatDateTime(summary.crawled_at)}` : undefined} />}
-    {selected.length > 0 && <div className="si-seo-selected-filters" aria-label="已选筛选条件">{selected.map((item) => <SeoFilterChip key={item.label} label={item.label} onRemove={item.remove} />)}</div>}
     {pageRows.isLoading && !pageRows.data ? <div className="si-query-loading" role="status">正在加载 SEO 页面…</div>
       : pageRows.isError && !pageRows.data ? <ApiErrorNotice label="SEO 页面列表加载失败。" error={pageRows.error} onRetry={() => void pageRows.refetch()} />
         : <>
@@ -163,6 +167,7 @@ export function SeoPageTable({ id, summary, onOpen }: { id: string; summary?: Se
                 <SeoSingleFilter label="严重级别" value={filters.severity ?? "all"} options={[{ value: "all", label: "全部" }, ...(["high", "mid", "low"] as const).map((value) => ({ value, label: severityLabels[value] }))]} onChange={(value) => setFilter("severity", value === "all" ? undefined : value)} />
                 <SeoSingleFilter label="问题状态" value={filters.status ?? "all"} options={[{ value: "all", label: "全部" }, { value: "open", label: "待处理" }, { value: "fixed", label: "已处理" }, { value: "ignored", label: "已忽略" }]} onChange={(value) => setFilter("status", value === "all" ? undefined : value)} />
                 <SeoMultiFilter label="问题类型" values={selectedRules} options={ruleOptions} onChange={(values) => setFilter("rules", values, "rule")} />
+                {selected.length > 0 && <Button size="small" variant="quiet" onClick={clearAllFilters}>清除筛选 ({selected.length})</Button>}
               </FilterBar>
             </>}
             right={<>

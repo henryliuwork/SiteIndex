@@ -1,5 +1,5 @@
 import { beginRun, delay, orphanSeoPages, projectConfigs, projectKey, reply, seoIssuesForProject, seoLinks, seoPages, selectRows, syncProjectSeoAttention } from "./context";
-import type { ListQuery, SeoIssue, SeoPageFilters, SeoRule, SeoRuleSetting, SiteIndexApi } from "@siteindex/shared";
+import type { ListQuery, SeoIndexHistoryEntry, SeoIssue, SeoPageFilters, SeoRule, SeoRuleSetting, SiteIndexApi } from "@siteindex/shared";
 import { googleSiteSearchUrl, SEO_RULE_LABELS } from "@siteindex/shared";
 import { mockSeoPageRows } from "./seo-page-table";
 
@@ -161,6 +161,18 @@ export function createSeoMock(): SiteIndexApi["seo"] {
     }),
     googleSiteUrl: (url) => reply(googleSiteSearchUrl(url)),
     checkIndex: async (id, _urls) => { await delay(); return { runId: beginRun("C:/SiteIndex/Projects/" + id, "index-check") }; },
+    indexHistory: (_id, url) => reply((): SeoIndexHistoryEntry[] => {
+      const targetPages = url ? seoPages.filter((p) => p.url === url) : seoPages.slice(0, 6);
+      const entries: SeoIndexHistoryEntry[] = [];
+      for (const page of targetPages) {
+        const current = Boolean(page.google_indexed);
+        entries.push(
+          { url: page.url, checked_at: "2026-10-22T10:00:00.000Z", indexed: current, previous_indexed: current ? false : null, changed: current, source: "browser" },
+          { url: page.url, checked_at: "2026-10-15T10:00:00.000Z", indexed: false, previous_indexed: null, changed: false, source: "browser" },
+        );
+      }
+      return entries;
+    }),
   };
 }
 

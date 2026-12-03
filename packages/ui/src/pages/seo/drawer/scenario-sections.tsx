@@ -2,10 +2,10 @@ import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PENDING_HANDLERS, SEO_RULE_LABELS, type SeoIssue, type SiteIndexApi } from "@siteindex/shared";
 import { api, isMockApi } from "../../../api";
-import { ApiErrorNotice, Button, EmptyState, Segmented } from "../../../components";
+import { ApiErrorNotice, Button, Chip, EmptyState, formatDateTime, Segmented } from "../../../components";
 import "./scenario-sections.css";
 
-type ScenarioTab = "index" | "issues" | "links";
+type ScenarioTab = "index" | "indexHistory" | "issues" | "links";
 
 export interface SeoDrawerIssueActions {
   markFixed?: (issue: SeoIssue) => void;
@@ -14,7 +14,7 @@ export interface SeoDrawerIssueActions {
   restore?: (issue: SeoIssue) => void;
 }
 
-function scenarioAvailable(seo: SiteIndexApi["seo"], mock: boolean, pending: readonly string[], method: "pageBrief" | "issueCandidates" | "internalLinkContext") {
+function scenarioAvailable(seo: SiteIndexApi["seo"], mock: boolean, pending: readonly string[], method: "pageBrief" | "issueCandidates" | "internalLinkContext" | "indexHistory") {
   return typeof seo[method] === "function" && (mock || !pending.includes(`seo.${method}`));
 }
 
@@ -23,9 +23,13 @@ export function seoScenarioTabs(
   mock: boolean,
   pending: readonly string[] = PENDING_HANDLERS,
 ): ScenarioTab[] {
-  const available = (method: "pageBrief" | "issueCandidates" | "internalLinkContext") => scenarioAvailable(seo, mock, pending, method);
-  return ["index", ...(available("pageBrief") || available("issueCandidates") ? ["issues"] : []),
-    ...(available("internalLinkContext") ? ["links"] : [])] as ScenarioTab[];
+  const available = (method: "pageBrief" | "issueCandidates" | "internalLinkContext" | "indexHistory") => scenarioAvailable(seo, mock, pending, method);
+  return [
+    "index",
+    ...(available("indexHistory") ? ["indexHistory"] : []),
+    ...(available("pageBrief") || available("issueCandidates") ? ["issues"] : []),
+    ...(available("internalLinkContext") ? ["links"] : []),
+  ] as ScenarioTab[];
 }
 
 function QueryState({ loading, error, data, onRetry, empty, children }: {
@@ -85,16 +89,46 @@ function LinkContext({ id, url }: { id: string; url: string }) {
   </QueryState>;
 }
 
-export function SeoScenarioSections({ id, url, overview, issueActions = {} }: { id: string; url: string; overview: ReactNode; issueActions?: SeoDrawerIssueActions }) {
+function indexStatusText(value: boolean | null | undefined): string {
+  return value === true ? "已收录" : value === false ? "未收录" : "未检查";
+}
+
+function indexStatusTone(value: boolean | null | undefined): "ok" | "warn" | "neutral" {
+  return value === true ? "ok" : value === false ? "warn" : "neutral";
+}
+
+function IndexHistory({ id, url, onCheckIndex }: { id: string; url: string; onCheckIndex?: () => void }) {
+  const query = useQuery({ queryKey: ["seo", "indexHistory", id, url], queryFn: () => api.seo.indexHistory!(id, url) });
+  const entries = query.data ?? [];
+  return <div className="si-seo-scenario">
+    <div className="si-seo-scenario-actions">
+      {onCheckIndex && <Button size="small" variant="primary" onClick={onCheckIndex}>检查此页收录</Button>}
+    </div>
+    <QueryState loading={query.isLoading} error={query.error} data={query.data} onRetry={() => void query.refetch()} empty="暂无此页面的收录检查记录。">
+      {entries.length ? <ul className="si-seo-scenario-list">{entries.map((entry, index) => {
+        const changed = entry.previous_indexed !== undefined && entry.previous_indexed !== null && entry.previous_indexed !== entry.indexed;
+        return <li key={`${entry.checked_at}:${index}`}>
+          <div className="si-seo-scenario-actions">
+            <Chip tone={indexStatusTone(entry.indexed)}>{indexStatusText(entry.indexed)}</Chip>
+            {changed && <Chip tone={entry.indexed ? "ok" : "danger"}>{indexStatusText(entry.previous_indexed)} → {indexStatusText(entry.indexed)}</Chip>}
+          </div>
+          <small>检查时间：{formatDateTime(entry.checked_at)}</small>
+        </li>;
+      })}</ul> : <EmptyState>暂无此页面的收录检查记录，点击上方按钮或页头“一键检查收录”即可开始记录。</EmptyState>}
+    </QueryState>
+  </div>;
+}
+
+export function SeoScenarioSections({ id, url, overview, issueActions = {}, onCheckIndex }: { id: string; url: string; overview: ReactNode; issueActions?: SeoDrawerIssueActions; onCheckIndex?: () => void }) {
   const mock = Boolean(isMockApi);
   const tabs = seoScenarioTabs(api.seo, mock);
   const hasBrief = scenarioAvailable(api.seo, mock, PENDING_HANDLERS, "pageBrief");
   const hasCandidates = scenarioAvailable(api.seo, mock, PENDING_HANDLERS, "issueCandidates");
   const [tab, setTab] = useState<ScenarioTab>("index");
   if (tabs.length === 1) return <>{overview}</>;
-  const labels: Record<ScenarioTab, string> = { index: "收录", issues: "问题", links: "内链" };
+  const labels: Record<ScenarioTab, string> = { index: "概览", indexHistory: "收录变化", issues: "问题", links: "内链" };
   return <div className="si-seo-scenario-sections">
     <Segmented value={tab} options={tabs.map((value) => ({ value, label: labels[value] }))} onChange={setTab} ariaLabel="页面详情分段" />
-    {tab === "index" ? overview : tab === "issues" ? <PageIssues id={id} url={url} actions={issueActions} hasBrief={hasBrief} hasCandidates={hasCandidates} /> : <LinkContext id={id} url={url} />}
+    {tab === "index" ? overview : tab === "indexHistory" ? <IndexHistory id={id} url={url} onCheckIndex={onCheckIndex} /> : tab === "issues" ? <PageIssues id={id} url={url} actions={issueActions} hasBrief={hasBrief} hasCandidates={hasCandidates} /> : <LinkContext id={id} url={url} />}
   </div>;
 }

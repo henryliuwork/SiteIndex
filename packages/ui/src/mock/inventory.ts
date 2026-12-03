@@ -1,4 +1,4 @@
-import type { HistoryRange, InventorySummary, ListQuery, ProjectId, SkuStockFilters, SiteIndexApi, SkuStockView } from "@siteindex/shared";
+import type { HistoryRange, InventorySkuTimeline, InventorySummary, InventoryTimelineRange, InventoryTimelineSegment, ListQuery, ProjectId, SkuStockFilters, SiteIndexApi, SkuStockView } from "@siteindex/shared";
 import { FIXED_TODAY, fixtures, inventorySummary, projectConfigs, projectKey, projectSummaries, reply, rowsByProject, selectRows, todaySkus } from "./context";
 
 type MockSkuRow = SkuStockView;
@@ -178,6 +178,55 @@ export function createInventoryMock(): MockInventoryApi {
       );
     }),
     dailyReport: (id, date) => reply(() => fixtures.dailyReports.find((report) => report.date === date)?.markdown ?? "# " + projectSummaries[projectKey(id)].domain + " 库存日报 · " + date + "\n\n暂无该日期的日报。"),
+    skuTimeline: (id, sku, range: InventoryTimelineRange = 30) => reply((): InventorySkuTimeline => {
+      const key = projectKey(id);
+      const allRows = rowsByProject[key];
+      const target = allRows.find((row) => row.sku === sku)
+        ?? parentRows(allRows).find((row) => row.sku === sku);
+      const totalDays = range === "all" ? 365 : range;
+      const baseHistory = target?.history_30d ?? "i".repeat(30);
+      const normalizeCode = (ch: string): InventoryTimelineSegment["code"] =>
+        ch === "i" ? "i" : ch === "o" ? "o" : ch === "p" ? "p" : ch === "-" ? "." : "u";
+      const daily: Array<{ date: string; code: InventoryTimelineSegment["code"] }> = [];
+      for (let offset = totalDays - 1; offset >= 0; offset -= 1) {
+        const date = dateAtOffset(FIXED_TODAY, -offset);
+        const char = offset < baseHistory.length ? baseHistory[baseHistory.length - 1 - offset]! : (offset % 19 === 0 ? "o" : "i");
+        daily.push({ date, code: normalizeCode(char) });
+      }
+      const bucketSize = range === 30 || range === 60 || range === 90 ? 1 : range === 180 ? 3 : 7;
+      const segments: InventoryTimelineSegment[] = [];
+      for (let i = 0; i < daily.length; i += bucketSize) {
+        const chunk = daily.slice(i, i + bucketSize);
+        const counts = { i: 0, o: 0, p: 0, u: 0, ".": 0 };
+        for (const d of chunk) counts[d.code] += 1;
+        const code: InventoryTimelineSegment["code"] =
+          counts.o > 0 && counts.i === 0 ? "o"
+            : counts.i > 0 ? "i"
+              : counts.p > 0 ? "p"
+                : counts.u > 0 ? "u" : ".";
+        segments.push({
+          start_date: chunk[0]!.date,
+          end_date: chunk[chunk.length - 1]!.date,
+          code,
+          in_stock_days: counts.i,
+          out_of_stock_days: counts.o,
+          preorder_days: counts.p,
+          unknown_days: counts.u,
+          no_data_days: counts["."],
+        });
+      }
+      const inStockDays = daily.filter((d) => d.code === "i").length;
+      const validDays = daily.filter((d) => d.code !== ".").length;
+      return {
+        sku,
+        range,
+        granularity: bucketSize === 1 ? "day" : "period",
+        start_date: daily[0]?.date ?? FIXED_TODAY,
+        end_date: FIXED_TODAY,
+        online_rate: validDays > 0 ? inStockDays / validDays : null,
+        segments,
+      };
+    }),
     exportCsv: (id) => reply("mock:/exports/" + id + "-inventory.csv"),
   };
 }

@@ -5,7 +5,7 @@ import { useParams } from "react-router-dom";
 import { PATHS, pathsFor, type DesignButtonVariant, type DesignColorRole, type DesignTokens, type DesignTypographyScaleKey } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
 import { projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, EmptyState, Notice, PageFrame, ProjectHeader, ProjectTabPanel, formatDateTime, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, EmptyState, Notice, PageFrame, ProjectHeader, ProjectTabPanel, Segmented, formatDateTime, useToast } from "../components";
 
 const colorRoles: { key: DesignColorRole; label: string }[] = [
   { key: "primary", label: "主色" }, { key: "secondary", label: "辅助色" },
@@ -33,6 +33,15 @@ const buttonVariants: { key: DesignButtonVariant; label: string; sample: string 
 ];
 
 type DesignArtifact = "tokens" | "brand";
+type DesignTab = "colors" | "typography" | "buttons" | "variables" | "screenshots";
+
+const designTabs: { value: DesignTab; label: string }[] = [
+  { value: "colors", label: "色彩系统" },
+  { value: "typography", label: "字体排版" },
+  { value: "buttons", label: "按钮与组件" },
+  { value: "variables", label: "CSS 变量" },
+  { value: "screenshots", label: "页面截图" },
+];
 
 function safeDesignArtifactPath(value: unknown): string | null {
   const allowedPaths = [PATHS.designTokens, PATHS.designBrand, pathsFor("workspace").designTokens, pathsFor("workspace").designBrand];
@@ -69,9 +78,20 @@ function ColorRolesCard({ tokens, onCopy, copied }: { tokens: DesignTokens | nul
           const role = roles[key];
           const formats = role ? colorFormats(role.value) : null;
           return <article className="si-design-role" key={key}>
-            <div className="si-design-role-swatch" aria-hidden="true" style={role ? { backgroundColor: role.value } : undefined} />
+            <div
+              className={`si-design-role-swatch${formats ? " is-copyable" : ""}`}
+              style={role ? { backgroundColor: role.value } : undefined}
+              onClick={() => formats && onCopy(formats.hex)}
+              title={formats ? `点击复制 ${formats.hex}` : undefined}
+              aria-hidden="true"
+            >
+              {formats && copied === formats.hex && <span className="si-design-swatch-copied">已复制</span>}
+            </div>
             <div className="si-design-role-content">
-              <strong>{label}</strong>
+              <div className="si-design-role-header">
+                <strong>{label}</strong>
+                {role && <Chip tone="neutral">{Math.round(role.confidence * 100)}%</Chip>}
+              </div>
               {role ? <div className="si-design-role-formats">
                 <span className="si-design-role-value">HEX {formats?.hex ?? "未识别"}</span>
                 <span className="si-design-role-value">RGB {formats?.rgb ?? "未识别"}</span>
@@ -79,7 +99,6 @@ function ColorRolesCard({ tokens, onCopy, copied }: { tokens: DesignTokens | nul
               {role ? <>
                 {!formats && <span className="si-design-role-meta">原值：{role.value}</span>}
                 <span className="si-design-role-meta">来源：<code>{role.source || "未提供"}</code></span>
-                <span className="si-design-role-meta">置信度：{Math.round(role.confidence * 100)}%</span>
                 {formats && <div className="si-design-copy-actions">
                   <Button variant="ghost" size="small" className="si-design-copy-color" onClick={() => onCopy(formats.hex)}>
                     {copied === formats.hex ? "已复制 HEX" : "复制 HEX"}<Copy size={12} aria-hidden="true" />
@@ -182,15 +201,22 @@ function ButtonsCard({ tokens }: { tokens: DesignTokens | null }) {
   );
 }
 
-function CssVariablesCard({ tokens }: { tokens: DesignTokens | null }) {
+function CssVariablesCard({ tokens, onCopy }: { tokens: DesignTokens | null; onCopy: (value: string) => void }) {
   const variables = Object.entries(tokens?.css_variables ?? {}).sort(([left], [right]) => left.localeCompare(right));
   return (
-    <details className="si-design-card si-design-css-variables">
-      <summary><span>原始 CSS 变量</span><Chip tone="neutral">{variables.length}</Chip></summary>
+    <section className="si-design-card si-design-css-variables">
+      <div className="si-design-card-header">
+        <h2>原始 CSS 变量</h2>
+        <Chip tone="neutral">{variables.length} 项</Chip>
+      </div>
       {variables.length ? <dl className="si-design-variable-list">
-        {variables.map(([name, value]) => <div key={name}><dt><code>{name}</code></dt><dd><code>{value}</code></dd></div>)}
+        {variables.map(([name, value]) => <div key={name} className="si-design-variable-row">
+          <dt><code>{name}</code></dt>
+          <dd><code>{value}</code></dd>
+          <Button variant="ghost" size="small" onClick={() => onCopy(`${name}: ${value};`)} aria-label={`复制变量 ${name}`}><Copy size={12} aria-hidden="true" /></Button>
+        </div>)}
       </dl> : <EmptyState title="暂无 CSS 变量">提取结果没有返回原始 CSS 变量。</EmptyState>}
-    </details>
+    </section>
   );
 }
 
@@ -210,6 +236,7 @@ export function DesignPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [copiedColor, setCopiedColor] = useState("");
+  const [activeTab, setActiveTab] = useState<DesignTab>("colors");
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [runMessage, setRunMessage] = useState("");
   const projectQuery = useQuery({ queryKey: projectQueryKeys.detail(id), queryFn: () => api.projects.get(id) });
@@ -290,23 +317,22 @@ export function DesignPage() {
         ]} />}>
     <div className="si-page si-design-page">
       <ProjectTabPanel projectId={project.id} tab="design">
-        {tokens && <p className="si-design-data-date">设计规范提取任务：{formatDateTime(tokens.extracted_at)} · 来源页面 {tokens.source_pages.length} 个</p>}
+        <div className="si-design-toolbar">
+          <Segmented value={activeTab} options={designTabs} onChange={setActiveTab} ariaLabel="设计规范分类" />
+          {tokens && <p className="si-design-data-date">提取于 {formatDateTime(tokens.extracted_at)} · 来源页面 {tokens.source_pages.length} 个</p>}
+        </div>
         {runMessage && <Notice tone="info" title={activeRunId ? "设计规范提取进行中" : "正在启动设计规范提取"}>{runMessage}</Notice>}
         {designQuery.data && missingArtifactLabels.length > 0 && <Notice tone="warn" title="部分设计文件无法打开">
           Core 未提供受支持的固定相对路径：{missingArtifactLabels.join("、")}。请更新数据后重试。
         </Notice>}
         {designQuery.isLoading ? <div className="si-page-loading" role="status">正在加载设计规范…</div>
           : designQuery.isError ? <ApiErrorNotice label="设计规范加载失败。" error={designQuery.error} onRetry={() => void designQuery.refetch()} />
-            : <div className="si-design-layout">
-              <div className="si-design-main-column">
-                <ColorRolesCard tokens={tokens} onCopy={(value) => void copyColor(value)} copied={copiedColor} />
-                <TypographyCard tokens={tokens} />
-              </div>
-              <aside className="si-design-side-column">
-                <ButtonsCard tokens={tokens} />
-                <CssVariablesCard tokens={tokens} />
-                <ScreenshotsCard screenshots={screenshots} onOpen={(path) => void openScreenshot(path)} />
-              </aside>
+            : <div className="si-design-panel">
+              {activeTab === "colors" && <ColorRolesCard tokens={tokens} onCopy={(value) => void copyColor(value)} copied={copiedColor} />}
+              {activeTab === "typography" && <TypographyCard tokens={tokens} />}
+              {activeTab === "buttons" && <ButtonsCard tokens={tokens} />}
+              {activeTab === "variables" && <CssVariablesCard tokens={tokens} onCopy={(value) => void copyColor(value)} />}
+              {activeTab === "screenshots" && <ScreenshotsCard screenshots={screenshots} onOpen={(path) => void openScreenshot(path)} />}
             </div>}
       </ProjectTabPanel>
     </div>

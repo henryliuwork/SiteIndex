@@ -380,7 +380,7 @@ describe("合并后的产品管理表", () => {
   it("无 Feed 自动采集已配置时不提示商品来源未配置", async () => {
     await renderProductsPage({ feedlessCollection: true });
     expect(await screen.findByText("无 Feed 自动采集已启用")).toBeTruthy();
-    expect(screen.getByText("首次及每日同步优先使用 WooCommerce Store API；失败时回退商品 Sitemap/HTML。")).toBeTruthy();
+    expect(screen.getByText("首次及每日同步自动按站点平台特征（Shopify / WooCommerce / Magento）采集商品，失败时回退商品 Sitemap/HTML。")).toBeTruthy();
     expect(screen.queryByText(/未配置商品来源|每日库存同步未启用/)).toBeNull();
   }, 15_000);
 
@@ -698,7 +698,7 @@ describe("合并后的产品管理表", () => {
     fireEvent.click(await screen.findByRole("button", { name: "查看 DEMO001A 详情" }));
     const drawer = await screen.findByRole("dialog");
     fireEvent.click(await within(drawer).findByRole("button", { name: "价格与库存监控" }));
-    expect(within(drawer).getByRole("status").textContent).toContain("正在加载查询结果");
+    expect(await within(drawer).findByText(/正在加载查询结果/)).toBeTruthy();
     finish({ data: [], metadata: { sources: [], collected_at: null, missing_fields: [], quality: "complete", anomalies: [] } });
     expect(await within(drawer).findByText("此 SKU 暂无变更记录。")).toBeTruthy();
   }, 15_000);

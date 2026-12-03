@@ -14,6 +14,7 @@ import { getVisibleWizardSteps } from "./new-project/wizard-steps";
 import { workspaceDirectoryTree, workspacePathJoin, workspacePlatformFromDetected } from "./new-project/workspace-preview";
 import { getWorkspaceCapabilities } from "./workspace-capabilities";
 const platformNames: Record<Platform, string> = { magento: "Magento", wordpress: "WordPress", woocommerce: "WooCommerce", shopify: "Shopify", other: "其他平台" };
+const supportsFeedlessPlatform = (platform?: Platform) => platform === "shopify" || platform === "woocommerce" || platform === "magento";
 const progressSteps: Record<InitStepKey, { name: string; detail: string }> = {
   folders: { name: "创建数据目录", detail: "index/ 网站数据索引" },
   config: { name: "写入配置", detail: "index/site.json" },
@@ -243,7 +244,7 @@ export function NewProjectWizardPage() {
     setFeedError("");
     setCanRetryFeed(false);
     setError("");
-    update({ feedUrls: [], feedResult: null, feedSkipped: true });
+    update({ feedUrls: [], feedResult: null, feedSkipped: true, autoCollectProducts: false });
     navigate("/new/brand");
   };
 
@@ -264,7 +265,7 @@ export function NewProjectWizardPage() {
         return;
       }
       const rules = categoryUrlRules(draft.categoryRules);
-      const autoCollectProducts = draft.detect?.platform === "woocommerce" && draft.feedSkipped && draft.autoCollectProducts;
+      const autoCollectProducts = supportsFeedlessPlatform(draft.detect?.platform) && draft.feedSkipped && draft.autoCollectProducts;
       const created = await api.projects.create({
         url: draft.detect?.final_url ?? draft.url,
         feed_urls: draft.feedSkipped ? [] : draft.feedUrls,
@@ -404,8 +405,8 @@ export function NewProjectWizardPage() {
           <label className="si-wizard-field">分类前缀（逗号分隔）<Input value={draft.categoryRules} onChange={(event) => update({ categoryRules: event.target.value })} placeholder="/shop/{slug}, /product-category/{slug}" /></label>
           {!!categoryUrlRules(draft.categoryRules).length && <small className="si-wizard-category-preview">将保存：{categoryUrlRules(draft.categoryRules).join("，")}</small>}
         </section>}
-        {!detection.feed_candidates.length && !draft.feedUrls.length && <div className="si-wizard-feed-optional">未发现 GMC Feed，可直接继续 <InfoTooltip label="无 Feed 时的商品采集" content={detection.platform === "woocommerce" ? "开启自动采集后，首次同步会抓取商品：优先 Store API，不可用时回退 Sitemap/HTML；关闭则跳过商品同步。" : "未配置 Feed 时，首次商品同步会跳过；可稍后在项目设置补充。"} /></div>}
-        {detection.platform === "woocommerce" && draft.feedSkipped && <div className="si-wizard-auto-collect"><label><input type="checkbox" checked={draft.autoCollectProducts} onChange={(event) => update({ autoCollectProducts: event.target.checked })} />自动采集商品</label><InfoTooltip label="自动采集商品说明" content="无 GMC Feed 时，尝试从 WooCommerce 站点采集商品；实际结果会显示在完成页。" /></div>}
+        {!detection.feed_candidates.length && !draft.feedUrls.length && <div className="si-wizard-feed-optional">未发现 GMC Feed，可直接继续 <InfoTooltip label="无 Feed 时的商品采集" content={supportsFeedlessPlatform(detection.platform) ? "开启自动采集后，首次同步会按站点平台特征（Shopify / WooCommerce / Magento）采集商品，不可用时回退商品 Sitemap/HTML；关闭则跳过商品同步。" : "未配置 Feed 时，首次商品同步会跳过；可稍后在项目设置补充。"} /></div>}
+        {supportsFeedlessPlatform(detection.platform) && draft.feedSkipped && <div className="si-wizard-auto-collect"><label><input type="checkbox" checked={draft.autoCollectProducts} onChange={(event) => update({ autoCollectProducts: event.target.checked })} />自动采集商品</label><InfoTooltip label="自动采集商品说明" content="无 GMC Feed 时，按站点平台特征（Shopify / WooCommerce / Magento）采集商品；实际结果会显示在完成页。" /></div>}
         <section className="si-wizard-card">
           <div className="si-wizard-field"><div className="si-wizard-feed-heading"><label>GMC 商品 Feed 地址</label><InfoTooltip label="Feed 地址说明" content="可添加多个 Feed，按顺序合并；同一 ID 以先出现的为准。没有地址可跳过，稍后在项目设置补充。" />{!draft.feedUrls.length && <Button onClick={() => update({ feedUrls: [""], feedResult: null, feedSkipped: false })}><Plus size={14} />添加 Feed</Button>}</div>{draft.feedUrls.map((url, index) => <InputWithAction key={index} action={<>{draft.feedUrls.length > 1 && <Button aria-label="移除此 Feed" onClick={() => { setFeedError(""); setCanRetryFeed(false); update({ feedUrls: draft.feedUrls.filter((_, itemIndex) => itemIndex !== index), feedResult: null, feedSkipped: false }); }}><X size={14} /></Button>}{index === 0 && <><Button variant="primary" disabled={busy || !url.trim()} onClick={() => void inspectFeed()}>{busy ? "正在检测…" : draft.feedResult ? "重新检测" : "检测 Feed"}</Button><Button size="small" aria-label="添加 Feed" title="添加 Feed" onClick={() => update({ feedUrls: [...draft.feedUrls, ""], feedResult: null, feedSkipped: false })}><Plus size={14} /></Button></>}</>}>
             <Input className="si-mono" value={url} onChange={(event) => { setFeedError(""); setCanRetryFeed(false); update({ feedUrls: draft.feedUrls.map((item, itemIndex) => itemIndex === index ? event.target.value : item), feedResult: null, feedSkipped: false }); }} placeholder="https://example.com/feed.xml" aria-label={"Feed 地址 " + (index + 1)} />
@@ -428,7 +429,7 @@ export function NewProjectWizardPage() {
 
     {active === 2 && detection && <>
       {duplicateProject && <DuplicateProjectNotice project={duplicateProject} />}
-      {draft.feedSkipped && (detection.platform === "woocommerce" && draft.autoCollectProducts ? <Notice tone="info" title="商品自动采集已启用">创建时会尝试从站点采集商品，结果会显示在完成页。</Notice> : <Notice tone="warn" title="尚未配置 GMC Feed">创建项目后可在项目设置补充。未配置 Feed 时，首次商品同步会跳过；配置 Feed 后可运行每日同步。</Notice>)}
+      {draft.feedSkipped && (supportsFeedlessPlatform(detection.platform) && draft.autoCollectProducts ? <Notice tone="info" title="商品自动采集已启用">创建时会尝试从站点采集商品，结果会显示在完成页。</Notice> : <Notice tone="warn" title="尚未配置 GMC Feed">创建项目后可在项目设置补充。未配置 Feed 时，首次商品同步会跳过；配置 Feed 后可运行每日同步。</Notice>)}
       <div className="si-wizard-brand-layout">
         <section className="si-wizard-card">
           <header className="si-wizard-card-heading"><h2>品牌信息</h2><InfoTooltip label="品牌信息用途" content="将写入项目配置和 README，供 Agent 读取；创建后仍可修改。" /></header>
@@ -488,7 +489,7 @@ export function NewProjectWizardPage() {
     </>}
 
     {activeStepKey === "done" && draft.created && <div className="si-wizard-done-layout">
-      {draft.feedSkipped && !(draft.detect?.platform === "woocommerce" && draft.autoCollectProducts) && <Notice tone="warn" title="项目未配置 GMC Feed">创建项目后可在项目设置补充。未配置 Feed 时，首次商品同步会跳过；配置 Feed 后可运行每日同步。完成页会显示每一步的实际结果。</Notice>}
+      {draft.feedSkipped && !(supportsFeedlessPlatform(draft.detect?.platform) && draft.autoCollectProducts) && <Notice tone="warn" title="项目未配置 GMC Feed">创建项目后可在项目设置补充。未配置 Feed 时，首次商品同步会跳过；配置 Feed 后可运行每日同步。完成页会显示每一步的实际结果。</Notice>}
       {draft.created.path ? null : <p className="si-form-error" role="alert">项目已创建，但暂时无法读取实际路径。请重试读取，路径读取成功后即可打开文件夹。</p>}
       <section className="si-wizard-card si-wizard-progress-card">
         <header className="si-wizard-progress-heading"><h1>{allSucceeded ? "项目创建完成" : hasFinishedFailures ? "创建完成，但有步骤失败" : completionStatus === "skipped" ? "创建完成，部分步骤已跳过" : completionStatus === "incomplete" ? "项目创建未完成" : "正在创建 " + draft.brand.name}</h1><Chip tone={hasFinishedFailures ? "danger" : allSucceeded ? "ok" : completionStatus === "skipped" || completionStatus === "incomplete" ? "warn" : "info"}>{hasFinishedFailures ? "需处理" : allSucceeded ? "完成" : completionStatus === "skipped" ? "有步骤跳过" : completionStatus === "incomplete" ? "未完成" : completedCount + " / " + INIT_STEPS.length}</Chip></header>

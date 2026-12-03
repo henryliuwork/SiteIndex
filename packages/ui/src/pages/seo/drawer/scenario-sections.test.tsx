@@ -33,10 +33,10 @@ async function renderSections(options: {
 
 describe("SEO 行抽屉只读场景", () => {
   it("接口缺失或仍待接线时整体隐藏对应入口", async () => {
-    const { mockApi, seoScenarioTabs } = await renderSections({ mock: false, pending: ["seo.pageBrief", "seo.issueCandidates", "seo.internalLinkContext"] });
+    const { mockApi, seoScenarioTabs } = await renderSections({ mock: false, pending: ["seo.pageBrief", "seo.issueCandidates", "seo.internalLinkContext", "seo.indexHistory"] });
     expect(screen.getByText("原页面概况")).toBeTruthy();
     expect(screen.queryByRole("group", { name: "页面详情分段" })).toBeNull();
-    expect(seoScenarioTabs(mockApi.seo, false, ["seo.pageBrief", "seo.issueCandidates", "seo.internalLinkContext"])).toEqual(["index"]);
+    expect(seoScenarioTabs(mockApi.seo, false, ["seo.pageBrief", "seo.issueCandidates", "seo.internalLinkContext", "seo.indexHistory"])).toEqual(["index"]);
     delete mockApi.seo.pageBrief;
     expect(seoScenarioTabs(mockApi.seo, false, [])).toContain("issues");
     delete mockApi.seo.issueCandidates;
@@ -50,7 +50,8 @@ describe("SEO 行抽屉只读场景", () => {
     await waitFor(() => expect(pageBrief).toHaveBeenCalledWith("demo", url));
     expect(await screen.findByText(/SEO 问题|缺少/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "内链" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "收录" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "概览" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "收录变化" })).toBeTruthy();
   });
 
   it("问题操作只调用传入处理器，缺少方法时不出现按钮", async () => {
