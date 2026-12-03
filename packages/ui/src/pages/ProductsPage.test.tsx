@@ -245,15 +245,13 @@ describe("合并后的产品管理表", () => {
     await waitFor(() => expect(table.querySelector(".si-table tbody tr[data-row-id] .si-product-main-cell strong")?.textContent).toBe("Alpha 虚构商品"));
   });
 
-  it("筛选弹层使用可见标签和共享复选框", async () => {
+  it("表格筛选条件直接内联展示并支持勾选仅关注分类", async () => {
     const mockApi = await renderProductsPage();
     await screen.findByRole("table");
-    fireEvent.click(screen.getByRole("button", { name: "筛选" }));
-    const dialog = await screen.findByRole("dialog", { name: "产品筛选" });
     for (const label of ["库存状态", "分类", "价格变动", "标签"]) {
-      expect(within(dialog).getByText(label)).toBeTruthy();
+      expect(screen.getByRole("combobox", { name: label })).toBeTruthy();
     }
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "仅关注分类" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "仅关注分类" }));
     await waitFor(() => expect(mockApi.inventory.listSkus).toHaveBeenLastCalledWith("demo", expect.objectContaining({
       filters: expect.objectContaining({ watched_only: true }),
     })));
@@ -576,7 +574,7 @@ describe("合并后的产品管理表", () => {
     const variantTable = within(drawer).getByRole("table");
     expect(within(variantTable).getAllByRole("columnheader")[0]?.classList.contains("is-sticky-left")).toBe(true);
     fireEvent.click(within(drawer).getByRole("button", { name: "价格与库存监控" }));
-    expect(await within(drawer).findByRole("heading", { name: "子 SKU 价格监控" })).toBeTruthy();
+    expect(await within(drawer).findByRole("heading", { name: "价格监控" })).toBeTruthy();
     expect(within(drawer).getByRole("combobox", { name: "价格历史 SKU" })).toBeTruthy();
   });
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { keepPreviousData, useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -8,6 +8,7 @@ import type { EdmCommandInput, EdmSkuIndexExportResult, JobResult, ListQuery, Me
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, DetailPanel, Drawer, FilterBar, FilterCheckbox, FilterPill, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
+import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
 import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-settings-config/sku-grouping-preview";
 import { getEdmMediaCapability } from "./edm/media-capability";
 import { edmMediaJobMonitor, type EdmMediaRunSnapshot } from "./edm/media-job-monitor";
@@ -262,19 +263,58 @@ function feedImageLabel(url: string | null): string {
   try { return new URL(url).pathname; } catch { return url; }
 }
 
+function visibleVariantTitle(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed || trimmed === "默认款" || trimmed.toLowerCase() === "default title") return null;
+  return trimmed;
+}
+
 function imageColumns(projectId: string): ColumnDef<SkuImageRow, unknown>[] {
   return [
-    { id: "sku", accessorKey: "sku", header: "SKU", meta: { width: 150, grow: 0, minWidth: 120, sticky: "left", text: "single" }, enableHiding: false, cell: ({ row }) => <code className="si-edm-sku">{row.original.sku}</code>, enableSorting: true },
-    { id: "product", accessorKey: "title", header: "产品 / 变体", meta: { width: 270, grow: 2, minWidth: 200, text: "single" }, enableHiding: false, cell: ({ row }) => <span className="si-edm-product"><strong>{row.original.title}</strong><small>{row.original.variant_title || "默认款"}</small></span>, enableSorting: true },
-    { id: "stock_status", accessorKey: "stock_status", header: "库存", meta: { width: 88, grow: 0, minWidth: 88, text: "single", defaultHidden: true }, cell: ({ row }) => <Chip tone={stockTone[row.original.stock_status]}>{stockLabels[row.original.stock_status]}</Chip>, enableSorting: true },
-    { id: "feed_image_url", accessorKey: "feed_image_url", header: "抓取到的首图 URL", meta: { width: 320, grow: 2, minWidth: 220, text: "single", defaultHidden: true }, cell: ({ row }) => <span className="si-edm-feed-cell"><ImageThumbnail src={row.original.feed_image_url} label={row.original.sku + " Feed 首图"} /><code title={row.original.feed_image_url ?? undefined}>{feedImageLabel(row.original.feed_image_url)}</code></span> },
-    { id: "manual_image_url", accessorKey: "manual_image_url", header: "手动输入的首图 URL", meta: { width: 320, grow: 2, minWidth: 280, text: "single" }, cell: ({ row }) => <ManualImageCell projectId={projectId} row={row.original} /> },
-    { id: "used", accessorKey: "used", header: "agent 使用", meta: { width: 112, grow: 0, minWidth: 100, text: "single" }, cell: ({ row }) => <Chip tone={row.original.used === "manual" ? "info" : row.original.used === "feed" ? "ok" : "danger"}>{row.original.used === "manual" ? "手动首图" : row.original.used === "feed" ? "抓取首图" : "缺图"}</Chip>, enableSorting: true },
+    { id: "sku", accessorKey: "sku", header: "SKU", meta: { width: 136, grow: 0, minWidth: 112, sticky: "left", text: "single" }, enableHiding: false, cell: ({ row }) => <span className="si-edm-sku">{row.original.sku}</span>, enableSorting: true },
+    { id: "product", accessorKey: "title", header: "产品 / 变体", meta: { width: 290, grow: 2, minWidth: 210, text: "clamp2" }, enableHiding: false, cell: ({ row }) => {
+      const variant = visibleVariantTitle(row.original.variant_title);
+      return <span className="si-edm-product"><span className="si-edm-product-title" title={row.original.title}>{row.original.title}</span>{variant && <small>{variant}</small>}</span>;
+    }, enableSorting: true },
+    { id: "stock_status", accessorKey: "stock_status", header: "库存", meta: { width: 88, grow: 0, minWidth: 84, text: "single", defaultHidden: true }, cell: ({ row }) => <Chip tone={stockTone[row.original.stock_status]}>{stockLabels[row.original.stock_status]}</Chip>, enableSorting: true },
+    { id: "feed_image_url", accessorKey: "feed_image_url", header: "抓取到的首图 URL", meta: { width: 300, grow: 2, minWidth: 210, text: "single", defaultHidden: true }, cell: ({ row }) => <span className="si-edm-feed-cell"><ImageThumbnail src={row.original.feed_image_url} label={row.original.sku + " Feed 首图"} /><code title={row.original.feed_image_url ?? undefined}>{feedImageLabel(row.original.feed_image_url)}</code></span> },
+    { id: "manual_image_url", accessorKey: "manual_image_url", header: "手动输入的首图 URL", meta: { width: 300, grow: 2, minWidth: 260, text: "single" }, cell: ({ row }) => <ManualImageCell projectId={projectId} row={row.original} /> },
+    { id: "used", accessorKey: "used", header: "agent 使用", meta: { width: 104, grow: 0, minWidth: 96, text: "single" }, cell: ({ row }) => <Chip tone={row.original.used === "manual" ? "info" : row.original.used === "feed" ? "ok" : "danger"}>{row.original.used === "manual" ? "手动首图" : row.original.used === "feed" ? "抓取首图" : "缺图"}</Chip>, enableSorting: true },
   ];
 }
 
 export function EdmPage() {
   const { id = "demo" } = useParams();
+  const [exportFeedbackByProject, setExportFeedbackByProject] = useState<Record<string, EdmExportFeedback>>({});
+  const [exportSafetyUnavailableProjectId, setExportSafetyUnavailableProjectId] = useState<string | null>(null);
+  const projectQuery = useQuery({ queryKey: projectQueryKeys.detail(id), queryFn: () => api.projects.get(id), placeholderData: keepPreviousData });
+  const project = projectQuery.data?.summary;
+  if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在加载项目信息…</div>;
+  if (projectQuery.isError || !project) return <ApiErrorNotice page label="项目 EDM 页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
+  return <EdmPageContent
+    id={id}
+    project={project}
+    skuGrouping={projectQuery.data?.config.sku_grouping}
+    exportFeedbackByProject={exportFeedbackByProject}
+    setExportFeedbackByProject={setExportFeedbackByProject}
+    exportSafetyUnavailableProjectId={exportSafetyUnavailableProjectId}
+    setExportSafetyUnavailableProjectId={setExportSafetyUnavailableProjectId}
+  />;
+}
+
+function EdmPageContent({
+  id, project, skuGrouping,
+  exportFeedbackByProject, setExportFeedbackByProject,
+  exportSafetyUnavailableProjectId, setExportSafetyUnavailableProjectId,
+}: {
+  id: string;
+  project: NonNullable<Awaited<ReturnType<typeof api.projects.get>>["summary"]>;
+  skuGrouping: Awaited<ReturnType<typeof api.projects.get>>["config"]["sku_grouping"];
+  exportFeedbackByProject: Record<string, EdmExportFeedback>;
+  setExportFeedbackByProject: Dispatch<SetStateAction<Record<string, EdmExportFeedback>>>;
+  exportSafetyUnavailableProjectId: string | null;
+  setExportSafetyUnavailableProjectId: Dispatch<SetStateAction<string | null>>;
+}) {
   const currentProjectIdRef = useRef(id);
   currentProjectIdRef.current = id;
   const lastResetProjectIdRef = useRef(id);
@@ -284,6 +324,7 @@ export function EdmPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const groupingEnabled = skuGrouping?.enabled === true;
   const mediaRunSnapshot = useSyncExternalStore(
     edmMediaJobMonitor.subscribe,
     () => edmMediaJobMonitor.getSnapshot(id),
@@ -297,7 +338,8 @@ export function EdmPage() {
   );
   const [query, setQuery] = useState<ListQuery<SkuImageFilters>>(() => {
     const view = viewFromUrl(searchParams);
-    return { page: 1, pageSize: 50, filters: { view: view === "all" ? undefined : view } };
+    const parentOnly = resolveParentSkuPreference(id, groupingEnabled, false);
+    return { page: 1, pageSize: 50, filters: { view: view === "all" ? undefined : view, ...(parentOnly ? { parent_only: true } : {}) } };
   });
   const [selected, setSelected] = useState<SkuImageRow | null>(null);
   const galleryImageMutation = useMutation({
@@ -327,7 +369,6 @@ export function EdmPage() {
     reviewSkus: string[];
     historyMayBeTruncated: boolean;
   } | null>(null);
-  const [exportFeedbackByProject, setExportFeedbackByProject] = useState<Record<string, EdmExportFeedback>>({});
   const setProjectExportFeedback = (projectId: string, feedback: EdmExportFeedback | null) => {
     setExportFeedbackByProject((current) => {
       if (feedback) return { ...current, [projectId]: feedback };
@@ -337,7 +378,6 @@ export function EdmPage() {
       return next;
     });
   };
-  const [exportSafetyUnavailableProjectId, setExportSafetyUnavailableProjectId] = useState<string | null>(null);
   const [groupingDrawerOpen, setGroupingDrawerOpen] = useState(false);
   const [scenarioDrawerOpen, setScenarioDrawerOpen] = useState(false);
   const [mediaHistoryDrawerOpen, setMediaHistoryDrawerOpen] = useState(false);
@@ -345,7 +385,6 @@ export function EdmPage() {
   const imageRequest = useMemo(() => query.sort?.field === "product"
     ? { ...query, sort: { ...query.sort, field: "title" } } : query, [query]);
   const imageQueryKey = ["edm", "images", id, imageRequest] as const;
-  const projectQuery = useQuery({ queryKey: projectQueryKeys.detail(id), queryFn: () => api.projects.get(id) });
   const summaryQuery = useQuery({ queryKey: summaryQueryKey, queryFn: () => {
     recordEdmQueryFetchStart(queryClient, summaryQueryKey);
     return api.edm.summary(id);
@@ -360,8 +399,6 @@ export function EdmPage() {
     enabled: !isMockApi && !mediaSnapshotActive,
     staleTime: 0,
   });
-  const project = projectQuery.data?.summary;
-  const skuGrouping = projectQuery.data?.config.sku_grouping;
   const mediaCapability = getEdmMediaCapability(api);
   const exportCapability = getEdmExportCapability(api);
   const exportIndex = api.edm.exportIndex;
@@ -454,7 +491,6 @@ export function EdmPage() {
     || mediaDisplaySelection.kind === "history-truncated"
     || (mediaDisplaySelection.kind === "history" && mediaRunSnapshot?.state === "failed" && !mediaRunSnapshot.runId)
     || (isMockApi ? mediaDemoOpen : mediaCapability.available && (mediaRunBusy || Boolean(mediaRunMessage)));
-  const groupingEnabled = skuGrouping?.enabled === true;
   const groupingRule: SkuGroupingRule = skuGrouping?.rule ?? { type: "separator", value: "-" };
   const summary = summaryQuery.data;
   const columns = useMemo(() => imageColumns(id), [id]);
@@ -526,7 +562,8 @@ export function EdmPage() {
       if (checked) setGroupingDrawerOpen(true);
       return;
     }
-    setQuery((current) => ({ ...current, page: 1, filters: { ...current.filters, parent_only: checked || undefined } }));
+    writeParentSkuPreference(id, checked);
+    setQuery((current) => ({ ...current, page: 1, filters: { ...current.filters, parent_only: checked } }));
   };
   const openGroupingSettings = () => {
     setGroupingDrawerOpen(false);
@@ -547,7 +584,7 @@ export function EdmPage() {
     } catch (cause) { toast.error(apiErrorMessage(cause, "复制指令失败。")); }
   };
   const openProjectFolder = async () => {
-    try { await api.shell.openPath(projectQuery.data?.summary.path ?? ""); toast.success("已打开项目文件夹。"); }
+    try { await api.shell.openPath(project.path); toast.success("已打开项目文件夹。"); }
     catch (cause) { toast.error(apiErrorMessage(cause, "无法打开项目文件夹。")); }
   };
   const openSelectedImage = async () => {
@@ -658,9 +695,6 @@ export function EdmPage() {
       toast.error(apiErrorMessage(cause, "复制 SKU 失败。"));
     }
   };
-  if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在加载项目信息…</div>;
-  if (projectQuery.isError || !project) return <ApiErrorNotice page label="项目 EDM 页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
-
   return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="edm" hasTabPanel actions={exportCapability.available ? <Button variant="primary" disabled={exportMutation.isPending || exportSafetyBlocked} onClick={startExport}>{exportMutation.isPending ? "正在准备 SKU 清单…" : "导出 SKU 清单"}</Button> : undefined} overflow={[
       ...(isMockApi ? [{ label: "交互模拟（仅本地演示，不会上传或写入台账）", onSelect: () => setMediaDemoOpen(true) }] : []),
       ...(!isMockApi && recoveredMediaRun ? [{ label: "最近图片任务结果", onSelect: () => setMediaHistoryDrawerOpen(true) }] : []),
@@ -728,7 +762,7 @@ export function EdmPage() {
     {listQuery.isError && <ApiErrorNotice label="SKU 图片列表更新失败，仍显示上次结果。" error={listQuery.error} onRetry={() => void listQuery.refetch()} />}
     <DataTable
       tableId="edm.images" rows={listQuery.data?.rows ?? []} total={listQuery.data?.total ?? 0} columns={columns}
-      query={query} onQueryChange={setQuery} onRowClick={setSelected} getRowId={(row) => row.sku} height="fill" rowHeight={48}
+      query={query} onQueryChange={setQuery} onRowClick={setSelected} getRowId={(row) => row.sku} height="fill" rowHeight={56}
       selectable onSelectionChange={setSelectedRows}
       emptyTitle={listQuery.isFetching && !listQuery.data?.rows.length ? "正在更新 SKU 图片…" : "没有 SKU 图片记录"} emptyDescription={listQuery.isFetching ? "" : "检查产品目录与 Feed 图片地址。"}
       toolbar={selectedRows.length > 0 ? <div className="si-edm-selection-toolbar">
