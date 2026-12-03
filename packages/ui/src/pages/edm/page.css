@@ -318,17 +318,25 @@
   gap: var(--space-1);
 }
 
-.si-edm-product strong {
-  max-width: 210px;
+.si-edm-product-title {
+  display: -webkit-box;
   overflow: hidden;
   color: var(--color-ink);
   font-size: var(--fs-body);
+  font-weight: 400;
+  line-height: var(--lh-body);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   text-overflow: ellipsis;
+  white-space: normal;
 }
 
 .si-edm-product small {
   color: var(--color-muted);
   font-size: var(--fs-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .si-edm-thumbnail {

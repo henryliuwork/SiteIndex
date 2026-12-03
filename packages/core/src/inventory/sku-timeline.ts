@@ -73,12 +73,21 @@ function previousStatusFromEvent(event: InventoryEvent): StockStatus | null {
   return null;
 }
 
+function statusFromHistoryChar(ch: string): StockStatus | null {
+  if (ch === "i") return "in_stock";
+  if (ch === "o") return "out_of_stock";
+  if (ch === "p") return "preorder";
+  if (ch === "u") return "unknown";
+  return null;
+}
+
 function buildChildDailyMap(
   sku: string,
   startDate: string,
   endDate: string,
   latest: InventoryLatest | undefined,
   record: SkuRecord | undefined,
+  stockView: SkuStockView | undefined,
   events: readonly InventoryEvent[],
 ): { daily: Map<string, StockStatus | null>; eventsByDate: Map<string, string[]> } {
   const daily = new Map<string, StockStatus | null>();
@@ -96,8 +105,8 @@ function buildChildDailyMap(
   const firstSeen = record?.first_seen || skuEvents[0]?.date || latest?.since || null;
   const totalDays = diffDays(startDate, endDate);
 
-  // Walk backwards from endDate using latest status and event transitions.
-  let currentStatus: StockStatus | null = latest?.stock_status ?? null;
+  // Walk backwards from endDate using latest status (falling back to stockView) and event transitions.
+  let currentStatus: StockStatus | null = latest?.stock_status ?? stockView?.stock_status ?? null;
   const statusEventsDesc = skuEvents
     .filter((event) => statusFromEvent(event) !== null)
     .reverse();
@@ -127,6 +136,21 @@ function buildChildDailyMap(
     }
     while (eventIdx < statusEventsDesc.length && statusEventsDesc[eventIdx]!.date === day) {
       eventIdx += 1;
+    }
+  }
+
+  // Fallback to history_30d for any day in the last 30 calendar days that has no derived status.
+  const history30d = stockView?.history_30d?.trim();
+  if (history30d && history30d.length > 0) {
+    for (let i = 0; i < history30d.length; i += 1) {
+      const dayOffsetFromEnd = history30d.length - 1 - i;
+      const day = addDays(endDate, -dayOffsetFromEnd);
+      if (!daily.has(day) || daily.get(day) === null) {
+        const derived = statusFromHistoryChar(history30d[i]!);
+        if (derived !== null && compareKeys(day, startDate) >= 0 && compareKeys(day, endDate) <= 0) {
+          daily.set(day, derived);
+        }
+      }
     }
   }
   return { daily, eventsByDate };
@@ -162,13 +186,14 @@ export function buildSkuInventoryTimeline(params: {
 }): InventorySkuTimeline {
   const { sku, range, latest, skus, events, skuStock } = params;
   const stockRow = skuStock.find((row) => row.sku === sku);
-  const childSkus = stockRow?.is_parent
-    ? skuStock.filter((row) => !row.is_parent && row.parent_sku === sku).map((row) => row.sku)
-    : [];
+  const childSkusFromStock = skuStock.filter((row) => !row.is_parent && row.parent_sku === sku).map((row) => row.sku);
+  const childSkusFromRecords = skus.filter((row) => row.parent_sku === sku && row.sku !== sku).map((row) => row.sku);
+  const childSkus = [...new Set([...childSkusFromStock, ...childSkusFromRecords])];
   const targetSkus = childSkus.length > 0 ? childSkus : [sku];
 
   const latestBySku = new Map(latest.map((row) => [row.sku, row]));
   const recordBySku = new Map(skus.map((row) => [row.sku, row]));
+  const stockBySku = new Map(skuStock.map((row) => [row.sku, row]));
 
   const candidateDates: string[] = [];
   if (params.asOfDate) candidateDates.push(params.asOfDate);
@@ -198,7 +223,7 @@ export function buildSkuInventoryTimeline(params: {
     : addDays(endDate, -(Number(range) - 1));
 
   const childMaps = targetSkus.map((s) =>
-    buildChildDailyMap(s, startDate, endDate, latestBySku.get(s), recordBySku.get(s), events),
+    buildChildDailyMap(s, startDate, endDate, latestBySku.get(s), recordBySku.get(s), stockBySku.get(s) ?? (s === sku ? stockRow : undefined), events),
   );
 
   const totalDays = diffDays(startDate, endDate) + 1;

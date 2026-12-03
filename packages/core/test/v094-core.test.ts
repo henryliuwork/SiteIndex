@@ -72,6 +72,26 @@ describe("v0.9.4 core features", () => {
     expect(yearly.online_rate).not.toBeNull();
   });
 
+  it("aggregates virtual parent SKU timelines from child SKUs even without a parent stock row", () => {
+    const timeline = buildSkuInventoryTimeline({
+      sku: "PARENT-VIRTUAL",
+      range: 30,
+      latest: [
+        { sku: "PARENT-VIRTUAL-01", stock_status: "in_stock", since: "2026-11-20", qty: null, checked_at: "2026-12-01T00:00:00Z" },
+        { sku: "PARENT-VIRTUAL-02", stock_status: "out_of_stock", since: "2026-11-10", qty: null, checked_at: "2026-12-01T00:00:00Z" },
+      ],
+      skus: [
+        { sku: "PARENT-VIRTUAL-01", parent_sku: "PARENT-VIRTUAL", product_id: "p1", handle: "p", title: "P", variant_title: "Red", category: "cat", category_source: "feed", price: 39.99, compare_at_price: null, currency: "USD", image_url: null, url: "https://example.test/p", first_seen: "2026-11-01", last_seen: "2026-12-01", updated_at: "2026-12-01T00:00:00Z", status: "active" },
+        { sku: "PARENT-VIRTUAL-02", parent_sku: "PARENT-VIRTUAL", product_id: "p1", handle: "p", title: "P", variant_title: "Blue", category: "cat", category_source: "feed", price: 39.99, compare_at_price: null, currency: "USD", image_url: null, url: "https://example.test/p", first_seen: "2026-11-01", last_seen: "2026-12-01", updated_at: "2026-12-01T00:00:00Z", status: "active" },
+      ],
+      events: [],
+      skuStock: [],
+      asOfDate: "2026-12-01",
+    });
+    expect(timeline.online_rate).toBe(1);
+    expect(timeline.segments.every((seg) => seg.code === "i")).toBe(true);
+  });
+
   it("collects Shopify products and variants from /products.json without a GMC feed", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
       products: [

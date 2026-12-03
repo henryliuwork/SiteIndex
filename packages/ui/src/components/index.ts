@@ -1,4 +1,5 @@
 export * from "./ApiErrorNotice";
+export * from "./drawer-sections";
 export { FilterBar } from "./filter-bar";
 export * from "./filter-popover";
 export * from "./form-controls";

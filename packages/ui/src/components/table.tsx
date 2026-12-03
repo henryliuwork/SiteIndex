@@ -73,6 +73,7 @@ export interface DataTableProps<T, F = Record<string, unknown>> {
   rowHeight?: number;
   showHeader?: boolean;
   showPagination?: boolean;
+  showColumnSettings?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
   toolbar?: ReactNode;
@@ -86,7 +87,7 @@ function getColumnId<T>(column: ColumnDef<T, unknown>, index: number): string {
 
 export function DataTable<T, F = Record<string, unknown>>({
   tableId, scopeId, rows, total, columns, query, onQueryChange, onRowClick, getRowId,
-  height = "fill", rowHeight, selectable = false, onSelectionChange, showHeader = true, showPagination = true, emptyTitle = "暂无数据", emptyDescription = "调整搜索条件或筛选后再试。", toolbar,
+  height = "fill", rowHeight, selectable = false, onSelectionChange, showHeader = true, showPagination = true, showColumnSettings = true, emptyTitle = "暂无数据", emptyDescription = "调整搜索条件或筛选后再试。", toolbar,
 }: DataTableProps<T, F>) {
   const isFill = height === "fill";
   const resolvedRowHeight = rowHeight ?? (columns.some((column) => column.meta?.text === "clamp2") ? 52 : 40);
@@ -443,14 +444,14 @@ export function DataTable<T, F = Record<string, unknown>>({
       aria-label={tableId + " 数据表"}
       data-pagination={showPagination ? "true" : "false"}
     >
-      <div className="si-table-toolbar">
+      {(toolbar || showColumnSettings) && <div className="si-table-toolbar">
         <div className="si-table-toolbar-content">{toolbar}</div>
-        <div className="si-table-toolbar-settings">
+        {showColumnSettings && <div className="si-table-toolbar-settings">
           <Popover trigger={<Button icon={<Columns3 size={15} />}>列设置</Button>} className="si-column-popover" open={columnMenuOpen} onOpenChange={changeColumnMenuOpen}>
             {columnMenu}
           </Popover>
-        </div>
-      </div>
+        </div>}
+      </div>}
       <div className="si-table-scroll" ref={scrollRef} style={compactFillFallback ? { minHeight: FILL_SCROLL_COMPACT_MIN_HEIGHT } : isFill ? undefined : { height }}>
         <table className="si-table" style={{ width: tableWidth }}>
           <colgroup>
