@@ -8,13 +8,13 @@ import { EXIT, type HistoryRange, type InventorySummary, type InventoryTimelineR
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerMetricGrid, DrawerSection, FilterBar, FilterCheckbox, formatDateTime, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, Select, SummaryLine, TableToolbar, useToast, stockTone } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerKeyValueList, DrawerMetricGrid, DrawerSection, FilterBar, FilterCheckbox, formatDateTime, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, Select, SummaryLine, TableToolbar, useToast, stockTone } from "../components";
 import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
 import { formatInventoryDetailDuration, formatInventoryTableDuration, InventoryHistoryCell, InventoryRateCell } from "./inventory/table-cells";
 import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-settings-config/sku-grouping-preview";
 import { hasFeedlessProductCollection } from "./project-settings-config/product-source";
-import { CategoryPanel, GroupingPreview, historyRanges, requestInventorySummary, stockNames, TrendChart } from "./products/inventory-widgets";
-import { formatInStockVariants, formatProductPrice, matchesFilteredStockRows, matchesProductManagementSearch, mergeProductAndStockRows, productManagementSortValue, type ProductManagementRow } from "./products/merged-rows";
+import { CategoryPanel, GroupingPreview, requestInventorySummary, stockNames, TrendChart } from "./products/inventory-widgets";
+import { formatInStockVariants, formatProductPrice, matchesFilteredStockRows, matchesProductManagementSearch, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus, type ProductManagementRow } from "./products/merged-rows";
 import { ProductScenarioSection } from "./products/drawer/scenario-sections";
 
 const stockOptions = [
@@ -49,9 +49,9 @@ function productColumns(onOpen: (row: ProductManagementRow) => void, onOpenUrl: 
         <span className="si-product-main-copy"><strong title={product.title}>{product.title}</strong></span>
       </span>;
     }, enableSorting: true },
-    { id: "stock_status", accessorFn: (row) => row.product.status === "removed" ? "removed" : row.stock?.stock_status ?? row.product.stock_status, header: "库存状态", meta: { width: 108, grow: 0, minWidth: 100, align: "start", text: "single" }, cell: ({ row }) => {
-      if (row.original.product.status === "removed") return <Chip tone="neutral">已下架</Chip>;
-      const status = row.original.stock?.stock_status ?? row.original.product.stock_status;
+    { id: "stock_status", accessorFn: (row) => resolveRowStockStatus(row), header: "库存状态", meta: { width: 108, grow: 0, minWidth: 100, align: "start", text: "single" }, cell: ({ row }) => {
+      const status = resolveRowStockStatus(row.original);
+      if (status === "removed") return <Chip tone="neutral">已下架</Chip>;
       return <Chip tone={stockTone[status]}>{stockNames[status]}</Chip>;
     }, enableSorting: true },
     { id: "days_in_status", accessorFn: (row) => row.stock?.days_in_status ?? null, header: "持续", meta: { defaultHidden: true, width: 120, grow: 0, minWidth: 112, align: "end", text: "single", help: "子 SKU 当前库存状态自最近一次状态变化起持续的天数；父 SKU 暂不展示。" }, cell: ({ row }) => <span className="si-mono">{row.original.stock ? formatInventoryTableDuration(row.original.stock) : "—"}</span>, enableSorting: true },
@@ -155,35 +155,100 @@ function ProductOverview({ detail, row, tags, isSaving, onAddTag, onCreateAndAdd
   const product = detail.product;
   const image = product.manual_image_url ?? product.feed_image_url ?? product.image_url ?? detail.details?.gallery[0] ?? null;
   const schemas = detail.seo?.schema_types ?? [];
+  const resolvedStatus = resolveRowStockStatus(row);
   return <div className="si-product-detail">
-    <ProductPreview src={image} alt={product.title} />
-    <div className="si-product-detail-title"><span>{product.category || "未分类"}</span><Button size="small" variant="quiet" icon={<ExternalLink size={12} />} onClick={() => onOpenUrl(product.url)}>打开商品页</Button></div>
-    <h3>{product.title}</h3>
-    <p className="si-product-detail-handle"><code>{row.sku ?? product.handle}</code> · handle <code>{product.handle}</code> · 变体数 {product.variant_count ?? "—"}</p>
-    <div className="si-product-detail-facts">
-      <div><span>价格</span><strong>{formatProductPrice(row)}</strong></div>
-      <div><span>库存</span><Chip tone={stockTone[row.stock?.stock_status ?? product.stock_status]}>{stockNames[row.stock?.stock_status ?? product.stock_status]}</Chip></div>
-      <div><span>有货变体</span><strong>{formatInStockVariants(row)}</strong></div>
-      <div><span>评分 / 评价数</span><strong>{product.rating == null ? "—" : product.rating.toFixed(1)}{product.review_count == null ? "" : ` / ${product.review_count}`}</strong></div>
-      <div><span>最近变化</span><strong>{row.stock?.last_change ?? "—"}</strong></div>
-      <div><span>变化日期</span><strong>{row.stock?.last_change_at ?? "—"}</strong></div>
+    <div className="si-product-overview-hero">
+      <ProductPreview src={image} alt={product.title} />
+      <div className="si-product-overview-head">
+        <div className="si-product-detail-title">
+          <span className="si-product-overview-category">{product.category || "未分类"}</span>
+          <Button size="small" variant="quiet" icon={<ExternalLink size={12} />} onClick={() => onOpenUrl(product.url)}>打开商品页</Button>
+        </div>
+        <h3>{product.title}</h3>
+        <p className="si-product-detail-handle">
+          <span>SKU {row.sku ?? product.handle}</span>
+          <span>Handle {product.handle}</span>
+          <span>变体 {product.variant_count ?? "—"}</span>
+        </p>
+      </div>
     </div>
-    {detail.details?.short_description && <section><h4>商品简介</h4><p>{detail.details.short_description}</p></section>}
-    <section className="si-product-detail-tag-section">
-      <h4>标签</h4>
-      <div className="si-product-detail-tags">{product.tags.length ? product.tags.map((tag) => <span className="si-product-tag" key={tag}>{tag}<button type="button" aria-label={`移除标签 ${tag}`} disabled={isSaving} onClick={() => onRemoveTag(tag)}><X size={12} /></button></span>) : <span className="si-muted">暂无标签</span>}</div>
-      <InputWithAction className="si-product-tag-editor" action={<Button disabled={!existingTag || isSaving} onClick={() => { onAddTag(existingTag); setExistingTag(""); }}><Plus size={13} />添加</Button>}><Select ariaLabel="从已有标签中添加" value={existingTag} placeholder="选择已有标签" options={tags.filter((tag) => !product.tags.includes(tag)).map((tag) => ({ value: tag, label: tag }))} onValueChange={setExistingTag} /></InputWithAction>
-      <InputWithAction className="si-product-tag-editor" action={<Button disabled={!newTag.trim() || isSaving} onClick={() => { onCreateAndAddTag(newTag.trim()); setNewTag(""); }}><Plus size={13} />新建并添加</Button>}><Input aria-label="新建并添加标签" value={newTag} onChange={(event) => setNewTag(event.target.value)} placeholder="新建标签" /></InputWithAction>
-    </section>
-    <section>
-      <h4>SEO 与 Google 收录</h4>
-      {detail.seo ? <div className="si-product-seo-detail">
-        <div><span>Title</span><p>{detail.seo.title || "—"}</p></div>
-        <div><span>Robots</span><p>{detail.seo.robots_meta || "默认可索引"}</p></div>
-        <div><span>Schema</span><div className="si-product-schema-list">{schemas.length ? schemas.map((schema) => <span className="si-product-schema-pill" key={schema}>{schema}</span>) : <span className="si-muted">未检测到 Schema</span>}</div></div>
-        <div><span>Google 收录</span><p>{detail.seo.google_indexed === true ? "已收录" : detail.seo.google_indexed === false ? "未收录" : "未检查"}</p></div>
-      </div> : <p className="si-muted">暂无 SEO 页面数据。</p>}
-    </section>
+
+    <DrawerMetricGrid
+      columns={4}
+      items={[
+        { label: "价格", value: formatProductPrice(row) },
+        {
+          label: "库存状态",
+          value: resolvedStatus === "removed"
+            ? <Chip tone="neutral">已下架</Chip>
+            : <Chip tone={stockTone[resolvedStatus]}>{stockNames[resolvedStatus]}</Chip>,
+        },
+        { label: "有货变体", value: formatInStockVariants(row) },
+        {
+          label: "评分 / 评价",
+          value: product.rating == null ? "—" : `${product.rating.toFixed(1)}${product.review_count == null ? "" : ` (${product.review_count})`}`,
+          hint: row.stock?.last_change_at ? `最近变更 ${row.stock.last_change_at}` : undefined,
+        },
+      ]}
+    />
+
+    {detail.details?.short_description && (
+      <DrawerSection title="商品简介">
+        <p className="si-product-overview-desc">{detail.details.short_description}</p>
+      </DrawerSection>
+    )}
+
+    <DrawerSection title="标签">
+      <div className="si-product-detail-tags">
+        {product.tags.length
+          ? product.tags.map((tag) => (
+            <span className="si-product-tag" key={tag}>
+              {tag}
+              <button type="button" aria-label={`移除标签 ${tag}`} disabled={isSaving} onClick={() => onRemoveTag(tag)}>
+                <X size={12} />
+              </button>
+            </span>
+          ))
+          : <span className="si-muted">暂无标签</span>}
+      </div>
+      <div className="si-product-tag-editors-row">
+        <InputWithAction className="si-product-tag-editor" action={<Button disabled={!existingTag || isSaving} onClick={() => { onAddTag(existingTag); setExistingTag(""); }}><Plus size={13} />添加</Button>}>
+          <Select ariaLabel="从已有标签中添加" value={existingTag} placeholder="选择已有标签" options={tags.filter((tag) => !product.tags.includes(tag)).map((tag) => ({ value: tag, label: tag }))} onValueChange={setExistingTag} />
+        </InputWithAction>
+        <InputWithAction className="si-product-tag-editor" action={<Button disabled={!newTag.trim() || isSaving} onClick={() => { onCreateAndAddTag(newTag.trim()); setNewTag(""); }}><Plus size={13} />新建</Button>}>
+          <Input aria-label="新建并添加标签" value={newTag} onChange={(event) => setNewTag(event.target.value)} placeholder="新建标签" />
+        </InputWithAction>
+      </div>
+    </DrawerSection>
+
+    <DrawerSection title="SEO 与 Google 收录">
+      {detail.seo ? (
+        <DrawerKeyValueList
+          items={[
+            { label: "Title", value: detail.seo.title || "—" },
+            { label: "Robots", value: detail.seo.robots_meta || "默认可索引" },
+            {
+              label: "Schema",
+              value: (
+                <div className="si-product-schema-list">
+                  {schemas.length
+                    ? schemas.map((schema) => <span className="si-product-schema-pill" key={schema}>{schema}</span>)
+                    : <span className="si-muted">未检测到 Schema</span>}
+                </div>
+              ),
+            },
+            {
+              label: "Google 收录",
+              value: detail.seo.google_indexed === true
+                ? <Chip tone="ok">已收录</Chip>
+                : detail.seo.google_indexed === false
+                  ? <Chip tone="danger">未收录</Chip>
+                  : "未检查",
+            },
+          ]}
+        />
+      ) : <p className="si-muted">暂无 SEO 页面数据。</p>}
+    </DrawerSection>
   </div>;
 }
 
@@ -237,7 +302,20 @@ function formatSegmentTooltip(segment: InventoryTimelineSegment): string {
   return `${period} · ${status}${counts}${events}`;
 }
 
-function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuChange, defaultRange = 90, loading, error, onRetry }: {
+function formatParentPriceSummary(variants: readonly DrawerVariant[], fallbackRow: ProductManagementRow): string {
+  const prices = variants
+    .map((item) => item.stock?.price ?? item.record?.price)
+    .filter((price): price is number => typeof price === "number" && Number.isFinite(price));
+  if (prices.length > 0) {
+    const min = Math.min(...prices);
+    const max = Math.max(...prices);
+    return min === max ? `$${min.toFixed(2)}` : `$${min.toFixed(2)}–$${max.toFixed(2)}`;
+  }
+  const formatted = formatProductPrice(fallbackRow);
+  return formatted === "—" ? "—" : `$${formatted}`;
+}
+
+function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuChange, defaultRange = 30, loading, error, onRetry }: {
   projectId: string;
   row: ProductManagementRow;
   variants: DrawerVariant[];
@@ -248,10 +326,13 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
   error: unknown;
   onRetry: () => void;
 }) {
-  const [range, setRange] = useState<HistoryRange>(defaultRange);
-  const [timelineRange, setTimelineRange] = useState<InventoryTimelineRange>(30);
+  const [timelineRange, setTimelineRange] = useState<InventoryTimelineRange>(() =>
+    defaultRange === "all" ? "all" : defaultRange === 60 || defaultRange === 90 ? defaultRange : 30,
+  );
   const [hoveredSegment, setHoveredSegment] = useState<InventoryTimelineSegment | null>(null);
-  useEffect(() => { setRange(defaultRange); }, [defaultRange, row.id]);
+  useEffect(() => {
+    setTimelineRange(defaultRange === "all" ? "all" : defaultRange === 60 || defaultRange === 90 ? defaultRange : 30);
+  }, [defaultRange, row.id]);
   useEffect(() => { setHoveredSegment(null); }, [row.id, timelineRange]);
   const hasTimelineApi = typeof api.inventory.skuTimeline === "function";
   const timelineQuery = useQuery({
@@ -263,31 +344,48 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
   const selectedVariant = variants.find((item) => item.sku === selectedSku);
   const pricePoints = selectedVariant?.stock?.price_history ?? [];
   const latestPriceDate = pricePoints.at(-1)?.date;
-  const cutoff = range === "all" || !latestPriceDate ? null : Date.parse(latestPriceDate) - Number(range) * 86_400_000;
+  const cutoff = timelineRange === "all" || !latestPriceDate ? null : Date.parse(latestPriceDate) - Number(timelineRange) * 86_400_000;
   const visiblePrices = pricePoints.filter((point) => cutoff === null || Date.parse(point.date) >= cutoff).map((point) => ({ date: point.date.slice(5), price: point.price }));
   const inStockChildren = variants.filter((item) => (item.stock?.stock_status ?? item.variant?.stock_status) === "in_stock").length;
   const outStockChildren = variants.filter((item) => (item.stock?.stock_status ?? item.variant?.stock_status) === "out_of_stock").length;
   const inStockDays = timeline?.segments.reduce((sum, seg) => sum + seg.in_stock_days, 0) ?? 0;
   const outStockDays = timeline?.segments.reduce((sum, seg) => sum + seg.out_of_stock_days, 0) ?? 0;
   const effectiveOnlineRate = timeline?.online_rate ?? row.stock?.online_rate_30d ?? null;
-  const currentPrice = selectedVariant?.stock?.price ?? row.stock?.price ?? row.product.price_min ?? null;
+  const resolvedParentStatus = resolveRowStockStatus(row);
+  const parentPriceText = formatParentPriceSummary(variants, row);
+  const currentPrice = selectedVariant?.stock?.price ?? selectedVariant?.record?.price ?? row.stock?.price ?? row.product.price_min ?? null;
   const priceValues = visiblePrices.map((point) => point.price);
   const minPrice = priceValues.length > 0 ? Math.min(...priceValues) : currentPrice;
   const maxPrice = priceValues.length > 0 ? Math.max(...priceValues) : currentPrice;
   const priceChangesCount = visiblePrices.reduce((count, point, index) => (index > 0 && point.price !== visiblePrices[index - 1]!.price ? count + 1 : count), 0);
 
   return <div className="si-product-history">
+    <div className="si-timeline-controls si-timeline-controls-top">
+      <span className="si-timeline-controls-label">时间维度</span>
+      <Segmented value={String(timelineRange)} options={timelineRangeOptions} onChange={(value) => setTimelineRange(parseTimelineRange(value))} ariaLabel="库存状态时间范围" />
+    </div>
+
     <DrawerSection
       title={`库存监控 · ${row.sku ?? "产品"}`}
       meta={variants.length > 1 ? `子 SKU：${inStockChildren} 有货 / ${outStockChildren} 缺货（共 ${variants.length} 个）` : undefined}
     >
-      {hasTimelineApi && row.sku && <div className="si-timeline-controls">
-        <Segmented value={String(timelineRange)} options={timelineRangeOptions} onChange={(value) => setTimelineRange(parseTimelineRange(value))} ariaLabel="库存状态时间范围" />
-      </div>}
       {row.stock ? <>
         <DrawerMetricGrid
           columns={4}
           items={[
+            {
+              label: variants.length > 1 ? "价格区间" : "当前价格",
+              value: parentPriceText,
+              hint: variants.length > 1 ? `${variants.length} 个子 SKU` : undefined,
+            },
+            {
+              label: "当前库存状态",
+              value: resolvedParentStatus === "removed"
+                ? "已下架"
+                : stockNames[resolvedParentStatus],
+              tone: resolvedParentStatus === "in_stock" ? "ok" : resolvedParentStatus === "out_of_stock" ? "danger" : "default",
+              hint: variants.length > 1 ? `${inStockChildren}/${variants.length} 子 SKU 有货` : formatInventoryDetailDuration(row.stock),
+            },
             {
               label: "时间范围在线率",
               value: effectiveOnlineRate == null ? "—" : `${Math.round(effectiveOnlineRate * 100)}%`,
@@ -295,19 +393,9 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
               hint: row.stock.online_rate_7d != null ? `7天 ${Math.round(row.stock.online_rate_7d * 100)}%` : undefined,
             },
             {
-              label: "当前状态持续",
-              value: formatInventoryDetailDuration(row.stock),
-              hint: row.stock.last_change_at ? `变更于 ${row.stock.last_change_at}` : undefined,
-            },
-            {
               label: "有货 / 缺货",
               value: timeline && timeline.segments.length > 0 ? `${inStockDays} / ${outStockDays} 天` : "—",
-              hint: row.stock.last_change ?? "近期无变化",
-            },
-            {
-              label: "30 天变化",
-              value: `${row.stock.changes_30d} 次`,
-              hint: row.stock.online_rate_30d != null ? `30天在线 ${Math.round(row.stock.online_rate_30d * 100)}%` : undefined,
+              hint: `30天变化 ${row.stock.changes_30d} 次`,
             },
           ]}
         />
@@ -355,14 +443,35 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
         ) : <InventoryHistoryCell row={row.stock} />}
       </> : <p className="si-muted">Core 尚未返回该 SKU 的库存历史。</p>}
     </DrawerSection>
+
     <DrawerSection
       title="价格监控"
-      meta={row.kind === "parent" ? "按所选子 SKU 展示真实价格" : undefined}
-      actions={<>
-        {variants.length > 0 && <Select ariaLabel="价格历史 SKU" value={selectedSku} options={variants.map((item) => ({ value: item.sku, label: item.sku }))} onValueChange={onSelectedSkuChange} />}
-        <Select ariaLabel="价格历史范围" value={String(range)} onValueChange={(value) => setRange(value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={historyRanges.map((item) => ({ value: String(item.value), label: item.label }))} />
-      </>}
+      meta={variants.length > 1 ? "点击下方子 SKU 切换价格曲线" : "按所选子 SKU 展示真实价格"}
+      actions={variants.length > 0 ? <Select ariaLabel="价格历史 SKU" value={selectedSku} options={variants.map((item) => ({ value: item.sku, label: item.sku }))} onValueChange={onSelectedSkuChange} /> : undefined}
     >
+      {variants.length > 1 && (
+        <div className="si-child-sku-strip" role="list" aria-label="子 SKU 价格与库存">
+          {variants.map((item) => {
+            const status = item.stock?.stock_status ?? item.variant?.stock_status ?? "unknown";
+            const itemPrice = item.stock?.price ?? item.record?.price;
+            const active = item.sku === selectedSku;
+            return (
+              <button
+                key={item.sku}
+                type="button"
+                role="listitem"
+                className={`si-child-sku-pill${active ? " is-active" : ""}`}
+                aria-pressed={active}
+                onClick={() => onSelectedSkuChange(item.sku)}
+              >
+                <span className="si-child-sku-code">{item.sku}</span>
+                <span className="si-child-sku-price">{itemPrice != null ? `$${itemPrice.toFixed(2)}` : "—"}</span>
+                <Chip tone={stockTone[status]}>{stockNames[status]}</Chip>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <DrawerMetricGrid
         columns={4}
         items={[
@@ -676,7 +785,7 @@ export function ProductsPage() {
           onRemoveTag={(name) => void updateTags(detail.product.tags.filter((tagName) => tagName !== name))}
           onOpenUrl={(url) => void openExternal(url)}
         />}
-        {drawerSegment === "variants" && <section className="si-product-variant-section"><h4>变体库存 · {drawerVariants.length} 个</h4>
+        {drawerSegment === "variants" && <section className="si-product-variant-section">
           {detail.variants === undefined ? <Notice tone="warn" title="当前运行环境未提供变体库存">请更新桌面应用后重试。</Notice> : drawerVariants.length ? <ProductVariantInventory variants={drawerVariants} /> : <p className="si-muted">暂无变体库存数据。</p>}
         </section>}
         {drawerSegment === "history" && <HistoryContent projectId={id} row={selectedRow} variants={drawerVariants} selectedSku={selectedHistorySku || drawerVariants[0]?.sku || ""} onSelectedSkuChange={setSelectedHistorySku} defaultRange={query.filters?.price_changed_within ?? 90} loading={detailStockQuery.isLoading} error={detailStockQuery.error} onRetry={() => void detailStockQuery.refetch()} />}

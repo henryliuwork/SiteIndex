@@ -2507,13 +2507,16 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ENOTDIR") throw error;
       }
       const { rows: stockRows } = defaultProductStockRows(snapshot);
+      const observedDates = [...new Set(snapshot.dailySummary.map((row) => row.date).filter(Boolean))].sort(compareKeys);
       return buildSkuInventoryTimeline({
         sku,
         range,
         latest: snapshot.latest,
         skus: snapshot.skus,
         events,
-        skuStock: stockRows,
+        skuStock: [...stockRows, ...snapshot.skuStock],
+        asOfDate: observedDates.at(-1),
+        observedDates,
       });
     },
   };

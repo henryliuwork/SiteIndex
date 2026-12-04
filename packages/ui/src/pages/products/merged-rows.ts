@@ -1,4 +1,4 @@
-import type { ProductView, SkuStockView } from "@siteindex/shared";
+import type { ProductView, SkuStockView, StockStatus } from "@siteindex/shared";
 
 export interface ProductManagementRow {
   id: string;
@@ -8,11 +8,30 @@ export interface ProductManagementRow {
   stock: SkuStockView | null;
 }
 
+/**
+ * Resolve effective stock status for display/sorting.
+ * For parent SKUs with known child counts: any child in stock => in_stock;
+ * only marked out_of_stock when all child SKUs are out of stock.
+ */
+export function resolveRowStockStatus(row: ProductManagementRow): StockStatus | "removed" {
+  if (row.product.status === "removed") return "removed";
+  if (row.kind === "parent") {
+    const inStockChildren = row.stock?.in_stock_children_count ?? row.product.in_stock_variants;
+    const totalChildren = row.stock?.children_count ?? row.product.variant_count;
+    if (typeof inStockChildren === "number" && typeof totalChildren === "number" && totalChildren > 0) {
+      if (inStockChildren > 0) return "in_stock";
+      const rawStatus = row.stock?.stock_status ?? row.product.stock_status;
+      return rawStatus === "preorder" ? "preorder" : "out_of_stock";
+    }
+  }
+  return row.stock?.stock_status ?? row.product.stock_status;
+}
+
 export function productManagementSortValue(row: ProductManagementRow, field: string): unknown {
   switch (field) {
     case "sku": return row.sku ?? row.product.handle;
     case "product": return row.product.title;
-    case "stock_status": return row.product.status === "removed" ? "removed" : row.stock?.stock_status ?? row.product.stock_status;
+    case "stock_status": return resolveRowStockStatus(row);
     case "days_in_status": return row.stock?.days_in_status ?? null;
     case "online_rate_30d": return row.stock?.online_rate_30d ?? null;
     case "in_stock_variants": return row.product.in_stock_variants;

@@ -270,7 +270,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visib
 
 .si-drawer-overlay { position: fixed; z-index: 40; inset: var(--si-title-bar-height) 0 0; background: var(--color-overlay-subtle); animation: si-overlay-in 140ms ease-out; }
 .si-drawer { position: fixed; z-index: 41; top: calc(var(--si-title-bar-height) + 12px); right: 14px; bottom: 14px; display: flex; width: min(50vw, 720px); min-width: min(480px, calc(100vw - var(--space-6))); flex-direction: column; border: 1px solid var(--color-line); border-radius: 10px; background: var(--color-surface); box-shadow: var(--shadow-detail); animation: si-panel-in 180ms ease-out; }
-.si-drawer-wide { width: min(50vw, 960px); }
+.si-drawer-wide { width: min(max(56vw, 760px), calc(100vw - 28px), 960px); }
 .si-drawer-heading { display: flex; min-height: 56px; flex: none; align-items: flex-start; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-line); }
 .si-drawer-heading-copy { display: grid; min-width: 0; flex: 1; gap: var(--space-1); }
 .si-drawer-title { margin: 0; overflow-wrap: anywhere; color: var(--color-ink); font-size: var(--fs-section-title); font-weight: var(--fw-section-title); line-height: var(--lh-section-title); }
