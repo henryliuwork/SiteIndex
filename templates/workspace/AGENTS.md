@@ -17,10 +17,10 @@
 
 1. **板块目录只放产物**：每个板块固定少量子目录，需要分组时按当期需要临时建。
 2. **agent 要读的数据一律在 `_site-index/`**：它由 SiteIndex 维护，agent 只读；需要写入的台账只能通过 `siteindex ledger upsert`（或 MCP 的写入工具），不要直接编辑数据文件。各板块数据入口：
-   - 产品与库存：`_site-index/views/products.jsonl`、`_site-index/views/sku_stock.jsonl`、`_site-index/inventory/latest.json`
+   - 产品与库存：`_site-index/views/products.jsonl`、`_site-index/views/sku_stock.jsonl`、`_site-index/inventory/latest.jsonl`
    - SEO 与收录：`_site-index/seo/pages.jsonl`、`_site-index/seo/issues.jsonl`、`_site-index/seo/index_history.jsonl`
-   - 博客管理：`_site-index/content/blog.jsonl`
-   - EDM 与首图：`_site-index/edm/sku_images.jsonl`
+   - 博客管理：`_site-index/content/blog_index.jsonl`、`_site-index/content/keywords.jsonl`
+   - EDM 与首图：`_site-index/ledgers/sku_media.csv`、`_site-index/ledgers/edm_campaigns.jsonl`
    - 设计 Token：`_site-index/design/tokens.json`、`_site-index/design/brand.md`
    - 自动备份：每次抓取写入前，SiteIndex 在 `_site-index/_backup/<job>/` 自动保留最近 1 份有效备份（含 `manifest.json`），仅覆盖最新一份不膨胀磁盘；禁止 agent 修改或删除备份目录。
 

@@ -33,13 +33,11 @@ const buttonVariants: { key: DesignButtonVariant; label: string; sample: string 
 ];
 
 type DesignArtifact = "tokens" | "brand";
-type DesignTab = "colors" | "typography" | "buttons" | "variables" | "screenshots";
+type DesignTab = "colors-vars" | "type-buttons" | "screenshots";
 
 const designTabs: { value: DesignTab; label: string }[] = [
-  { value: "colors", label: "色彩系统" },
-  { value: "typography", label: "字体排版" },
-  { value: "buttons", label: "按钮与组件" },
-  { value: "variables", label: "CSS 变量" },
+  { value: "colors-vars", label: "色彩与变量" },
+  { value: "type-buttons", label: "字体与按钮" },
   { value: "screenshots", label: "页面截图" },
 ];
 
@@ -236,7 +234,7 @@ export function DesignPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [copiedColor, setCopiedColor] = useState("");
-  const [activeTab, setActiveTab] = useState<DesignTab>("colors");
+  const [activeTab, setActiveTab] = useState<DesignTab>("colors-vars");
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [runMessage, setRunMessage] = useState("");
   const projectQuery = useQuery({ queryKey: projectQueryKeys.detail(id), queryFn: () => api.projects.get(id) });
@@ -328,10 +326,14 @@ export function DesignPage() {
         {designQuery.isLoading ? <div className="si-page-loading" role="status">正在加载设计规范…</div>
           : designQuery.isError ? <ApiErrorNotice label="设计规范加载失败。" error={designQuery.error} onRetry={() => void designQuery.refetch()} />
             : <div className="si-design-panel">
-              {activeTab === "colors" && <ColorRolesCard tokens={tokens} onCopy={(value) => void copyColor(value)} copied={copiedColor} />}
-              {activeTab === "typography" && <TypographyCard tokens={tokens} />}
-              {activeTab === "buttons" && <ButtonsCard tokens={tokens} />}
-              {activeTab === "variables" && <CssVariablesCard tokens={tokens} onCopy={(value) => void copyColor(value)} />}
+              {activeTab === "colors-vars" && <>
+                <ColorRolesCard tokens={tokens} onCopy={(value) => void copyColor(value)} copied={copiedColor} />
+                <CssVariablesCard tokens={tokens} onCopy={(value) => void copyColor(value)} />
+              </>}
+              {activeTab === "type-buttons" && <>
+                <TypographyCard tokens={tokens} />
+                <ButtonsCard tokens={tokens} />
+              </>}
               {activeTab === "screenshots" && <ScreenshotsCard screenshots={screenshots} onOpen={(path) => void openScreenshot(path)} />}
             </div>}
       </ProjectTabPanel>

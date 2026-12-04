@@ -2,6 +2,12 @@
   gap: var(--space-4);
 }
 
+.si-design-page > .si-tab-panel {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-section-gap);
+}
+
 .si-design-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -268,7 +274,13 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.si-design-button-properties > div,
+.si-design-button-properties > div {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
 .si-design-variable-list > div {
   display: grid;
   min-width: 0;
