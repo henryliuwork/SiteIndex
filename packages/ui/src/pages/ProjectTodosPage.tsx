@@ -4,7 +4,8 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { SEO_RULE_LABELS, type ListQuery, type PathKey, type ProjectTodo, type SaveTodoRulesInput, type Severity, type TodoManualHistoryEntry, type TodoManualStatus, type TodoRuleConfigItem, type TodoRuleModule, type UpdateTodoManualInput } from "@siteindex/shared";
 import { useParams, useSearchParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2, ClipboardList, Clock3, FileSearch, MinusCircle, Plus, Settings2, Trash2 } from "lucide-react";
-import { ApiErrorNotice, Button, Chip, DataTable, Drawer, EmptyState, FilterBar, formatDateTime, Input, Notice, PageFrame, PageHeader, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerFooter, DrawerSection, DrawerState, EmptyState, FilterBar, formatDateTime, InfoTooltip, Input, Notice, PageFrame, PageHeader, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, useToast } from "../components";
+import { TodoDetailDrawer } from "./project-todos/todo-detail-drawer";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
@@ -446,114 +447,55 @@ export function ProjectTodosPage() {
     />
     </ProjectTabPanel>
 
-    <Drawer
-      open={Boolean(selectedTodo)}
-      onOpenChange={(open) => { if (!open) setSelectedTodo(null); }}
-      title={selectedTodo?.finding.title ?? "待办详情"}
-      description={selectedTodo ? `${ruleDisplayName(selectedTodo.finding.rule_id, rulesById)} · ${selectedTodo.finding.subject.label ?? selectedTodo.finding.subject.key}` : undefined}
-      width="wide"
-    >
-      {selectedTodo && <div className="si-todo-detail">
-        <section className="si-todo-detail-summary">
-          <h3>状态与备注</h3>
-          <dl>
-            <div><dt>当前状态</dt><dd><StatusChip status={selectedTodo.state.status} /></dd></div>
-            <div><dt>规则来源</dt><dd>{ruleDisplayName(selectedTodo.finding.rule_id, rulesById)}</dd></div>
-            <div><dt>对象</dt><dd>{selectedTodo.finding.subject.label ?? selectedTodo.finding.subject.key} <span className="si-muted">({selectedTodo.finding.subject.kind})</span></dd></div>
-            <div><dt>首次发现</dt><dd>{formatDateTime(selectedTodo.finding.first_seen_at)}</dd></div>
-            <div><dt>最近发现</dt><dd>{formatDateTime(selectedTodo.finding.last_seen_at)}</dd></div>
-            <div><dt>备注</dt><dd>{selectedTodo.state.note?.trim() || <span className="si-muted">尚无备注</span>}</dd></div>
-          </dl>
-          {selectedTodo.finding.detail && <p>{selectedTodo.finding.detail}</p>}
-          {hasUpdateApi ? <div className="si-todo-edit-controls">
-            <div className="si-todo-edit-field">
-              <span>更新状态</span>
-              <div className="si-todo-edit-row">
-                <Select
-                  ariaLabel="更新待办状态"
-                  value={draftStatus}
-                  options={Object.entries(statusLabels).map(([value, label]) => ({ value, label }))}
-                  onValueChange={(value) => setDraftStatus(value as TodoManualStatus)}
-                  disabled={updateMutation.isPending}
-                />
-                <Button
-                  size="small"
-                  variant="primary"
-                  disabled={updateMutation.isPending || draftStatus === selectedTodo.state.status}
-                  onClick={saveStatus}
-                >{updateMutation.isPending ? "正在保存…" : "保存状态"}</Button>
-              </div>
-            </div>
-            <div className="si-todo-edit-field">
-              <label htmlFor="si-todo-note-edit">备注</label>
-              <textarea
-                id="si-todo-note-edit"
-                aria-label="编辑待办备注"
-                className="si-todo-note-input"
-                rows={4}
-                value={draftNote}
-                disabled={updateMutation.isPending}
-                onChange={(event) => setDraftNote(event.target.value)}
-                placeholder="补充处理说明；留空保存会清除备注"
-              />
-              <div className="si-todo-edit-actions">
-                <Button
-                  size="small"
-                  variant="primary"
-                  disabled={updateMutation.isPending || selectedTodo.state.note === (draftNote.trim() || null)}
-                  onClick={saveNote}
-                >{updateMutation.isPending ? "正在保存…" : "保存备注"}</Button>
-              </div>
-            </div>
-          </div> : <Notice tone="warn" title="待办编辑接口尚未接入">
-            当前运行环境可以读取待办，但还没有提供状态与备注保存方法；编辑内容未启用。
-          </Notice>}
-        </section>
-
-        <section className="si-todo-detail-sources">
-          <h3><FileSearch size={16} aria-hidden="true" />规则依据</h3>
-          <ul>
-            {selectedTodo.finding.sources.map((source, index) => <li key={`${source.path}-${source.record_key}-${index}`}>
-              <strong>{pathLabels[source.path] ?? source.path}</strong>
-              <code>{source.path}</code>
-              <span>记录：{source.record_key}</span>
-              <small>数据采集于 {formatDateTime(source.collected_at)}</small>
-            </li>)}
-          </ul>
-        </section>
-
-        <section className="si-todo-detail-history">
-          <h3><Clock3 size={16} aria-hidden="true" />操作记录</h3>
-          {!hasHistoryApi
-            ? <Notice tone="warn" title="操作记录接口尚未接入">当前运行环境可以显示待办状态，但没有提供历史查询方法。</Notice>
-            : historyQuery.isPending
-              ? <p className="si-todo-inline-status" role="status">正在读取操作记录…</p>
-              : historyQuery.isError
-                ? <ApiErrorNotice label="操作记录读取失败" error={historyQuery.error} onRetry={() => void historyQuery.refetch()} />
-                : historyQuery.data?.length
-                  ? <ol>{historyQuery.data.map((entry) => <li key={entry.event_id}>
-                    <span className="si-todo-history-icon">{historyIcon(entry)}</span>
-                    <div><strong>{historyLabel(entry)}</strong><small>{formatDateTime(entry.changed_at)}</small></div>
-                  </li>)}</ol>
-                  : <EmptyState icon={<MinusCircle size={20} />} title="暂无操作记录">状态或备注调整、规则重新命中后会显示在这里。</EmptyState>}
-        </section>
-      </div>}
-    </Drawer>
+    <TodoDetailDrawer
+      todo={selectedTodo}
+      onClose={() => setSelectedTodo(null)}
+      ruleName={selectedTodo ? ruleDisplayName(selectedTodo.finding.rule_id, rulesById) : ""}
+      draftStatus={draftStatus}
+      onDraftStatusChange={setDraftStatus}
+      draftNote={draftNote}
+      onDraftNoteChange={setDraftNote}
+      hasUpdateApi={hasUpdateApi}
+      isUpdating={updateMutation.isPending}
+      onSaveStatus={saveStatus}
+      onSaveNote={saveNote}
+      history={{
+        available: hasHistoryApi,
+        loading: historyQuery.isPending,
+        error: historyQuery.isError ? historyQuery.error : null,
+        entries: historyQuery.data,
+        onRetry: () => void historyQuery.refetch(),
+        renderLabel: historyLabel,
+        renderIcon: historyIcon,
+      }}
+    />
 
     <Drawer
       open={rulesDrawerOpen}
       onOpenChange={setRulesDrawerOpen}
-      title="待办检测规则配置"
-      description="按软件板块管理检测规则。内置规则支持关闭但不可删除；可按需新建自定义规则。"
+      title={
+        <>
+          <span>待办检测规则配置</span>
+          <InfoTooltip content="按软件板块管理检测规则。内置规则支持关闭但不可删除；可按需新建自定义规则。" label="待办检测规则配置说明" />
+        </>
+      }
       width="wide"
-      footer={<div className="si-todo-rules-footer">
-        <Button onClick={() => setRulesDrawerOpen(false)} disabled={saveRulesMutation.isPending}>取消</Button>
-        <Button variant="primary" disabled={saveRulesMutation.isPending} onClick={saveRulesConfig}>{saveRulesMutation.isPending ? "保存中…" : "保存规则配置"}</Button>
-      </div>}
+      hasUnsavedChanges={Boolean(
+        rulesDrawerOpen && (
+          newRuleName.trim().length > 0
+          || newRuleDescription.trim().length > 0
+          || JSON.stringify(rulesDraft) !== JSON.stringify(rulesQuery.data ?? [])
+        )
+      )}
+      footer={
+        <DrawerFooter>
+          <Button onClick={() => setRulesDrawerOpen(false)} disabled={saveRulesMutation.isPending}>取消</Button>
+          <Button variant="primary" disabled={saveRulesMutation.isPending} onClick={saveRulesConfig}>{saveRulesMutation.isPending ? "保存中…" : "保存规则配置"}</Button>
+        </DrawerFooter>
+      }
     >
       <div className="si-todo-rules-drawer">
-        <section className="si-todo-rules-create">
-          <h3>新建自定义规则</h3>
+        <DrawerSection title="新建自定义规则" className="si-todo-rules-create">
           <div className="si-todo-rules-create-grid">
             <Input aria-label="规则名称" value={newRuleName} onChange={(event) => setNewRuleName(event.target.value)} placeholder="规则名称（例如：每周检查新品首图）" />
             <Select
@@ -573,32 +515,39 @@ export function ProjectTodosPage() {
             <Input aria-label="规则说明" value={newRuleDescription} onChange={(event) => setNewRuleDescription(event.target.value)} placeholder="规则说明（选填）" />
             <Button disabled={!newRuleName.trim()} icon={<Plus size={14} />} onClick={addCustomRule}>添加规则</Button>
           </div>
-        </section>
+        </DrawerSection>
 
-        {rulesQuery.isLoading ? <p className="si-todo-inline-status" role="status">正在加载检测规则…</p> : rulesQuery.isError ? <ApiErrorNotice label="检测规则加载失败" error={rulesQuery.error} onRetry={() => void rulesQuery.refetch()} /> : moduleOrder.map((mod) => {
-          const group = rulesDraft.filter((rule) => rule.module === mod);
-          if (!group.length) return null;
-          return <section className="si-todo-rules-group" key={mod}>
-            <h4>{moduleLabels[mod]}<span>{group.filter((rule) => rule.enabled).length} / {group.length} 已启用</span></h4>
-            <ul>
-              {group.map((rule) => <li key={rule.id} className={rule.enabled ? undefined : "is-disabled"}>
-                <label className="si-todo-rule-toggle">
-                  <input type="checkbox" checked={rule.enabled} onChange={(event) => toggleRuleEnabled(rule.id, event.target.checked)} />
-                  <span className="si-todo-rule-info">
-                    <strong>{rule.name}</strong>
-                    {rule.description && <small>{rule.description}</small>}
-                    {rule.condition && <span className="si-todo-rule-condition">判断逻辑：{rule.condition}</span>}
-                  </span>
-                </label>
-                <div className="si-todo-rule-meta">
-                  <Chip tone={severityTones[rule.severity]}>{severityLabels[rule.severity]}</Chip>
-                  <Chip tone={rule.builtin ? "neutral" : "info"}>{rule.builtin ? "内置" : "自定义"}</Chip>
-                  {!rule.builtin && <Button size="small" variant="quiet" icon={<Trash2 size={14} />} aria-label={`删除规则 ${rule.name}`} onClick={() => removeCustomRule(rule.id)}>删除</Button>}
-                </div>
-              </li>)}
-            </ul>
-          </section>;
-        })}
+        <DrawerState
+          loading={rulesQuery.isLoading}
+          loadingLabel="正在加载检测规则…"
+          error={rulesQuery.isError ? rulesQuery.error : null}
+          errorLabel="检测规则加载失败"
+          onRetry={() => void rulesQuery.refetch()}
+        >
+          {moduleOrder.map((mod) => {
+            const group = rulesDraft.filter((rule) => rule.module === mod);
+            if (!group.length) return null;
+            return <DrawerSection className="si-todo-rules-group" key={mod} title={moduleLabels[mod]} meta={`${group.filter((rule) => rule.enabled).length} / ${group.length} 已启用`}>
+              <ul>
+                {group.map((rule) => <li key={rule.id} className={rule.enabled ? undefined : "is-disabled"}>
+                  <label className="si-todo-rule-toggle">
+                    <input type="checkbox" checked={rule.enabled} onChange={(event) => toggleRuleEnabled(rule.id, event.target.checked)} />
+                    <span className="si-todo-rule-info">
+                      <strong>{rule.name}</strong>
+                      {rule.description && <small>{rule.description}</small>}
+                      {rule.condition && <span className="si-todo-rule-condition">判断逻辑：{rule.condition}</span>}
+                    </span>
+                  </label>
+                  <div className="si-todo-rule-meta">
+                    <Chip tone={severityTones[rule.severity]}>{severityLabels[rule.severity]}</Chip>
+                    <Chip tone={rule.builtin ? "neutral" : "info"}>{rule.builtin ? "内置" : "自定义"}</Chip>
+                    {!rule.builtin && <Button size="small" variant="quiet" icon={<Trash2 size={14} />} aria-label={`删除规则 ${rule.name}`} onClick={() => removeCustomRule(rule.id)}>删除</Button>}
+                  </div>
+                </li>)}
+              </ul>
+            </DrawerSection>;
+          })}
+        </DrawerState>
       </div>
     </Drawer>
   </div></PageFrame>;

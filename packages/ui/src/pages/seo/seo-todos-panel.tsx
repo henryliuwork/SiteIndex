@@ -4,7 +4,8 @@ import type { ColumnDef } from "@tanstack/react-table";
 import type { ListQuery, ProjectTodo, Severity, TodoManualState, TodoManualStatus, UpdateTodoManualInput } from "@siteindex/shared";
 import { SEO_RULE_LABELS } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../../api";
-import { ApiErrorNotice, Button, Chip, DataTable, Drawer, EmptyState, FilterBar, SearchInput, Select, TableToolbar, formatDateTime, useToast } from "../../components";
+import { ApiErrorNotice, Chip, DataTable, EmptyState, FilterBar, SearchInput, Select, TableToolbar, formatDateTime, useToast } from "../../components";
+import { TodoDetailDrawer } from "../project-todos/todo-detail-drawer";
 
 type SeoTodoFilters = { status?: "active" | TodoManualStatus };
 const statusLabels: Record<TodoManualStatus, string> = { open: "待处理", in_progress: "处理中", pending_review: "待复核", done: "已完成", ignored: "已忽略" };
@@ -154,44 +155,27 @@ export function SeoTodosPanel({ id }: { id: string }) {
         right={<span className="si-table-result-count">显示 {rows.length} / {filtered.length} 条</span>}
       />}
     />
-    <Drawer
-      open={Boolean(selectedTodo)}
-      onOpenChange={(open) => { if (!open) setSelectedKey(null); }}
-      title={selectedTodo?.finding.title ?? "SEO 待办详情"}
-      description={selectedTodo ? `${seoRuleName(selectedTodo.finding.rule_id)} · ${statusLabels[selectedTodo.state.status]}` : undefined}
-    >
-      {selectedTodo && <div className="si-seo-scenario">
-        {selectedTodo.finding.detail && <p>{selectedTodo.finding.detail}</p>}
-        {hasUpdateApi && <section>
-          <h4>人工状态</h4>
-          <div className="si-seo-scenario-actions">
-            <Select
-              ariaLabel="修改待办状态"
-              value={draftStatus}
-              options={[
-                { value: "open", label: "待处理" },
-                { value: "pending_review", label: "待复核" },
-                { value: "done", label: "已完成" },
-                { value: "ignored", label: "已忽略" },
-              ]}
-              onValueChange={(value) => setDraftStatus(value as TodoManualStatus)}
-            />
-            <Button size="small" variant="primary" disabled={updateMutation.isPending || draftStatus === selectedTodo.state.status} onClick={() => updateMutation.mutate({ dedupe_key: selectedTodo.finding.dedupe_key, status: draftStatus })}>保存状态</Button>
-          </div>
-          <h4>备注</h4>
-          <textarea
-            aria-label="编辑 SEO 待办备注"
-            className="si-config-textarea"
-            rows={3}
-            value={draftNote}
-            onChange={(event) => setDraftNote(event.target.value)}
-            placeholder="补充处理说明"
-          />
-          <div className="si-seo-scenario-actions">
-            <Button size="small" variant="primary" disabled={updateMutation.isPending || (draftNote.trim() || null) === selectedTodo.state.note} onClick={() => updateMutation.mutate({ dedupe_key: selectedTodo.finding.dedupe_key, note: draftNote.trim() || null })}>保存备注</Button>
-          </div>
-        </section>}
-      </div>}
-    </Drawer>
+    <TodoDetailDrawer
+      todo={selectedTodo}
+      onClose={() => setSelectedKey(null)}
+      ruleName={selectedTodo ? seoRuleName(selectedTodo.finding.rule_id) : ""}
+      draftStatus={draftStatus}
+      onDraftStatusChange={setDraftStatus}
+      draftNote={draftNote}
+      onDraftNoteChange={setDraftNote}
+      hasUpdateApi={hasUpdateApi}
+      isUpdating={updateMutation.isPending}
+      onSaveStatus={() => selectedTodo && updateMutation.mutate({ dedupe_key: selectedTodo.finding.dedupe_key, status: draftStatus })}
+      onSaveNote={() => selectedTodo && updateMutation.mutate({ dedupe_key: selectedTodo.finding.dedupe_key, note: draftNote.trim() || null })}
+      statusOptions={[
+        { value: "open", label: "待处理" },
+        { value: "pending_review", label: "待复核" },
+        { value: "done", label: "已完成" },
+        { value: "ignored", label: "已忽略" },
+      ]}
+      statusSelectAriaLabel="修改待办状态"
+      noteTextareaAriaLabel="编辑 SEO 待办备注"
+      showSources={false}
+    />
   </>;
 }
