@@ -133,7 +133,7 @@ export function SideNav({ projects = [] }: SideNavProps) {
       <div className="si-nav-caption">项目</div>
       <div className="si-nav-projects">
         {projects.map((project) => (
-          <NavLink key={project.id} to={"/p/" + project.id} className={({ isActive }) => "si-nav-link si-nav-project-link" + (isActive || pathname === "/p/" + project.id || pathname.startsWith("/p/" + project.id + "/") ? " active" : "")} title={project.domain ? `${project.name} (${project.domain})` : project.name}>
+          <NavLink key={project.id} to={"/p/" + project.id} className={({ isActive }) => "si-nav-link si-nav-project-link" + (isActive || pathname === "/p/" + project.id || pathname.startsWith("/p/" + project.id + "/") ? " active" : "")} title={project.domain || project.name}>
             <ProjectFavicon domain={project.domain} name={project.name} state={project.state} />
             <span className="si-nav-project-copy">
               <strong className="si-nav-project-name">{project.name}</strong>
