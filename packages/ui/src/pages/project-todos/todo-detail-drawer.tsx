@@ -173,8 +173,8 @@ export function TodoDetailDrawer({
                 ariaLabel="规则依据列表"
                 items={todo.finding.sources.map((source, index) => ({
                   key: `${source.path}-${source.record_key}-${index}`,
-                  primary: <>{pathLabels[source.path] ?? source.path} · {source.record_key}</>,
-                  secondary: `${source.path} · 数据采集于 ${formatDateTime(source.collected_at)}`,
+                  primary: <strong>{pathLabels[source.path] ?? source.path}</strong>,
+                  secondary: <><span>{source.path}</span> · <span>记录：{source.record_key}</span> · <small>数据采集于 {formatDateTime(source.collected_at)}</small></>,
                 }))}
               />
             </DrawerSection>
