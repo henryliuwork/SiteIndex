@@ -171,3 +171,23 @@
   .si-run-history-steps li { grid-template-columns: 24px minmax(0,1fr); }
   .si-run-history-steps li > .si-chip { grid-column: 2; justify-self: start; }
 }
+
+.si-run-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-inline);
+}
+
+.si-agent-activity-outputs {
+  display: grid;
+  gap: var(--gap-inline);
+  margin-top: var(--gap-inline);
+}
+
+.si-agent-activity-output-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-inline);
+}

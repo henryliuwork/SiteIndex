@@ -336,3 +336,18 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.si-agent-code-block {
+  margin: 0;
+  padding: var(--pad-card);
+  border: 1px solid var(--color-line-soft);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-body);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

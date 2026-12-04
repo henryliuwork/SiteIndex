@@ -24,6 +24,7 @@ import { createUpdatesMock } from "./updates";
 import { createWorkspaceMock } from "./workspace";
 import { createGscMock } from "./gsc";
 import { createTodosMock } from "./todos";
+import { createAgentActivityMock } from "./agent-activity";
 
 export function createMockApi(options: { seoIssueStatus?: boolean; wordpressImageHostDemo?: boolean } = {}): SiteIndexApi {
   const seo = createSeoMock();
@@ -53,5 +54,6 @@ export function createMockApi(options: { seoIssueStatus?: boolean; wordpressImag
     shell: createShellMock(),
     gsc: createGscMock(),
     todos: createTodosMock(),
+    agentActivity: createAgentActivityMock(),
   }, { updates: createUpdatesMock(), workspace: workspace.api });
 }

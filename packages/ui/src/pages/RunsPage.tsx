@@ -4,7 +4,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { EXIT, type JobName, type JobProgress, type JobResult, type JobSchedule, type RunLog, type RunLogStep, type RunnerState, type ScheduleConfig, type ScheduleRuntimeStatus, type SchedulableJob, type Weekday } from "@siteindex/shared";
-import { Activity, CalendarClock, ClipboardCheck, FileText, Palette, Pencil, RefreshCw, Square } from "lucide-react";
+import { Activity, CalendarClock, Clipboard, ClipboardCheck, FileText, FolderOpen, Palette, Pencil, RefreshCw, Square } from "lucide-react";
 import { api, apiErrorMessage } from "../api";
 import { invalidateProjectDataQueries, invalidateProjectSummary, projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Chip, ConfirmDialog, formatDateTime, InfoTooltip, Notice, PageFrame, Popover, ProjectHeader, ProjectTabPanel, Segmented, useToast } from "../components";
@@ -97,6 +97,30 @@ function statusTone(status: RunLog["status"]): "ok" | "warn" | "danger" | "neutr
   return status === "ok" ? "ok" : status === "partial" ? "warn" : status === "failed" ? "danger" : "neutral";
 }
 
+function formatRunDiagnostic(run: RunLog, projectName: string): string {
+  const lines = [
+    `项目：${projectName}`,
+    `任务：${jobLabels[run.job] ?? run.job} (${run.run_id})`,
+    `状态：${statusLabel(run.status)}${run.exit_code != null ? ` (exit=${run.exit_code})` : ""}`,
+    `开始：${run.started_at}`,
+    `结束：${run.finished_at ?? "进行中"}`,
+    `设备：${run.device_name ?? "—"}`,
+  ];
+  if (run.errors?.length) {
+    lines.push("错误：", ...run.errors.map((err) => `- ${err}`));
+  }
+  return lines.join("\n");
+}
+
+function resolveOutputFolder(projectPath: string, relativeOutput: string): string {
+  const sep = projectPath.includes("\\") ? "\\" : "/";
+  const base = projectPath.replace(/[\\/]+$/, "");
+  const cleanRel = relativeOutput.replaceAll("\\", "/").replace(/^\/+/, "");
+  const slashIdx = cleanRel.lastIndexOf("/");
+  const relDir = slashIdx > 0 ? cleanRel.slice(0, slashIdx) : "";
+  return relDir ? `${base}${sep}${relDir.replaceAll("/", sep)}` : base;
+}
+
 function canForceRetry(run: RunLog): boolean {
   return run.job === "daily" && run.status === "failed" && run.exit_code === EXIT.GUARD_ABORTED;
 }
@@ -139,6 +163,12 @@ export function RunsPage() {
   const scheduleRuntimeQuery = useQuery({ queryKey: ["schedule-runtime"], queryFn: () => api.schedule.status ? api.schedule.status() : Promise.resolve(null) });
   const runnerQuery = useQuery({ queryKey: ["runner", id], queryFn: () => api.runner.get(id) });
   const historyQuery = useQuery({ queryKey: ["job-history", id], queryFn: () => api.jobs.history(id, 30) });
+  const hasAgentActivityApi = typeof api.agentActivity?.list === "function";
+  const agentActivityQuery = useQuery({
+    queryKey: ["agent-activity", id],
+    queryFn: () => api.agentActivity!.list(id, 30),
+    enabled: hasAgentActivityApi,
+  });
   const runningQuery = useQuery({ queryKey: ["running-job", id], queryFn: () => api.jobs.running(id), refetchInterval: 1500 });
   const [draft, setDraft] = useState<ScheduleConfig | null>(null);
   const [activeRun, setActiveRun] = useState<ActiveRun | null>(null);
@@ -333,7 +363,7 @@ export function RunsPage() {
     finally { setClaimingRunner(false); }
   };
 
-  const [activeTab, setActiveTab] = useState<"status" | "schedule" | "history">(() => focusedRunId ? "history" : "status");
+  const [activeTab, setActiveTab] = useState<"status" | "schedule" | "history" | "agent">(() => focusedRunId ? "history" : "status");
   useEffect(() => { if (focusedRunId) setActiveTab("history"); }, [focusedRunId]);
 
   if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在加载项目信息…</div>;
@@ -350,7 +380,12 @@ export function RunsPage() {
       <div className="si-runs-tabs">
         <Segmented
           value={activeTab}
-          options={[{ value: "status", label: "任务状态" }, { value: "schedule", label: "定时计划" }, { value: "history", label: "任务历史" }]}
+          options={[
+            { value: "status", label: "任务状态" },
+            { value: "schedule", label: "定时计划" },
+            { value: "history", label: "任务历史" },
+            { value: "agent", label: "Agent 活动" },
+          ]}
           onChange={setActiveTab}
           ariaLabel="抓取任务板块"
         />
@@ -422,10 +457,79 @@ export function RunsPage() {
               {feedDroppedSummary(run) && <div className="si-run-history-context"><span>{feedDroppedSummary(run)?.detail}</span></div>}
               {run.steps?.length ? <ol className="si-run-history-steps">{run.steps.map((step, index) => <li key={`${step.key}-${index}`} className={`is-${step.status}`}><span className="si-run-step-number">{index + 1}</span><div><strong>{stepLabel(step.key, index)}</strong>{step.message && <p>{step.message}</p>}</div><Chip tone={stepStatusTone(step.status)}>{stepStatusLabel(step.status)}</Chip></li>)}</ol> : <p className="si-run-history-empty">这条记录没有返回分步结果。</p>}
               {run.errors?.length ? <div className="si-run-history-errors"><strong>失败原因</strong>{run.errors.map((error, index) => <p key={index}>{error}</p>)}</div> : null}
-              {canForceRetry(run) && <Button size="small" disabled={Boolean(activeRun) || startingJob} onClick={() => setForceRetryTarget({ projectId: id, runId: run.run_id })}>强制重试</Button>}
+              <div className="si-run-history-actions">
+                {canForceRetry(run) && <Button size="small" disabled={Boolean(activeRun) || startingJob} onClick={() => setForceRetryTarget({ projectId: id, runId: run.run_id })}>强制重试</Button>}
+                {(run.status === "failed" || run.status === "partial") && (
+                  <Button
+                    size="small"
+                    icon={<Clipboard size={13} />}
+                    onClick={() => {
+                      void api.shell.copyText(formatRunDiagnostic(run, project.name))
+                        .then(() => toast.success("已复制运行诊断信息。"))
+                        .catch((cause) => toast.error(apiErrorMessage(cause, "复制诊断信息失败。")));
+                    }}
+                  >
+                    复制诊断
+                  </Button>
+                )}
+              </div>
             </div>
           </details>)}
         </div> : <div className="si-run-history-empty-state"><strong>还没有运行记录</strong><span>手动执行或等待定时任务后，记录会显示在这里。</span></div>}
+      </section>}
+
+      {activeTab === "agent" && <section className="si-runs-block si-runs-agent-activity">
+        <div className="si-runs-block-heading">
+          <div><h2>Agent 活动</h2></div>
+          {hasAgentActivityApi && <Button size="small" onClick={() => void agentActivityQuery.refetch()}>刷新</Button>}
+        </div>
+        {!hasAgentActivityApi ? (
+          <div className="si-run-history-empty-state">
+            <strong>当前运行环境未启用 Agent 活动读取</strong>
+            <span>通过 CLI 运行 <code>siteindex agent log</code> 上报的记录将在桌面端接入后显示。</span>
+          </div>
+        ) : agentActivityQuery.isLoading ? (
+          <div className="si-query-loading" role="status">正在加载 Agent 活动…</div>
+        ) : agentActivityQuery.isError ? (
+          <ApiErrorNotice label="Agent 活动加载失败。" error={agentActivityQuery.error} onRetry={() => void agentActivityQuery.refetch()} />
+        ) : (agentActivityQuery.data?.length ?? 0) > 0 ? (
+          <div className="si-run-history-list">
+            {(agentActivityQuery.data ?? []).map((entry) => (
+              <article className="si-schedule-row" key={entry.id} data-testid={`agent-activity-${entry.id}`}>
+                <div className="si-schedule-row-title">
+                  <strong>{entry.task}</strong>
+                  <small>{entry.agent} · {formatDateTime(entry.recorded_at)}</small>
+                  {entry.outputs.length > 0 && (
+                    <div className="si-agent-activity-outputs">
+                      {entry.outputs.map((relPath) => (
+                        <div key={relPath} className="si-agent-activity-output-row">
+                          <code>{relPath}</code>
+                          <Button
+                            size="small"
+                            icon={<FolderOpen size={13} />}
+                            onClick={() => {
+                              const folder = resolveOutputFolder(project.path, relPath);
+                              void api.shell.openPath(folder)
+                                .then(() => toast.success("已打开产出所在文件夹。"))
+                                .catch((cause) => toast.error(apiErrorMessage(cause, "打开文件夹失败。")));
+                            }}
+                          >
+                            打开所在文件夹
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <div className="si-run-history-empty-state">
+            <strong>尚无 Agent 活动记录</strong>
+            <span>当外部 Agent 执行 <code>siteindex agent log</code> 上报任务与产出路径后，记录会显示在这里。</span>
+          </div>
+        )}
       </section>}
       </ProjectTabPanel>
 
