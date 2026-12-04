@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PENDING_HANDLERS, SEO_RULE_LABELS, type SeoIssue, type SiteIndexApi } from "@siteindex/shared";
 import { api, isMockApi } from "../../../api";
-import { ApiErrorNotice, Button, Chip, EmptyState, formatDateTime, Segmented } from "../../../components";
+import { ApiErrorNotice, Button, Chip, DrawerList, DrawerSection, DrawerState, EmptyState, formatDateTime, Segmented } from "../../../components";
 import "./scenario-sections.css";
 
 type ScenarioTab = "index" | "indexHistory" | "issues" | "links";
@@ -79,14 +79,34 @@ function IssueRow({ issue, actions }: { issue: SeoIssue; actions: SeoDrawerIssue
 function LinkContext({ id, url }: { id: string; url: string }) {
   const query = useQuery({ queryKey: ["seo", "internalLinkContext", id, url], queryFn: () => api.seo.internalLinkContext!(id, url) });
   const context = query.data?.data;
-  return <QueryState loading={query.isLoading} error={query.error} data={context} onRetry={() => void query.refetch()} empty="没有可用的内链上下文。">
+  return <DrawerState loading={query.isLoading} error={query.error} empty={!query.isLoading && !query.error && !context} onRetry={() => void query.refetch()} emptyTitle="暂无内链上下文" emptyDescription="没有可用的内链上下文。">
     {context && <div className="si-seo-scenario">
-      <section><h4>入链 {context.incoming_links.length} 条</h4>{context.incoming_links.length ? <ul className="si-seo-scenario-list">{context.incoming_links.map(({ link, source_page }, index) =>
-        <li key={`${link.from}:${index}`}><strong>{source_page?.title || link.from}</strong><span className="si-seo-scenario-url">{link.from}</span><small>锚文本：{link.anchor || "（空）"}</small></li>)}</ul> : <EmptyState>没有入链。</EmptyState>}</section>
-      <section><h4>出链 {context.outgoing_links.length} 条</h4>{context.outgoing_links.length ? <ul className="si-seo-scenario-list">{context.outgoing_links.map(({ link, target_page }, index) =>
-        <li key={`${link.to}:${index}`}><strong>{target_page?.title || link.to}</strong><span className="si-seo-scenario-url">{link.to}</span><small>锚文本：{link.anchor || "（空）"}</small></li>)}</ul> : <EmptyState>没有出链。</EmptyState>}</section>
+      <DrawerSection title={`入链 ${context.incoming_links.length} 条`}>
+        <DrawerState empty={context.incoming_links.length === 0} emptyTitle="没有入链">
+          <DrawerList
+            ariaLabel="入链列表"
+            items={context.incoming_links.map(({ link, source_page }, index) => ({
+              key: `${link.from}:${index}`,
+              primary: source_page?.title || link.from,
+              secondary: `${link.from} · 锚文本：${link.anchor || "（空）"}`,
+            }))}
+          />
+        </DrawerState>
+      </DrawerSection>
+      <DrawerSection title={`出链 ${context.outgoing_links.length} 条`}>
+        <DrawerState empty={context.outgoing_links.length === 0} emptyTitle="没有出链">
+          <DrawerList
+            ariaLabel="出链列表"
+            items={context.outgoing_links.map(({ link, target_page }, index) => ({
+              key: `${link.to}:${index}`,
+              primary: target_page?.title || link.to,
+              secondary: `${link.to} · 锚文本：${link.anchor || "（空）"}`,
+            }))}
+          />
+        </DrawerState>
+      </DrawerSection>
     </div>}
-  </QueryState>;
+  </DrawerState>;
 }
 
 function indexStatusText(value: boolean | null | undefined): string {

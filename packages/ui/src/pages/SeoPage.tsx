@@ -11,7 +11,7 @@ import type {
 } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
 import { projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, DataTable, Drawer, EmptyState, FilterBar, InfoTooltip, KpiCard, LengthBadge, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, formatDateTime, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerList, DrawerSection, DrawerState, EmptyState, FilterBar, InfoTooltip, KpiCard, LengthBadge, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, formatDateTime, useToast } from "../components";
 import { SeoFilterChip, SeoMultiFilter, SeoSingleFilter } from "./seo/filters";
 import { SeoScenarioSections } from "./seo/drawer/scenario-sections";
 import { SeoPageTable } from "./seo/page-table";
@@ -566,28 +566,61 @@ export function SeoPage() {
     </ProjectTabPanel>
     <Drawer open={Boolean(selectedUrl)} onOpenChange={(open) => { if (!open) { setSelectedUrl(null); setSelectedLink(null); } }} title={detailQuery.data?.title || (selectedUrl ? displayPath(selectedUrl) : "页面详情")}>
       {selectedUrl && <SeoScenarioSections key={selectedUrl} id={id} url={selectedUrl} issueActions={issueActionHandlers} onCheckIndex={() => void checkSingleIndex(selectedUrl)} overview={<>
-        {selectedLink && <div className="si-seo-selected-link"><strong>内链关系</strong><span>来源：{displayPath(selectedLink.from)}</span><span>锚文本：{selectedLink.anchor || "（空锚文本）"}</span><span>目标类型：{pageTypeLabels[selectedLink.to_type]}</span>{selectedLink.nofollow && <Chip tone="warn">nofollow</Chip>}</div>}
-        {detailQuery.isLoading ? <div className="si-query-loading" role="status">正在加载页面详情…</div> : detailQuery.isError ? <ApiErrorNotice label="页面详情加载失败。" error={detailQuery.error} onRetry={() => void detailQuery.refetch()} /> : detailQuery.data ? <SeoDetail
-          page={detailQuery.data} titleRange={titleRange} descriptionRange={descriptionRange}
-          onOpen={() => void openPage(detailQuery.data!.url)} onCheckIndex={() => void checkSingleIndex(detailQuery.data!.url)}
-        /> : <EmptyState>没有找到该页面的 SEO 数据。</EmptyState>}
+        {selectedLink && <DrawerSection title="内链关系"><div className="si-seo-selected-link"><span>来源：{displayPath(selectedLink.from)}</span><span>锚文本：{selectedLink.anchor || "（空锚文本）"}</span><span>目标类型：{pageTypeLabels[selectedLink.to_type]}</span>{selectedLink.nofollow && <Chip tone="warn">nofollow</Chip>}</div></DrawerSection>}
+        <DrawerState
+          loading={detailQuery.isLoading}
+          loadingLabel="正在加载页面详情…"
+          error={detailQuery.isError ? detailQuery.error : null}
+          errorLabel="页面详情加载失败。"
+          onRetry={() => void detailQuery.refetch()}
+          empty={!detailQuery.isLoading && !detailQuery.isError && !detailQuery.data}
+          emptyTitle="暂无页面 SEO 数据"
+          emptyDescription="没有找到该页面的 SEO 数据。"
+        >
+          {detailQuery.data && <SeoDetail
+            page={detailQuery.data} titleRange={titleRange} descriptionRange={descriptionRange}
+            onOpen={() => void openPage(detailQuery.data!.url)} onCheckIndex={() => void checkSingleIndex(detailQuery.data!.url)}
+          />}
+        </DrawerState>
       </>} />}
     </Drawer>
-    <Drawer open={ruleSettingsOpen} onOpenChange={setRuleSettingsOpen} title="SEO 规则设置" description="查看规则说明与待处理数量，并设置全站规则忽略。">
+    <Drawer
+      open={ruleSettingsOpen}
+      onOpenChange={setRuleSettingsOpen}
+      title={
+        <>
+          <span>SEO 规则设置</span>
+          <InfoTooltip content="查看规则说明与待处理数量，并设置全站规则忽略。" label="SEO 规则设置说明" />
+        </>
+      }
+    >
       {!getRuleSettings ? <Notice tone="warn" title="当前环境暂不支持规则设置">当前桌面版本尚未接入 seo.getRuleSettings，请更新后重试。</Notice>
-        : ruleSettingsQuery.isLoading ? <div className="si-query-loading" role="status">正在加载 SEO 规则…</div>
-          : ruleSettingsQuery.isError ? <ApiErrorNotice label="SEO 规则加载失败。" error={ruleSettingsQuery.error} onRetry={() => void ruleSettingsQuery.refetch()} />
-            : ruleSettingsQuery.data?.length ? <div className="si-seo-rule-settings">
-              {ruleSettingsQuery.data.map((setting) => <section key={setting.rule} className="si-seo-rule-setting">
-                <div className="si-seo-rule-setting-heading"><div><strong>{setting.name}</strong><Chip tone={severityTones[setting.severity]}>{severityLabels[setting.severity]}</Chip></div><span>待处理 {setting.pending_count} 条</span></div>
-                <p>{setting.description}</p>
+        : <DrawerState
+          loading={ruleSettingsQuery.isLoading}
+          loadingLabel="正在加载 SEO 规则…"
+          error={ruleSettingsQuery.isError ? ruleSettingsQuery.error : null}
+          errorLabel="SEO 规则加载失败。"
+          onRetry={() => void ruleSettingsQuery.refetch()}
+          empty={!ruleSettingsQuery.isLoading && !ruleSettingsQuery.isError && !ruleSettingsQuery.data?.length}
+          emptyTitle="没有 SEO 规则"
+          emptyDescription="当前环境没有返回规则设置。"
+        >
+          {ruleSettingsQuery.data && ruleSettingsQuery.data.length > 0 && <DrawerList
+            ariaLabel="SEO 规则列表"
+            items={ruleSettingsQuery.data.map((setting) => ({
+              key: setting.rule,
+              primary: <div className="si-seo-rule-setting-heading"><div><strong>{setting.name}</strong><Chip tone={severityTones[setting.severity]}>{severityLabels[setting.severity]}</Chip></div><span>待处理 {setting.pending_count} 条</span></div>,
+              secondary: <>
+                <div>{setting.description}</div>
                 {setting.ignored_urls.length > 0 && <div className="si-seo-rule-setting-urls">
                   <strong>按页面忽略（{setting.ignored_urls.length}）</strong>
-                  <ul>{setting.ignored_urls.map((url) => <li key={url}><code title={url}>{displayPath(url)}</code></li>)}</ul>
+                  <span>{setting.ignored_urls.map((url) => displayPath(url)).join("、")}</span>
                 </div>}
-                {setRuleIgnored && <Button size="small" variant={setting.ignored ? "quiet" : "secondary"} onClick={() => void ignoreIssueRule(setting.rule, !setting.ignored)}>{setting.ignored ? "恢复此规则" : "忽略此规则"}</Button>}
-              </section>)}
-            </div> : <EmptyState title="没有 SEO 规则">当前环境没有返回规则设置。</EmptyState>}
+              </>,
+              trailing: setRuleIgnored ? <Button size="small" variant={setting.ignored ? "quiet" : "secondary"} onClick={() => void ignoreIssueRule(setting.rule, !setting.ignored)}>{setting.ignored ? "恢复此规则" : "忽略此规则"}</Button> : undefined,
+            }))}
+          />}
+        </DrawerState>}
     </Drawer>
     </div>
   </PageFrame>;

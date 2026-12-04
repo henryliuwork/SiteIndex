@@ -16,10 +16,6 @@ export interface DrawerInspectResult {
  */
 export const UNMIGRATED_DRAWERS = new Set<string>([
   "products-trend",
-  "todos-detail",
-  "todos-rules",
-  "seo-detail",
-  "seo-rules",
 ]);
 
 const OBJECT_IDENTITY_PATTERNS: readonly RegExp[] = [
