@@ -12,8 +12,9 @@ import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerK
 import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
 import { formatInventoryDetailDuration, formatInventoryTableDuration, InventoryHistoryCell, InventoryRateCell } from "./inventory/table-cells";
 import { hasFeedlessProductCollection } from "./project-settings-config/product-source";
-import { CategoryPanel, requestInventorySummary, stockNames, TrendChart } from "./products/inventory-widgets";
+import { requestInventorySummary, stockNames } from "./products/inventory-widgets";
 import { SkuGroupingRuleDrawer } from "./products/sku-grouping-drawer";
+import { InventoryTrendDrawer } from "./products/trend-drawer";
 import { formatInStockVariants, formatProductPrice, matchesFilteredStockRows, matchesProductManagementSearch, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus, type ProductManagementRow } from "./products/merged-rows";
 import { ProductScenarioSection } from "./products/drawer/scenario-sections";
 
@@ -864,12 +865,24 @@ export function ProductsPage() {
       helpText="预览由 Core 计算，不代表父 SKU 的库存或在线率。"
       onOpenSettings={openGroupingSettings}
     />
-    <Drawer open={trendDrawerOpen} onOpenChange={setTrendDrawerOpen} title="库存趋势与分类在线率" description="趋势使用 Core 返回的真实业务日期；单日数据保留单点，不补造历史。" width="wide">
-      {summaryQuery.isLoading ? <div className="si-query-loading" role="status">正在加载库存概览…</div> : summaryQuery.isError || !summary ? <ApiErrorNotice label="库存概览加载失败。" error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : <div className="si-inventory-overview-grid">
-        <TrendChart summary={summary} range={historyRange} onRangeChange={setHistoryRange} selectedCategories={selectedTrendCategories} onSelectedCategoriesChange={(categories) => setTrendSelection({ projectId: id, categories })} />
-        <CategoryPanel summary={summary} project={project} watchedCategories={watchedCategories} showDefaultCategories={displayDefaultCategories} onShowDefaultCategories={setShowDefaultCategories} expanded={categoriesExpanded} onToggleExpanded={() => setCategoriesExpanded((value) => !value)} onManage={openCategorySettings} onSelectCategory={(category) => { onFilter("category", category); setTrendDrawerOpen(false); }} />
-      </div>}
-    </Drawer>
+    <InventoryTrendDrawer
+      open={trendDrawerOpen}
+      onOpenChange={setTrendDrawerOpen}
+      summary={summary}
+      loading={summaryQuery.isLoading}
+      error={summaryQuery.isError ? summaryQuery.error : null}
+      onRetry={() => void summaryQuery.refetch()}
+      project={project}
+      range={historyRange}
+      onRangeChange={setHistoryRange}
+      selectedCategories={selectedTrendCategories}
+      onSelectedCategoriesChange={(categories) => setTrendSelection({ projectId: id, categories })}
+      watchedCategories={watchedCategories}
+      showDefaultCategories={displayDefaultCategories}
+      onShowDefaultCategories={setShowDefaultCategories}
+      onManage={openCategorySettings}
+      onSelectCategory={(category) => { onFilter("category", category); setTrendDrawerOpen(false); }}
+    />
     <Drawer open={reportOpen} onOpenChange={setReportOpen} title="今日日报">
       <DrawerState
         loading={reportLoading}
