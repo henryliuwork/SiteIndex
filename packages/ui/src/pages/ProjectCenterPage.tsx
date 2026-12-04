@@ -8,7 +8,7 @@ import { Link, useNavigate } from "react-router-dom";
 import type { CreateWorkspaceOnlyInput, Kpi, ListQuery, ProjectSummary, RunLog, SeoIssue, WorkspaceCreateInput } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, EmptyState, formatDateTime, InfoTooltip, Input, InputWithAction, KpiCard, Notice, PageFrame, PageHeader, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerKeyValueList, DrawerList, DrawerSection, DrawerState, EmptyState, formatDateTime, InfoTooltip, Input, InputWithAction, KpiCard, Notice, PageFrame, PageHeader, useToast } from "../components";
 import { feedConfigurationStatus, projectWarningAction } from "./project-center/feed-action";
 import { WorkspaceImportCheckDialog } from "./project-center/workspace-import-dialog";
 import { workspaceDirectoryTree, workspacePathJoin } from "./new-project/workspace-preview";
@@ -72,16 +72,31 @@ type ProjectRunLog = RunLog & {
 };
 
 function RunDetail({ run }: { run: ProjectRunLog }) {
+  const statusText = run.status === "ok" ? "成功" : run.status === "partial" ? "部分完成" : run.status === "failed" ? "失败" : "已跳过";
   return (
-    <dl className="si-detail-list">
-      <div><dt>项目</dt><dd>{run.project_name}</dd></div>
-      <div><dt>任务</dt><dd>{jobNames[run.job] ?? run.job}</dd></div>
-      <div><dt>开始时间</dt><dd>{formatDateTime(run.started_at)}</dd></div>
-      <div><dt>结束时间</dt><dd>{run.finished_at ? formatDateTime(run.finished_at) : "仍在运行"}</dd></div>
-      <div><dt>执行设备</dt><dd>{run.device_name ?? "本机"}</dd></div>
-      <div><dt>结果</dt><dd>{run.status === "ok" ? "成功" : run.status === "partial" ? "部分完成" : run.status === "failed" ? "失败" : "已跳过"}</dd></div>
-      {run.errors?.map((error, index) => <div key={index}><dt>错误</dt><dd>{error}</dd></div>)}
-    </dl>
+    <div className="si-drawer-stack">
+      <DrawerSection title="运行信息">
+        <DrawerKeyValueList items={[
+          { label: "项目", value: run.project_name },
+          { label: "任务", value: jobNames[run.job] ?? run.job },
+          { label: "开始时间", value: formatDateTime(run.started_at) },
+          { label: "结束时间", value: run.finished_at ? formatDateTime(run.finished_at) : "仍在运行" },
+          { label: "执行设备", value: run.device_name ?? "本机" },
+          { label: "结果", value: statusText },
+        ]} />
+      </DrawerSection>
+      {run.errors && run.errors.length > 0 && (
+        <DrawerSection title="错误记录" meta={`${run.errors.length} 条`}>
+          <DrawerList
+            ariaLabel="运行错误列表"
+            items={run.errors.map((error, index) => ({
+              key: `${index}-${error.slice(0, 24)}`,
+              primary: error,
+            }))}
+          />
+        </DrawerSection>
+      )}
+    </div>
   );
 }
 
@@ -401,7 +416,7 @@ function CenterStatus({ status }: { status: ProjectSummary["sync"]["state"] }) {
   return <Chip tone={tone}>{status === "ok" ? "成功" : status === "failed" ? "失败" : status === "partial" ? "提醒" : status === "running" ? "运行中" : "待配置"}</Chip>;
 }
 
-function AttentionIssueRow({ project, issue }: { project: ProjectSummary; issue: SeoIssue }) {
+function AttentionIssueTrailing({ project, issue }: { project: ProjectSummary; issue: SeoIssue }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const statusMutation = useMutation({
@@ -422,14 +437,14 @@ function AttentionIssueRow({ project, issue }: { project: ProjectSummary; issue:
   });
   const canSetStatus = typeof api.seo.setIssueStatus === "function" && project.storage_location !== "known_cloud_sync";
 
-  return <li>
-    <div className="si-center-attention-copy"><span>{issue.detail}</span><small>{issue.last_seen}</small></div>
-    {canSetStatus && <div className="si-center-attention-actions">
+  if (!canSetStatus) return null;
+  return (
+    <div className="si-center-attention-actions">
       <Button size="small" disabled={statusMutation.isPending} onClick={() => statusMutation.mutate("fixed")}>已处理</Button>
       <Button size="small" disabled={statusMutation.isPending} onClick={() => statusMutation.mutate("ignored")}>忽略</Button>
-    </div>}
-    {statusMutation.isError && <small className="si-center-attention-action-error" role="alert">{apiErrorMessage(statusMutation.error, "更新提醒状态失败，请重试。")}</small>}
-  </li>;
+      {statusMutation.isError && <small className="si-center-attention-action-error" role="alert">{apiErrorMessage(statusMutation.error, "更新提醒状态失败，请重试。")}</small>}
+    </div>
+  );
 }
 
 function AttentionDetails({ project }: { project: ProjectSummary }) {
@@ -443,27 +458,48 @@ function AttentionDetails({ project }: { project: ProjectSummary }) {
     }),
   });
   const issues = issuesQuery.data?.rows ?? [];
-  return <article className="si-center-attention-item" key={project.id}>
-    <div className="si-center-attention-project">
-      <strong>{project.name}</strong>
-      <Chip tone="warn">{project.attention} 条待处理</Chip>
-    </div>
-    {project.storage_location === "known_cloud_sync" && <p className="si-center-attention-readonly" role="note">已识别为第三方同步目录；提醒仅可查看。</p>}
-    {issuesQuery.isLoading ? <p className="si-muted" role="status">正在读取最近提醒…</p>
-      : issuesQuery.isError ? <ApiErrorNotice className="si-center-attention-error" label="提醒加载失败。" error={issuesQuery.error} onRetry={() => void issuesQuery.refetch()} />
-      : issues.length > 0 ? <ul>{issues.map((issue) => <AttentionIssueRow key={project.id + ":" + issue.url + ":" + issue.rule} project={project} issue={issue} />)}</ul>
-      : <p className="si-muted" role="status">暂无可展示的待处理提醒。</p>}
-    <Link className="si-button si-button-small" to={"/p/" + project.id + "/seo?status=open"}>{project.storage_location === "known_cloud_sync" ? "查看问题" : "去处理"}</Link>
-  </article>;
+  return (
+    <DrawerSection
+      title={project.name}
+      meta={<Chip tone="warn">{project.attention} 条待处理</Chip>}
+      actions={<Link className="si-button si-button-small" to={"/p/" + project.id + "/seo?status=open"}>{project.storage_location === "known_cloud_sync" ? "查看问题" : "去处理"}</Link>}
+    >
+      {project.storage_location === "known_cloud_sync" && <p className="si-center-attention-readonly" role="note">已识别为第三方同步目录；提醒仅可查看。</p>}
+      <DrawerState
+        loading={issuesQuery.isLoading}
+        loadingLabel="正在读取最近提醒…"
+        error={issuesQuery.isError ? issuesQuery.error : null}
+        errorLabel="提醒加载失败。"
+        onRetry={() => void issuesQuery.refetch()}
+        empty={!issuesQuery.isLoading && !issuesQuery.isError && issues.length === 0}
+        emptyTitle="暂无可展示的待处理提醒"
+      >
+        <DrawerList
+          ariaLabel={`${project.name} 待处理提醒`}
+          items={issues.map((issue) => ({
+            key: `${project.id}:${issue.url}:${issue.rule}`,
+            primary: issue.detail,
+            secondary: issue.last_seen,
+            trailing: <AttentionIssueTrailing project={project} issue={issue} />,
+          }))}
+        />
+      </DrawerState>
+    </DrawerSection>
+  );
 }
 
 function AttentionList({ projects }: { projects: ProjectSummary[] }) {
   const pendingProjects = projects.filter((project) => project.attention > 0);
-  return <section id="si-center-attention-panel" className="si-center-attention-panel" aria-label="待处理提醒列表">
-    {pendingProjects.length === 0 ? <p role="status">当前没有待处理提醒。</p> : pendingProjects.map((project) => {
-      return <AttentionDetails project={project} key={project.id} />;
-    })}
-  </section>;
+  return (
+    <section id="si-center-attention-panel" className="si-center-attention-panel" aria-label="待处理提醒列表">
+      <DrawerState
+        empty={pendingProjects.length === 0}
+        emptyTitle="当前没有待处理提醒"
+      >
+        {pendingProjects.map((project) => <AttentionDetails project={project} key={project.id} />)}
+      </DrawerState>
+    </section>
+  );
 }
 
 export function ProjectCenterPage() {

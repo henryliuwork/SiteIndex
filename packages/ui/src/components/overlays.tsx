@@ -1,50 +1,100 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { Button } from "./primitives";
+import { ConfirmDialog } from "./primitives";
 
-export function Drawer({ open, onOpenChange, title, description, children, footer, width = "standard", className = "" }: {
+export function Drawer({
+  open,
+  onOpenChange,
+  title,
+  description,
+  toolbar,
+  children,
+  footer,
+  width = "standard",
+  className = "",
+  hasUnsavedChanges = false,
+  unsavedTitle = "放弃未保存的修改？",
+  unsavedDescription = "当前抽屉中有未保存的内容，关闭后将丢失这些修改。",
+}: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: ReactNode;
   description?: ReactNode;
+  toolbar?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   width?: "standard" | "wide";
   className?: string;
+  hasUnsavedChanges?: boolean;
+  unsavedTitle?: string;
+  unsavedDescription?: string;
 }) {
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const descriptionId = useId();
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) setConfirmDiscardOpen(false);
+  }, [open]);
+
+  const handleOpenChange = useCallback((nextOpen: boolean) => {
+    if (!nextOpen && hasUnsavedChanges) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    onOpenChange(nextOpen);
+  }, [hasUnsavedChanges, onOpenChange]);
+
+  const confirmDiscard = useCallback(() => {
+    setConfirmDiscardOpen(false);
+    onOpenChange(false);
+  }, [onOpenChange]);
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="si-drawer-overlay" />
-        <Dialog.Content
-          aria-describedby={description ? descriptionId : undefined}
-          className={"si-drawer si-drawer-" + width + (className ? " " + className : "")}
-          onOpenAutoFocus={() => {
-            returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-          }}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            const target = returnFocusRef.current;
-            returnFocusRef.current = null;
-            if (target?.isConnected) target.focus();
-          }}
-        >
-          <div className="si-drawer-heading">
-            <div className="si-drawer-heading-copy">
-              <Dialog.Title className="si-drawer-title">{title}</Dialog.Title>
-              {description && <Dialog.Description id={descriptionId} className="si-drawer-description">{description}</Dialog.Description>}
+    <>
+      <Dialog.Root open={open} onOpenChange={handleOpenChange}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="si-drawer-overlay" />
+          <Dialog.Content
+            aria-describedby={description ? descriptionId : undefined}
+            className={"si-drawer si-drawer-" + width + (className ? " " + className : "")}
+            onOpenAutoFocus={() => {
+              returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              const target = returnFocusRef.current;
+              returnFocusRef.current = null;
+              if (target?.isConnected) target.focus();
+            }}
+          >
+            <div className="si-drawer-heading">
+              <div className="si-drawer-heading-copy">
+                <Dialog.Title className="si-drawer-title" title={typeof title === "string" ? title : undefined}>{title}</Dialog.Title>
+                {description && <Dialog.Description id={descriptionId} className="si-drawer-description">{description}</Dialog.Description>}
+              </div>
+              <Dialog.Close asChild><button className="si-drawer-close" type="button" aria-label="关闭抽屉" title="关闭抽屉"><X size={16} aria-hidden="true" /></button></Dialog.Close>
             </div>
-            <Dialog.Close asChild><button className="si-drawer-close" type="button" aria-label="关闭抽屉" title="关闭抽屉"><X size={16} aria-hidden="true" /></button></Dialog.Close>
-          </div>
-          <div className="si-drawer-content">{children}</div>
-          {footer && <div className="si-drawer-footer">{footer}</div>}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+            {toolbar && <div className="si-drawer-toolbar">{toolbar}</div>}
+            <div className="si-drawer-content">{children}</div>
+            {footer && <div className="si-drawer-footer">{footer}</div>}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+      {hasUnsavedChanges && (
+        <ConfirmDialog
+          open={confirmDiscardOpen}
+          onOpenChange={setConfirmDiscardOpen}
+          title={unsavedTitle}
+          description={unsavedDescription}
+          confirmLabel="放弃修改"
+          cancelLabel="继续编辑"
+          tone="danger"
+          onConfirm={confirmDiscard}
+        />
+      )}
+    </>
   );
 }
 

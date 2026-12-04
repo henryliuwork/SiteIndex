@@ -12,6 +12,7 @@ import { classifyDataSurface, classifyPageSurface, getVerticalScrollDelta, waitF
 import { isDataTableRoute, routeCaseUrl } from "./routes";
 import { checkSectionPageMetrics, SECTION_PAGE_NAMES, type SectionPageBaseline, type SectionPageMetrics } from "./section-page-policy";
 import { inspectT7Sort } from "./t7-inspect";
+import { inspectDrawersForRoute } from "./drawer-inspect";
 import { compareStyleFindings, scanUiStyles, timeDisplayPatternSource, type StyleBaseline } from "./style-policy";
 
 type BrowserChannel = "msedge" | "chrome";
@@ -1229,6 +1230,13 @@ async function main(): Promise<void> {
         }
         if (route.name === "products" && frameStatus === "strict" && metrics.dataSurfaceState === "table") {
           failures.push(...await inspectProductVariantSku(page));
+        }
+        if (!failures.some((failure) => failure.rule === "route-load")) {
+          const drawerResult = await inspectDrawersForRoute(page, route.name);
+          failures.push(...drawerResult.failures);
+          for (const warning of drawerResult.warnings) {
+            if (viewport.width === 1280 && viewport.deviceScaleFactor === 1) console.log(warning);
+          }
         }
         for (const error of consoleErrors) failures.push({ rule: "console-error", message: error });
         localReports.push({ route: route.path, routeName: route.name, viewport, heading, metrics, failures, consoleErrors, timeWarnings, sectionPageFindings, frameStatus, spacingFindings, spacingLegacyCount, spacingResolvedKeys });

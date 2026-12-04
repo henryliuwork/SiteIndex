@@ -4,6 +4,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Button } from "../primitives";
 import { Drawer, ToastProvider, useToast } from "../overlays";
+import { DrawerFooter, DrawerList, DrawerState } from "../drawer-sections";
 
 function DrawerHarness() {
   const [open, setOpen] = useState(false);
@@ -115,5 +116,41 @@ describe("Drawer and Toast", () => {
     expect(screen.getByRole("alert").textContent).toContain("保存失败");
     fireEvent.click(screen.getByRole("button", { name: "关闭通知" }));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("renders sticky toolbar, DrawerFooter, DrawerList, DrawerState and confirms closing with unsaved changes", async () => {
+    function DirtyDrawerHarness() {
+      const [open, setOpen] = useState(true);
+      return (
+        <Drawer
+          open={open}
+          onOpenChange={setOpen}
+          title="编辑配置"
+          hasUnsavedChanges
+          toolbar={<div data-testid="drawer-toolbar">筛选栏</div>}
+          footer={<DrawerFooter><Button>取消</Button><Button variant="primary">保存</Button></DrawerFooter>}
+        >
+          <DrawerState empty={false}>
+            <DrawerList items={[{ key: "1", primary: "条目一", secondary: "2026-12-04", trailing: <span>已启用</span> }]} />
+          </DrawerState>
+        </Drawer>
+      );
+    }
+
+    render(<DirtyDrawerHarness />);
+    expect(screen.getByTestId("drawer-toolbar").closest(".si-drawer-toolbar")).toBeTruthy();
+    expect(screen.getByText("条目一").closest(".si-drawer-list-item")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "保存" }).closest(".si-drawer-footer-actions")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭抽屉" }));
+    expect(await screen.findByText("放弃未保存的修改？")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+    await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).toBeNull());
+    expect(screen.getByRole("dialog", { name: "编辑配置" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭抽屉" }));
+    expect(await screen.findByText("放弃未保存的修改？")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "编辑配置" })).toBeNull());
   });
 });
