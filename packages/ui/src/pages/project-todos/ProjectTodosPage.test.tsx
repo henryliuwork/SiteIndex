@@ -103,7 +103,7 @@ describe("ProjectTodosPage", () => {
   it("显示规则状态、来源、备注和操作历史", async () => {
     const mockApi = await renderTodos();
     const history = vi.spyOn(mockApi.todos!, "history");
-    const seoTab = await screen.findByRole("tab", { name: "SEO优化" });
+    const seoTab = await screen.findByRole("tab", { name: "SEO" });
     const todosPanel = await screen.findByRole("tabpanel");
     const frame = document.querySelector(".si-page-frame-project.is-table");
     expect(frame?.querySelector(".si-page-frame-header .si-project-header-single")).toBeTruthy();

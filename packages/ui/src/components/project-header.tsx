@@ -2,7 +2,7 @@ import { cloneElement, isValidElement, useLayoutEffect, useRef, useState, type K
 import { useNavigate } from "react-router-dom";
 import * as Popover from "@radix-ui/react-popover";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { Cloud, FolderOpen, MoreHorizontal } from "lucide-react";
+import { Cloud, FolderOpen, ListTodo, MoreHorizontal } from "lucide-react";
 import type { ProjectSummary } from "@siteindex/shared";
 import { api } from "../api";
 import { PageHeaderActions, type PageHeaderOverflowAction } from "./layout-primitives";
@@ -13,17 +13,20 @@ import "./project-header.css";
 
 export const PROJECT_TABS = [
   { value: "overview", label: "概览" },
-  { value: "products", label: "产品管理" },
-  { value: "seo", label: "SEO优化" },
-  { value: "content", label: "博客管理" },
+  { value: "products", label: "产品" },
+  { value: "seo", label: "SEO" },
+  { value: "content", label: "内容" },
   { value: "edm", label: "EDM" },
-  { value: "design", label: "设计Token" },
-  { value: "runs", label: "抓取任务" },
+  { value: "design", label: "设计" },
+  { value: "runs", label: "运行" },
   { value: "settings", label: "设置" },
 ] as const;
 
 export type ProjectTab = (typeof PROJECT_TABS)[number]["value"] | "todos" | "readme";
-type HeaderProject = Pick<ProjectSummary, "id" | "name" | "domain" | "platform" | "storage_location" | "sync"> & { path?: string };
+type HeaderProject = Pick<ProjectSummary, "id" | "name" | "domain" | "platform" | "storage_location" | "sync"> & {
+  path?: string;
+  attention_count?: number;
+};
 
 export function projectTabId(projectId: ProjectSummary["id"], tab: ProjectTab): string {
   return `project-tab-${encodeURIComponent(projectId)}-${tab}`;
@@ -92,6 +95,32 @@ export function fitPromotedActions(available: number, baseWidths: readonly numbe
   return 0;
 }
 
+function ProjectTodosButton({ projectId, count }: { projectId: string; count?: number }) {
+  const navigate = useNavigate();
+  const label = typeof count === "number" && count > 0 ? `项目待办（${count}）` : "项目待办";
+  return <Tooltip.Provider delayDuration={150}>
+    <Tooltip.Root>
+      <Tooltip.Trigger asChild>
+        <button
+          type="button"
+          className="si-icon-circle-button"
+          aria-label={label}
+          title={label}
+          onClick={() => navigate(`/p/${projectId}/todos`)}
+        >
+          <ListTodo size={15} aria-hidden="true" />
+        </button>
+      </Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content className="si-info-tooltip-content" side="bottom" align="end" sideOffset={6}>
+          {label}
+          <Tooltip.Arrow className="si-info-tooltip-arrow" />
+        </Tooltip.Content>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  </Tooltip.Provider>;
+}
+
 function ProjectFolderButton({ path }: { path?: string }) {
   if (!path) return null;
   const openFolder = () => { void api.shell.openPath(path).catch(() => undefined); };
@@ -118,9 +147,11 @@ function ProjectFolderButton({ path }: { path?: string }) {
   </Tooltip.Provider>;
 }
 
-function ProjectHeaderActions({ activeTab, projectPath, actions, overflow = [] }: {
+function ProjectHeaderActions({ activeTab, projectId, projectPath, attentionCount, actions, overflow = [] }: {
   activeTab: ProjectTab;
+  projectId: string;
   projectPath?: string;
+  attentionCount?: number;
   actions?: ReactNode;
   overflow?: readonly PageHeaderOverflowAction[];
 }) {
@@ -161,7 +192,13 @@ function ProjectHeaderActions({ activeTab, projectPath, actions, overflow = [] }
   }, [activeTab, secondary.length]);
 
   return <div ref={slotRef} className="si-project-header-action-slot">
-    <PageHeaderActions actions={actions} promoted={secondary.slice(0, visibleCount)} overflow={overflow.slice(visibleCount)} trailing={<ProjectFolderButton path={projectPath} />} className="si-project-header-actions" />
+    <PageHeaderActions
+      actions={actions}
+      promoted={secondary.slice(0, visibleCount)}
+      overflow={overflow.slice(visibleCount)}
+      trailing={<><ProjectTodosButton projectId={projectId} count={attentionCount} /><ProjectFolderButton path={projectPath} /></>}
+      className="si-project-header-actions"
+    />
     {secondary.length > 0 && <div ref={probeRef} className="si-project-header-actions si-project-header-action-measure" aria-hidden="true">
       {secondary.map((item) => <Button key={item.label} variant="secondary" tabIndex={-1} icon={item.icon}>{item.label}</Button>)}
     </div>}
@@ -267,7 +304,7 @@ export function ProjectHeader({
   const inProjectFrame = usePageFrameKind() === "project";
   if (inProjectFrame) return <div className="si-project-header si-project-header-single">
     <ProjectNavigation projectId={project.id} activeTab={activeTab} hasTabPanel={hasTabPanel} />
-    <ProjectHeaderActions activeTab={activeTab} projectPath={project.path} actions={actions} overflow={overflow} />
+    <ProjectHeaderActions activeTab={activeTab} projectId={project.id} projectPath={project.path} attentionCount={project.attention_count} actions={actions} overflow={overflow} />
   </div>;
 
   const projectSubtitle = subtitle ?? `${project.domain} · ${platformLabels[project.platform]}`;
