@@ -209,9 +209,13 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visib
 .si-table-empty strong { color: var(--color-ink-2); font-size: var(--fs-section-title); }
 .si-table-empty span { font-size: var(--fs-body); }
 
-.si-collapse-toggle { display: none; min-height: 32px; align-items: center; gap: var(--space-2); margin: calc(0px - var(--space-2)) 0 var(--space-2); padding: 0 var(--space-3); border: 0; border-radius: 6px; background: transparent; color: var(--color-muted); font-size: var(--fs-body); text-align: left; }
+.si-collapse-toggle { display: inline-flex; width: 100%; min-height: 36px; align-items: center; gap: var(--space-2); margin: 0; padding: 0 var(--space-3); border: 0; border-radius: 6px; background: transparent; color: var(--color-muted); font-size: var(--fs-body); text-align: left; }
 .si-collapse-toggle:hover { background: var(--color-neutral-soft); color: var(--color-ink); }
+.si-project-favicon { position: relative; display: inline-grid; width: 24px; height: 24px; flex: none; place-items: center; border: 1px solid var(--color-line); border-radius: 6px; background: var(--color-subtle); color: var(--color-brand-strong); font-size: var(--fs-caption); font-weight: 600; line-height: 1; }
+.si-project-favicon-img { display: block; width: 16px; height: 16px; border-radius: 3px; object-fit: contain; }
+.si-project-favicon-fallback { display: block; line-height: 1; }
 .si-project-indicator { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--color-project-success); }
+.si-project-favicon .si-project-indicator { position: absolute; right: -3px; bottom: -3px; width: 8px; height: 8px; border: 1.5px solid var(--color-surface); }
 .si-project-indicator-partial { background: var(--color-project-partial); }
 .si-project-indicator-failed { background: var(--color-danger); }
 .si-project-indicator-never { background: var(--color-faint); }
@@ -222,10 +226,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visib
 .si-nav-project-name { color: var(--color-ink); font-size: var(--fs-body); font-weight: 600; line-height: var(--lh-body); }
 .si-nav-project-meta { color: var(--color-muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
 .si-nav-project-warning { display: inline-flex; flex: none; color: var(--color-warn); }
-.si-side-nav-footer { display: grid; gap: var(--space-2); margin-top: auto; padding-top: var(--space-3); border-top: 1px solid var(--color-line); }
+.si-side-nav-footer { display: grid; gap: var(--space-1); margin-top: auto; padding-top: var(--space-3); border-top: 1px solid var(--color-line); }
 .si-side-nav.is-collapsed { width: 64px; padding: var(--space-5) var(--space-2); }
 .si-side-nav.is-collapsed .si-brand { justify-content: center; padding-right: 0; padding-left: 0; }
-.si-side-nav.is-collapsed .si-brand-name, .si-side-nav.is-collapsed .si-nav-label, .si-side-nav.is-collapsed .si-nav-caption, .si-side-nav.is-collapsed .si-runner, .si-side-nav.is-collapsed .si-collapse-toggle span { display: none; }
+.si-side-nav.is-collapsed .si-brand-name, .si-side-nav.is-collapsed .si-nav-label, .si-side-nav.is-collapsed .si-nav-caption, .si-side-nav.is-collapsed .si-runner, .si-side-nav.is-collapsed .si-collapse-toggle span, .si-side-nav.is-collapsed .si-nav-project-warning { display: none; }
 .si-side-nav.is-collapsed .si-collapse-toggle { justify-content: center; padding: 0; }
 .si-side-nav.is-collapsed .si-nav-link { justify-content: center; padding: 0; }
 .si-side-nav.is-collapsed .si-nav-project-copy { display: none; }
@@ -241,9 +245,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visib
   .si-side-nav:not(.is-collapsed) .si-brand-name, .si-side-nav:not(.is-collapsed) .si-nav-label, .si-side-nav:not(.is-collapsed) .si-nav-caption, .si-side-nav:not(.is-collapsed) .si-runner, .si-side-nav:not(.is-collapsed) .si-collapse-toggle span { display: none; }
   .si-side-nav:not(.is-collapsed) .si-brand, .si-side-nav:not(.is-collapsed) .si-nav-link, .si-side-nav:not(.is-collapsed) .si-collapse-toggle { justify-content: center; padding-right: 0; padding-left: 0; }
   .si-pagination { flex-wrap: wrap; }
-}
-@media (max-width: 1280px) {
-  .si-collapse-toggle { display: inline-flex; }
 }
 
 .si-select-trigger { display: inline-flex; min-width: 140px; height: 32px; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 0 var(--space-3); border: 1px solid var(--color-line); border-radius: 6px; background: var(--color-surface); color: var(--color-ink); font: inherit; text-align: left; }

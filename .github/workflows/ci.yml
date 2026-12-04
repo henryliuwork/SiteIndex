@@ -53,6 +53,7 @@ jobs:
             tsbuildinfo-${{ matrix.os }}-${{ hashFiles('tsconfig.base.json', 'packages/*/tsconfig.json', 'pnpm-lock.yaml') }}-
             tsbuildinfo-${{ matrix.os }}-
       - run: pnpm install --frozen-lockfile
+      - run: pnpm check:docs
       - run: pnpm typecheck
       - if: matrix.os == 'macos-latest'
         run: pnpm --filter @siteindex/ui build

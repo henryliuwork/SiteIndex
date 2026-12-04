@@ -215,6 +215,7 @@ function dataGuide(paths: ProjectPaths): string {
     [paths.seoPages, "SEO 页面", "url", "SiteIndex"],
     [paths.seoIssues, "SEO 问题", "url+rule", "SiteIndex"],
     [paths.seoLinks, "站内链接", "from+to+anchor", "SiteIndex"],
+    [paths.seoIndexHistory, "Google 收录检查历史记录", "url+checked_at", "SiteIndex"],
     [paths.blogIndex, "博客索引、正文首段摘要、FAQ 问题列表与内链", "url", "SiteIndex"],
     [paths.keywords, "关键词 → 目标页面", "keyword", "agent / 用户"],
     [paths.skuMedia, "手动产品图片", "sku+image_role", "agent / 用户"],
@@ -226,6 +227,8 @@ function dataGuide(paths: ProjectPaths): string {
     [paths.designTokens, "设计规范 tokens", "—", "SiteIndex"],
     [paths.designBrand, "品牌视觉与 EDM 邮件安全内联样式规范手册", "—", "SiteIndex"],
     [paths.designScreenshots, "首页、分类页与产品页截图", "—", "SiteIndex"],
+    [`${paths.index}/_backup/<job>/`, "任务写入前自动保留最近 1 份有效备份（含 manifest.json）", "—", "SiteIndex"],
+    [".env", "项目根路径本地环境变量与 API 凭据（已加入 .gitignore，禁止在输出中回显）", "—", "用户"],
   ];
   return [
     `## 数据指南（${paths.index}/）`,
@@ -265,7 +268,7 @@ function designSummary(tokens: DesignTokens | null, paths: ProjectPaths): string
 function changelog(runs: readonly RunLog[]): string {
   const jobNames: Record<string, string> = {
     daily: "每日同步", weekly: "每周同步", monthly: "每月归档", validate: "数据校验",
-    readme: "README 刷新", design: "设计规范提取", "index-check": "Google 收录检查",
+    readme: "README 刷新", design: "设计规范提取", "index-check": "Google 收录检查", media: "图片准备",
   };
   const statuses: Record<RunLog["status"], string> = {
     ok: "成功", partial: "部分完成", failed: "失败", skipped: "跳过",
