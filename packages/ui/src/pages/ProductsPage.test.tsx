@@ -9,7 +9,7 @@ import { createMockApi } from "../mock";
 import { ToastProvider } from "../components";
 import { ProductsPage } from "./ProductsPage";
 import { route as inventoryRoute } from "./inventory/route";
-import { formatInStockVariants, matchesFilteredStockRows, mergeProductAndStockRows, productManagementSortValue } from "./products/merged-rows";
+import { formatInStockVariants, matchesFilteredStockRows, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus } from "./products/merged-rows";
 import { sortRows } from "../components/utils";
 
 beforeEach(() => {
@@ -225,12 +225,23 @@ describe("合并后的产品管理表", () => {
       });
     });
     const rows = mergeProductAndStockRows(products, stocks, false);
-    const sortableFields = ["sku", "product", "stock_status", "days_in_status", "online_rate_30d", "in_stock_variants", "price", "category", "last_change", "rating"];
+    const sortableFields = ["sku", "product", "days_in_status", "online_rate_30d", "in_stock_variants", "price", "category", "last_change", "rating"];
 
     for (const field of sortableFields) {
       expect(sortRows(rows, { field, dir: "asc" }, productManagementSortValue).map((row) => row.product.handle), field)
         .toEqual(["alpha", "zulu"]);
     }
+
+    // 父 SKU 库存状态按子 SKU 聚合：有任意子 SKU 有货即为有货，全部缺货才为缺货
+    const oosZulu = makeProduct({
+      handle: "zulu", title: "Zulu 虚构商品", product_id: "DEMO-Z", row_kind: "parent", skus: ["DEMO-Z-01"],
+      stock_status: "out_of_stock", in_stock_variants: 0, variant_count: 5,
+    });
+    const stockSortRows = mergeProductAndStockRows([oosZulu, products[1]!], stocks, false);
+    expect(sortRows(stockSortRows, { field: "stock_status", dir: "asc" }, productManagementSortValue).map((row) => row.product.handle), "stock_status")
+      .toEqual(["alpha", "zulu"]);
+    expect(resolveRowStockStatus(rows[0]!)).toBe("in_stock");
+    expect(resolveRowStockStatus(stockSortRows[0]!)).toBe("out_of_stock");
   });
 
   it("产品名称排序按真实标题值重排列", async () => {
@@ -570,8 +581,8 @@ describe("合并后的产品管理表", () => {
     await within(drawer).findByRole("heading", { name: "SEO 与 Google 收录" });
     expect(within(drawer).getByRole("group", { name: "产品详情分段" })).toBeTruthy();
     fireEvent.click(within(drawer).getByRole("button", { name: "变体库存" }));
-    expect(await within(drawer).findByRole("heading", { name: "变体库存 · 2 个" })).toBeTruthy();
-    const variantTable = within(drawer).getByRole("table");
+    const variantTable = await within(drawer).findByRole("table");
+    expect(within(drawer).queryByRole("heading", { name: /变体库存/ })).toBeNull();
     expect(within(variantTable).getAllByRole("columnheader")[0]?.classList.contains("is-sticky-left")).toBe(true);
     fireEvent.click(within(drawer).getByRole("button", { name: "价格与库存监控" }));
     expect(await within(drawer).findByRole("heading", { name: "价格监控" })).toBeTruthy();

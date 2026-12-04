@@ -92,6 +92,40 @@ describe("v0.9.4 core features", () => {
     expect(timeline.segments.every((seg) => seg.code === "i")).toBe(true);
   });
 
+  it("preserves history_30d no-data gaps and avoids fabricating unrecorded days in longer ranges", () => {
+    const history30d = "----------iiiiiiiiiiiiiiiiiioo"; // 10 no-data, 18 in_stock, 2 out_of_stock
+    const timeline = buildSkuInventoryTimeline({
+      sku: "SKU-REAL",
+      range: 60,
+      latest: [
+        { sku: "SKU-REAL", stock_status: "out_of_stock", since: "2026-12-03", qty: null, checked_at: "2026-12-04T00:00:00Z" },
+      ],
+      skus: [
+        { sku: "SKU-REAL", product_id: "p1", handle: "p", title: "P", variant_title: null, category: "cat", category_source: "feed", price: 39.99, compare_at_price: null, currency: "USD", image_url: null, url: "https://example.test/p", first_seen: "2026-10-01", last_seen: "2026-12-04", updated_at: "2026-12-04T00:00:00Z", status: "active" },
+      ],
+      events: [],
+      skuStock: [
+        {
+          sku: "SKU-REAL", title: "P", variant_title: null, category: "cat", price: 39.99,
+          stock_status: "out_of_stock", since: "2026-12-03", days_in_status: 2,
+          online_rate_7d: 5 / 7, online_rate_30d: 18 / 20, history_30d: history30d,
+          changes_30d: 1, last_change: "stock_change", last_change_at: "2026-12-03",
+        },
+      ],
+      asOfDate: "2026-12-04",
+      observedDates: ["2026-11-15", "2026-12-04"],
+    });
+    expect(timeline.segments).toHaveLength(60);
+    // First 40 days (30 before history_30d + 10 leading "-" in history_30d) must be no-data "."
+    const noDataCount = timeline.segments.filter((seg) => seg.code === ".").length;
+    const inStockCount = timeline.segments.filter((seg) => seg.code === "i").length;
+    const outStockCount = timeline.segments.filter((seg) => seg.code === "o").length;
+    expect(noDataCount).toBe(40);
+    expect(inStockCount).toBe(18);
+    expect(outStockCount).toBe(2);
+    expect(timeline.online_rate).toBeCloseTo(18 / 20, 5);
+  });
+
   it("collects Shopify products and variants from /products.json without a GMC feed", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
       products: [
