@@ -12,11 +12,9 @@ export interface DrawerInspectResult {
 }
 
 /**
- * 尚未完成 v0.9.8 迁移的抽屉名单（G9.8-1 阶段仅告警；W2/W3 完成后清空转为严格失败）。
+ * 全部 15 个抽屉均已完成 v0.9.8 迁移，DR1–DR8 全量严格校验（G9.8-2）。
  */
-export const UNMIGRATED_DRAWERS = new Set<string>([
-  "products-trend",
-]);
+export const UNMIGRATED_DRAWERS = new Set<string>();
 
 const OBJECT_IDENTITY_PATTERNS: readonly RegExp[] = [
   /^SKU\s+\S+/i,
