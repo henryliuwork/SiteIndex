@@ -39,6 +39,18 @@ const service: ScenarioMcpService = {
     mediaGaps: vi.fn(async () => SYNTHETIC_RESULT),
     campaignSafety: vi.fn(async () => SYNTHETIC_RESULT),
   },
+  todos: {
+    list: vi.fn(async () => ({
+      items: [],
+      scan: { status: "complete" as const, evaluated_at: "2026-12-04T08:00:00.000Z" },
+    })),
+    update: vi.fn(async (_id, input) => ({
+      dedupe_key: input.dedupe_key,
+      status: input.status ?? "open",
+      note: input.note ?? null,
+      updated_at: "2026-12-04T09:00:00.000Z",
+    })),
+  },
 };
 
 const transports: InMemoryTransport[] = [];
@@ -141,5 +153,20 @@ describe("read-only MCP scenario tools", () => {
     expect(service.edm.candidates).toHaveBeenCalledWith(PROJECT_ID, { stock: "any", parent_only: true, limit: 10 });
     expect(service.edm.mediaGaps).toHaveBeenCalledWith(PROJECT_ID, { skus: ["DEMO-001"], stock: "any" });
     expect(service.edm.campaignSafety).toHaveBeenCalledWith(PROJECT_ID, { campaign_date: "2026-11-30", skus: ["DEMO-001"] });
+
+    const todoListRes = resultOf(await client.request("tools/call", { name: "todo_list", arguments: { status: "open" } }));
+    expect(property(todoListRes, "isError")).toBeUndefined();
+    expect(service.todos?.list).toHaveBeenCalledWith(PROJECT_ID);
+
+    const todoUpdateRes = resultOf(await client.request("tools/call", {
+      name: "todo_update",
+      arguments: { dedupe_key: "seo:demo", status: "done", note: "已处理" },
+    }));
+    expect(property(todoUpdateRes, "isError")).toBeUndefined();
+    expect(service.todos?.update).toHaveBeenCalledWith(PROJECT_ID, {
+      dedupe_key: "seo:demo",
+      status: "done",
+      note: "已处理",
+    });
   });
 });

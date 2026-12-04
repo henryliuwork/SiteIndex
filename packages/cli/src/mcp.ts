@@ -14,12 +14,15 @@ export const MCP_SCENARIO_TOOL_NAMES = [
   "edm_candidates",
   "edm_media_gaps",
   "edm_campaign_safety",
+  "todo_list",
+  "todo_update",
 ] as const;
 
 export type ScenarioMcpService = {
   seo: Pick<CoreService["seo"], "pageBrief" | "issueCandidates" | "internalLinkContext">;
   products: Pick<CoreService["products"], "skuBrief" | "changes" | "groupFamily">;
   edm: Pick<CoreService["edm"], "candidates" | "mediaGaps" | "campaignSafety">;
+  todos?: Pick<CoreService["todos"], "list" | "update">;
 };
 
 function errorCode(error: unknown): string {
@@ -118,6 +121,37 @@ export function createReadOnlyMcpServer(service: ScenarioMcpService, projectId: 
       skus: z.array(z.string().min(1)).min(1),
     }),
   }, async (query) => readOnlyResponse(() => service.edm.campaignSafety(projectId, query)));
+
+  const todoStatusSchema = z.enum(["open", "in_progress", "done", "ignored", "pending_review"]);
+
+  server.registerTool("todo_list", {
+    description: "读取项目待办事项列表；可按状态筛选。",
+    inputSchema: z.object({
+      status: todoStatusSchema.optional().describe("可选的待办状态筛选"),
+    }),
+  }, async ({ status }) => readOnlyResponse(async () => {
+    if (!service.todos?.list) throw unavailableMethod();
+    const result = await service.todos.list(projectId);
+    return status ? { ...result, items: result.items.filter((item) => item.state.status === status) } : result;
+  }));
+
+  server.registerTool("todo_update", {
+    description: "更新单条项目待办的状态或备注（仅回写显式传入的字段，note 传 null 清空备注）。",
+    inputSchema: z.object({
+      dedupe_key: z.string().min(1).describe("待办稳定去重键"),
+      status: todoStatusSchema.optional().describe("可选的目标状态"),
+      note: z.string().nullable().optional().describe("可选的备注文本；传 null 清空备注"),
+    }),
+  }, async ({ dedupe_key, status, note }) => readOnlyResponse(() => {
+    if (!service.todos?.update) throw unavailableMethod();
+    if (status === undefined && note === undefined) {
+      throw Object.assign(new Error("至少需要提供 status 或 note。"), { code: "BAD_ARGS" });
+    }
+    const input = status !== undefined
+      ? { dedupe_key, status, ...(note !== undefined ? { note } : {}) }
+      : { dedupe_key, note: note ?? null };
+    return service.todos.update(projectId, input);
+  }));
 
   return server;
 }

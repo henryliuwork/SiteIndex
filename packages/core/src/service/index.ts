@@ -146,6 +146,7 @@ import {
   scanWorkspaceAssets,
 } from "../readme";
 import { readTodoRules, saveTodoRules } from "../todos/rules-store";
+import { appendAgentActivity, readAgentActivity } from "../agent-activity";
 
 export interface CoreServiceContext {
   resolveProject(id: ProjectId): string;
@@ -216,6 +217,10 @@ export interface CoreService {
   schedule: SiteIndexApi["schedule"];
   runner: Pick<SiteIndexApi["runner"], "get">;
   todos: NonNullable<SiteIndexApi["todos"]>;
+  agentActivity: {
+    list: NonNullable<SiteIndexApi["agentActivity"]>["list"];
+    append: NonNullable<NonNullable<SiteIndexApi["agentActivity"]>["append"]>;
+  };
   runJob(req: JobRequest, report: ProgressReporter): Promise<JobResult>;
   invalidate(projectPath: string): void;
 }
@@ -1152,13 +1157,22 @@ function inventorySummary(snapshot: ProjectSnapshot, range: InventorySummaryRang
   };
 }
 
-function filterProducts(rows: readonly ProductView[], filters: ProductFilters | undefined): ProductView[] {
+function filterProducts(
+  rows: readonly ProductView[],
+  filters: ProductFilters | undefined,
+  skuSourceBySku?: ReadonlyMap<string, "feed" | "page">,
+): ProductView[] {
   return rows.filter((row) => {
     if (filters?.stock === "in" && row.stock_status !== "in_stock") return false;
     if (filters?.stock === "out" && row.stock_status !== "out_of_stock") return false;
     if (filters?.stock === "other" && (row.stock_status === "in_stock" || row.stock_status === "out_of_stock")) return false;
     if (filters?.tag && !tagsFor(row).includes(filters.tag.toLowerCase())) return false;
     if (filters?.category && row.category !== filters.category && !row.categories.includes(filters.category)) return false;
+    if (filters?.source && skuSourceBySku) {
+      const sources = row.skus.map((sku) => skuSourceBySku.get(sku) ?? "feed");
+      const rowSource: "feed" | "page" = sources.length > 0 && sources.every((src) => src === "page") ? "page" : "feed";
+      if (rowSource !== filters.source) return false;
+    }
     return true;
   });
 }
@@ -2538,7 +2552,10 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
           throw error;
         }
       }
-      const rows = filterProducts(sourceRows, query.filters);
+      const skuSourceBySku = new Map<string, "feed" | "page">(
+        snapshot.skus.map((sku) => [sku.sku, sku.source === "page" ? "page" : "feed"]),
+      );
+      const rows = filterProducts(sourceRows, query.filters, skuSourceBySku);
       return paginate(rows, query, (row) => [row.handle, row.title, row.product_id, row.skus, row.category, row.categories, row.tags], "handle", (row) => row.handle);
     },
     get: async (id, handle): Promise<ProductFull> => {
@@ -3502,5 +3519,23 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
     },
   };
 
-  return { projects, workspace, overview, sku, inventory, products, seo, content, edm, design, readme, categories, folders, files, schedule, runner, todos, runJob, invalidate };
+  const agentActivity: CoreService["agentActivity"] = {
+    list: async (id, limit) => {
+      try { return await readAgentActivity(resolve(id), limit); }
+      catch (error) { throw setError(error); }
+    },
+    append: async (id, input) => {
+      const projectPath = resolve(id);
+      try {
+        return await appendAgentActivity(projectPath, input, {
+          deviceId: ctx.deviceId,
+          deviceName: ctx.deviceName,
+        });
+      } catch (error) {
+        throw setError(error);
+      }
+    },
+  };
+
+  return { projects, workspace, overview, sku, inventory, products, seo, content, edm, design, readme, categories, folders, files, schedule, runner, todos, agentActivity, runJob, invalidate };
 }

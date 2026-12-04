@@ -391,6 +391,68 @@ export async function validateProjectFiles(projectPath: string, options: Validat
   if (layout === "workspace" && (!selected || selected === gitignorePath)) {
     await appendWorkspaceIgnoreCheck(project, paths, checks);
   }
+  if (!selected || selected === paths.agentActivity) {
+    const activityAbs = path.join(project, paths.agentActivity);
+    try {
+      const info = await stat(activityAbs);
+      const raw = await readFile(activityAbs, "utf8");
+      const lines = raw.split(/\r?\n/u);
+      let count = 0;
+      let badLine: number | undefined;
+      let badMessage: string | undefined;
+      let badRule: "parse" | "ref" = "parse";
+      for (let idx = 0; idx < lines.length; idx += 1) {
+        const trimmed = lines[idx]!.trim();
+        if (!trimmed) continue;
+        count += 1;
+        let parsed: unknown;
+        try { parsed = JSON.parse(trimmed); }
+        catch { badLine = idx + 1; badRule = "parse"; badMessage = "agent_activity.jsonl 第 " + (idx + 1) + " 行不是有效 JSON。"; break; }
+        const obj = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+        if (!obj || typeof obj.agent !== "string" || typeof obj.task !== "string" || typeof obj.recorded_at !== "string" || !Array.isArray(obj.outputs)) {
+          badLine = idx + 1;
+          badRule = "parse";
+          badMessage = "agent_activity.jsonl 第 " + (idx + 1) + " 行缺少必需字段。";
+          break;
+        }
+        for (const out of obj.outputs) {
+          if (typeof out !== "string") {
+            badLine = idx + 1;
+            badRule = "ref";
+            badMessage = "agent_activity.jsonl 第 " + (idx + 1) + " 行 outputs 必须为字符串路径。";
+            break;
+          }
+          try { insideProject(project, out); }
+          catch (err) {
+            badLine = idx + 1;
+            badRule = "ref";
+            badMessage = err instanceof Error ? err.message : "outputs 包含越界路径。";
+            break;
+          }
+        }
+        if (badMessage) break;
+      }
+      if (badMessage) {
+        checks.push({
+          path: paths.agentActivity, kind: "sync", status: "error", rule: badRule,
+          message: badMessage, ...(badLine ? { line: badLine } : {}), records: count,
+          size: info.size, modified_at: info.mtime.toISOString(), repair: null,
+        });
+      } else {
+        checks.push({
+          path: paths.agentActivity, kind: "sync", status: "ok", message: "正常",
+          records: count, size: info.size, modified_at: info.mtime.toISOString(), repair: null,
+        });
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        checks.push({
+          path: paths.agentActivity, kind: "sync", status: "error", rule: "parse",
+          message: error instanceof Error ? error.message : String(error), repair: null,
+        });
+      }
+    }
+  }
   const report: ValidationReport = {
     checked_at: localTimestamp(timezone, options.now),
     trigger: options.trigger ?? "manual",
