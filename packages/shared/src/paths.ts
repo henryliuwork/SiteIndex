@@ -77,6 +77,7 @@ export const PATHS = {
   archiveDir: "index/archive",
 
   runs: "index/logs/runs.jsonl",
+  agentActivity: "index/logs/agent_activity.jsonl",
   validation: "index/logs/validation.json",
   jobLogsDir: "index/logs/jobs",
 } as const;
@@ -132,6 +133,7 @@ const WORKSPACE_PATHS: ProjectPaths = {
   weeklyReportsDir: "_site-index/reports/weekly",
   archiveDir: "_site-index/archive",
   runs: "_site-index/logs/runs.jsonl",
+  agentActivity: "_site-index/logs/agent_activity.jsonl",
   validation: "_site-index/logs/validation.json",
   jobLogsDir: "_site-index/logs/jobs",
 };

@@ -38,6 +38,7 @@ for (const [key, label] of [
   ["paths.edmCampaigns", "EDM 活动记录"],
   ["paths.designTokens", "设计规范 tokens"],
   ["paths.designBrand", "品牌视觉手册"],
+  ["paths.agentActivity", "Agent 活动上报记录"],
   ["_backup/<job>/", "任务写入前自动备份目录"],
   ['".env"', "项目根路径本地凭据说明"],
 ]) {
@@ -56,6 +57,8 @@ for (const file of templateAgents) {
   assertContains(file, text, "seo/index_history.jsonl", "应包含 Google 收录历史路径");
   assertContains(file, text, "content/blog_index.jsonl", "应指向博客索引 blog_index.jsonl");
   assertContains(file, text, "ledgers/sku_media.csv", "应指向手动首图台账 ledgers/sku_media.csv");
+  assertContains(file, text, "logs/agent_activity.jsonl", "应包含 Agent 活动上报日志路径");
+  assertContains(file, text, "siteindex agent log", "应包含 agent log 上报命令");
   assertContains(file, text, "_backup/<job>/", "应说明任务自动备份机制");
   assertContains(file, text, ".env", "应说明根目录 .env 密钥保护规则");
 

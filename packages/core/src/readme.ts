@@ -227,6 +227,7 @@ function dataGuide(paths: ProjectPaths): string {
     [paths.designTokens, "设计规范 tokens", "—", "SiteIndex"],
     [paths.designBrand, "品牌视觉与 EDM 邮件安全内联样式规范手册", "—", "SiteIndex"],
     [paths.designScreenshots, "首页、分类页与产品页截图", "—", "SiteIndex"],
+    [paths.agentActivity, "Agent 活动上报记录（经 `siteindex agent log` 写入）", "id", "agent (CLI)"],
     [`${paths.index}/_backup/<job>/`, "任务写入前自动保留最近 1 份有效备份（含 manifest.json）", "—", "SiteIndex"],
     [".env", "项目根路径本地环境变量与 API 凭据（已加入 .gitignore，禁止在输出中回显）", "—", "用户"],
   ];
@@ -241,6 +242,7 @@ function dataGuide(paths: ProjectPaths): string {
     "",
     `写入台账：\`siteindex ledger upsert <project> <ledger> --rows <file|->\`。命令不可用时，严格按 \`${paths.index}/\` 现有文件的格式与排序手写。`,
     `查询产品：\`siteindex query <project> products --in-stock --json\``,
+    `增量变更与协作：\`siteindex changes <project> --since <runId> --json\` · \`siteindex todo list <project> --json\` · \`siteindex agent log <project> --agent <名称> --task <说明> [--output <相对路径>]\``,
   ].join("\n");
 }
 

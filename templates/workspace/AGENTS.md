@@ -22,6 +22,7 @@
    - 博客管理：`_site-index/content/blog_index.jsonl`、`_site-index/content/keywords.jsonl`
    - EDM 与首图：`_site-index/ledgers/sku_media.csv`、`_site-index/ledgers/edm_campaigns.jsonl`
    - 设计 Token：`_site-index/design/tokens.json`、`_site-index/design/brand.md`
+   - Agent 活动上报：`_site-index/logs/agent_activity.jsonl`（产出完成后经 `siteindex agent log` 上报；增量变更用 `siteindex changes --since <runId>`；待办领取与回写用 `siteindex todo list/update`）
    - 自动备份：每次抓取写入前，SiteIndex 在 `_site-index/_backup/<job>/` 自动保留最近 1 份有效备份（含 `manifest.json`），仅覆盖最新一份不膨胀磁盘；禁止 agent 修改或删除备份目录。
 
 ## 三、落盘与审核

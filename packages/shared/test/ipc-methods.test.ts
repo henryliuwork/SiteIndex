@@ -6,9 +6,10 @@ import { API_INVOKE_METHODS, PENDING_HANDLERS } from "../src/ipc-methods";
 import { CSV_HEADERS, pathsFor } from "../src/paths";
 
 describe("shared IPC method contract", () => {
-  it("tracks pending IPC handlers for unimplemented GSC and v0.9.4 timeline/index history methods", () => {
+  it("tracks pending IPC handlers for unimplemented GSC and v0.9.4/v0.10.0 methods", () => {
     expect(PENDING_HANDLERS).toEqual([
       "inventory.skuTimeline", "seo.indexHistory",
+      "agentActivity.list", "agentActivity.append",
       "gsc.status", "gsc.connect", "gsc.disconnect", "gsc.listProperties", "gsc.selectProperty", "gsc.sync",
     ]);
   });
