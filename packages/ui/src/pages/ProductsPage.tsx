@@ -8,12 +8,12 @@ import { EXIT, type HistoryRange, type InventorySummary, type InventoryTimelineR
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerKeyValueList, DrawerMetricGrid, DrawerSection, FilterBar, FilterCheckbox, formatDateTime, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, Select, SummaryLine, TableToolbar, useToast, stockTone } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerKeyValueList, DrawerList, DrawerMetricGrid, DrawerSection, DrawerState, FilterBar, FilterCheckbox, formatDateTime, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, Select, SummaryLine, TableToolbar, useToast, stockTone } from "../components";
 import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
 import { formatInventoryDetailDuration, formatInventoryTableDuration, InventoryHistoryCell, InventoryRateCell } from "./inventory/table-cells";
-import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-settings-config/sku-grouping-preview";
 import { hasFeedlessProductCollection } from "./project-settings-config/product-source";
-import { CategoryPanel, GroupingPreview, requestInventorySummary, stockNames, TrendChart } from "./products/inventory-widgets";
+import { CategoryPanel, requestInventorySummary, stockNames, TrendChart } from "./products/inventory-widgets";
+import { SkuGroupingRuleDrawer } from "./products/sku-grouping-drawer";
 import { formatInStockVariants, formatProductPrice, matchesFilteredStockRows, matchesProductManagementSearch, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus, type ProductManagementRow } from "./products/merged-rows";
 import { ProductScenarioSection } from "./products/drawer/scenario-sections";
 
@@ -164,7 +164,7 @@ function ProductOverview({ detail, row, tags, isSaving, onAddTag, onCreateAndAdd
           <span className="si-product-overview-category">{product.category || "未分类"}</span>
           <Button size="small" variant="quiet" icon={<ExternalLink size={12} />} onClick={() => onOpenUrl(product.url)}>打开商品页</Button>
         </div>
-        <h3>{product.title}</h3>
+        <strong className="si-product-hero-title">{product.title}</strong>
         <p className="si-product-detail-handle">
           <span>SKU {row.sku ?? product.handle}</span>
           <span>Handle {product.handle}</span>
@@ -510,6 +510,42 @@ function ProductTagManager({ tagsQuery, newTag, setNewTag, onCreate, onDelete }:
   </>;
 }
 
+function DailyReportContent({ report }: { report: string }) {
+  const sections = useMemo(() => {
+    const lines = report.split(/\r?\n/);
+    const groups: { title: string; items: string[] }[] = [];
+    let current = { title: "今日摘要", items: [] as string[] };
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) continue;
+      const heading = /^#{1,4}\s+(.+)$/.exec(line);
+      if (heading) {
+        if (current.items.length > 0) groups.push(current);
+        current = { title: heading[1]!.trim(), items: [] };
+      } else {
+        current.items.push(line.replace(/^[-*•]\s+/, ""));
+      }
+    }
+    if (current.items.length > 0) groups.push(current);
+    return groups;
+  }, [report]);
+
+  return (
+    <div className="si-product-report-sections">
+      {sections.map((section, index) => (
+        <DrawerSection key={`${section.title}-${index}`} title={section.title}>
+          <DrawerList
+            items={section.items.map((item, itemIndex) => ({
+              key: `${index}-${itemIndex}`,
+              primary: item,
+            }))}
+          />
+        </DrawerSection>
+      ))}
+    </div>
+  );
+}
+
 export function ProductsPage() {
   const { id = "demo" } = useParams();
   const navigate = useNavigate();
@@ -776,37 +812,76 @@ export function ProductsPage() {
       </div>}
     </ProjectTabPanel>
 
-    <Drawer open={Boolean(selectedRow)} onOpenChange={(open) => { if (!open) setSelectedRow(null); }} title={selectedRow?.product.title ?? "产品详情"} description={selectedRow?.sku ? `SKU ${selectedRow.sku}` : undefined} width="wide">
-      {detailQuery.isLoading ? <div className="si-query-loading" role="status">正在加载产品详情…</div> : detailQuery.isError ? <ApiErrorNotice label="产品详情加载失败。" error={detailQuery.error} onRetry={() => void detailQuery.refetch()} /> : detail && selectedRow ? <>
-        <Segmented value={drawerSegment} options={[{ value: "overview", label: "概况" }, { value: "variants", label: "变体库存" }, { value: "history", label: "价格与库存监控" }]} onChange={(value) => setDrawerSegment(value)} ariaLabel="产品详情分段" />
-        {drawerSegment === "overview" && <ProductOverview detail={detail} row={selectedRow} tags={(tagsQuery.data ?? []).map((item) => item.tag)} isSaving={isSavingTags}
-          onAddTag={(name) => void updateTags([...detail.product.tags, name])}
-          onCreateAndAddTag={(name) => void createAndAddTag(name)}
-          onRemoveTag={(name) => void updateTags(detail.product.tags.filter((tagName) => tagName !== name))}
-          onOpenUrl={(url) => void openExternal(url)}
-        />}
-        {drawerSegment === "variants" && <section className="si-product-variant-section">
-          {detail.variants === undefined ? <Notice tone="warn" title="当前运行环境未提供变体库存">请更新桌面应用后重试。</Notice> : drawerVariants.length ? <ProductVariantInventory variants={drawerVariants} /> : <p className="si-muted">暂无变体库存数据。</p>}
-        </section>}
-        {drawerSegment === "history" && <HistoryContent projectId={id} row={selectedRow} variants={drawerVariants} selectedSku={selectedHistorySku || drawerVariants[0]?.sku || ""} onSelectedSkuChange={setSelectedHistorySku} defaultRange={query.filters?.price_changed_within ?? 90} loading={detailStockQuery.isLoading} error={detailStockQuery.error} onRetry={() => void detailStockQuery.refetch()} />}
-      </> : <div className="si-empty-state">没有找到该产品的详情。</div>}
+    <Drawer
+      open={Boolean(selectedRow)}
+      onOpenChange={(open) => { if (!open) setSelectedRow(null); }}
+      title={selectedRow?.product.title ?? "产品详情"}
+      description={selectedRow?.sku ? `SKU ${selectedRow.sku}` : undefined}
+      width="wide"
+      toolbar={detail && selectedRow ? (
+        <Segmented
+          value={drawerSegment}
+          options={[{ value: "overview", label: "概况" }, { value: "variants", label: "变体库存" }, { value: "history", label: "价格与库存监控" }]}
+          onChange={(value) => setDrawerSegment(value)}
+          ariaLabel="产品详情分段"
+        />
+      ) : undefined}
+    >
+      <DrawerState
+        loading={detailQuery.isLoading}
+        loadingLabel="正在加载产品详情…"
+        error={detailQuery.isError ? detailQuery.error : null}
+        errorLabel="产品详情加载失败。"
+        onRetry={() => void detailQuery.refetch()}
+        empty={!detailQuery.isLoading && !detailQuery.isError && (!detail || !selectedRow)}
+        emptyTitle="没有找到该产品的详情"
+      >
+        {detail && selectedRow && <>
+          {drawerSegment === "overview" && <ProductOverview detail={detail} row={selectedRow} tags={(tagsQuery.data ?? []).map((item) => item.tag)} isSaving={isSavingTags}
+            onAddTag={(name) => void updateTags([...detail.product.tags, name])}
+            onCreateAndAddTag={(name) => void createAndAddTag(name)}
+            onRemoveTag={(name) => void updateTags(detail.product.tags.filter((tagName) => tagName !== name))}
+            onOpenUrl={(url) => void openExternal(url)}
+          />}
+          {drawerSegment === "variants" && <section className="si-product-variant-section">
+            {detail.variants === undefined ? <Notice tone="warn" title="当前运行环境未提供变体库存">请更新桌面应用后重试。</Notice> : drawerVariants.length ? <ProductVariantInventory variants={drawerVariants} /> : <DrawerState empty emptyTitle="暂无变体库存数据" />}
+          </section>}
+          {drawerSegment === "history" && <HistoryContent projectId={id} row={selectedRow} variants={drawerVariants} selectedSku={selectedHistorySku || drawerVariants[0]?.sku || ""} onSelectedSkuChange={setSelectedHistorySku} defaultRange={query.filters?.price_changed_within ?? 90} loading={detailStockQuery.isLoading} error={detailStockQuery.error} onRetry={() => void detailStockQuery.refetch()} />}
+        </>}
+      </DrawerState>
     </Drawer>
 
-    <Drawer open={tagDialogOpen} onOpenChange={setTagDialogOpen} title="标签管理" description="为产品整理标签。删除标签前会再次确认。" footer={<Button onClick={() => setTagDialogOpen(false)}>完成</Button>}>
+    <Drawer open={tagDialogOpen} onOpenChange={setTagDialogOpen} title="标签管理">
       <ProductTagManager tagsQuery={tagsQuery} newTag={newTag} setNewTag={setNewTag} onCreate={() => void createManagedTag()} onDelete={setDeleteTag} />
     </Drawer>
     <ConfirmDialog open={Boolean(deleteTag)} onOpenChange={(open) => { if (!open) setDeleteTag(null); }} title="删除标签？" description={deleteTag ? `将从所有“${deleteTag}”产品中移除该标签。` : "删除标签后无法恢复。"} confirmLabel="删除标签" tone="danger" onConfirm={() => void removeManagedTag()} />
-    <Drawer open={groupingDrawerOpen} onOpenChange={setGroupingDrawerOpen} title="SKU 父子规则预览" description="预览由 Core 计算，不代表父 SKU 的库存或在线率。" footer={<div className="si-products-drawer-actions"><Button onClick={() => setGroupingDrawerOpen(false)}>关闭</Button><Button variant="primary" onClick={openGroupingSettings}>前往项目设置</Button></div>}>
-      <GroupingPreview projectId={id} rule={groupingRule} enabled={groupingDrawerOpen} />
-    </Drawer>
+    <SkuGroupingRuleDrawer
+      open={groupingDrawerOpen}
+      onOpenChange={setGroupingDrawerOpen}
+      projectId={id}
+      rule={groupingRule}
+      title="SKU 父子规则预览"
+      helpText="预览由 Core 计算，不代表父 SKU 的库存或在线率。"
+      onOpenSettings={openGroupingSettings}
+    />
     <Drawer open={trendDrawerOpen} onOpenChange={setTrendDrawerOpen} title="库存趋势与分类在线率" description="趋势使用 Core 返回的真实业务日期；单日数据保留单点，不补造历史。" width="wide">
       {summaryQuery.isLoading ? <div className="si-query-loading" role="status">正在加载库存概览…</div> : summaryQuery.isError || !summary ? <ApiErrorNotice label="库存概览加载失败。" error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : <div className="si-inventory-overview-grid">
         <TrendChart summary={summary} range={historyRange} onRangeChange={setHistoryRange} selectedCategories={selectedTrendCategories} onSelectedCategoriesChange={(categories) => setTrendSelection({ projectId: id, categories })} />
         <CategoryPanel summary={summary} project={project} watchedCategories={watchedCategories} showDefaultCategories={displayDefaultCategories} onShowDefaultCategories={setShowDefaultCategories} expanded={categoriesExpanded} onToggleExpanded={() => setCategoriesExpanded((value) => !value)} onManage={openCategorySettings} onSelectCategory={(category) => { onFilter("category", category); setTrendDrawerOpen(false); }} />
       </div>}
     </Drawer>
-    <Drawer open={reportOpen} onOpenChange={setReportOpen} title="今日日报" description="库存变化与需要关注的 SKU。">
-      {reportLoading ? <div className="si-query-loading" role="status">正在读取今日日报…</div> : reportError ? <ApiErrorNotice label="今日日报读取失败。" error={reportError} onRetry={() => void loadReport()} /> : <pre className="si-inventory-report">{report || "暂无今日日报。"}</pre>}
+    <Drawer open={reportOpen} onOpenChange={setReportOpen} title="今日日报">
+      <DrawerState
+        loading={reportLoading}
+        loadingLabel="正在读取今日日报…"
+        error={reportError}
+        errorLabel="今日日报读取失败。"
+        onRetry={() => void loadReport()}
+        empty={!reportLoading && !reportError && !(report ?? "").trim()}
+        emptyTitle="暂无今日日报"
+      >
+        <DailyReportContent report={report ?? ""} />
+      </DrawerState>
     </Drawer>
     </div>
   </PageFrame>;

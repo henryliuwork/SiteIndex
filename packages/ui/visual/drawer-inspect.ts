@@ -15,13 +15,7 @@ export interface DrawerInspectResult {
  * 尚未完成 v0.9.8 迁移的抽屉名单（G9.8-1 阶段仅告警；W2/W3 完成后清空转为严格失败）。
  */
 export const UNMIGRATED_DRAWERS = new Set<string>([
-  "products-detail",
-  "products-tags",
-  "products-grouping",
   "products-trend",
-  "products-report",
-  "edm-grouping",
-  "edm-media-history",
   "todos-detail",
   "todos-rules",
   "seo-detail",
@@ -86,6 +80,9 @@ async function inspectCurrentDrawer(page: Page, drawerId: string): Promise<Drawe
     const footerJustify = footerContainer ? getComputedStyle(footerContainer).justifyContent : "";
     const footerGap = footerContainer ? Number.parseFloat(getComputedStyle(footerContainer).columnGap || getComputedStyle(footerContainer).gap || "0") : 0;
     const primaryIndex = footerButtons.findIndex((b) => b.classList.contains("si-button-primary"));
+    const footerRightAligned = footerContainer && footerButtons.length > 0
+      ? Math.abs(footerContainer.getBoundingClientRect().right - footerButtons[footerButtons.length - 1]!.getBoundingClientRect().right) <= 4
+      : true;
 
     const verticalScrollContainers = [...drawer.querySelectorAll<HTMLElement>("*")].filter((el) => {
       if (el.closest(".si-table-scroll")) return false;
@@ -111,6 +108,7 @@ async function inspectCurrentDrawer(page: Page, drawerId: string): Promise<Drawe
       desc,
       footerButtonCount: footerButtons.length,
       footerJustify,
+      footerRightAligned,
       footerGap: Math.round(footerGap),
       primaryIndex,
       h3Count,
@@ -151,7 +149,8 @@ async function inspectCurrentDrawer(page: Page, drawerId: string): Promise<Drawe
 
   // DR6: 底部按钮右对齐、主按钮最右、间距 12px
   if (raw.footerButtonCount > 0) {
-    if (raw.footerJustify !== "flex-end" && raw.footerJustify !== "end" && raw.footerJustify !== "right") {
+    const justifyOk = raw.footerJustify === "flex-end" || raw.footerJustify === "end" || raw.footerJustify === "right" || raw.footerRightAligned;
+    if (!justifyOk) {
       findings.push({ rule: "DR6", message: `[${drawerId}] 底部按钮未右对齐（justify-content=${raw.footerJustify || "none"}），请使用共享 DrawerFooter。` });
     }
     if (raw.footerButtonCount >= 2 && Math.abs(raw.footerGap - 12) > 2) {
