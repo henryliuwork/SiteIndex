@@ -110,7 +110,7 @@ B 维护 packages/ui/src/components/ 中的共享组件。页面组合这些组�
 | FilterBar | 筛选下拉优先于 pill；内容超过两行时可折叠，最多两行时不显示“更多筛选”。 |
 | Chip | ok / warn / danger / info / neutral；字号使用 --fs-caption、字重 600。处理状态等状态列统一使用 Chip。 |
 | Card / KpiCard | 卡片圆角 8px、内边距 16px；标题使用 --fs-section-title；KPI 数字使用 --fs-kpi。可点击卡片提供 hover 和 focus 状态。 |
-| Drawer | 右侧滑出，标准宽 480px，宽内容 720px；标题和关闭按钮固定，内容区独立滚动；支持 Esc、焦点陷阱和关闭后焦点返回。行详情、规则设置、趋势与配置类面板使用 Drawer。 |
+| Drawer | 右侧独立浮层（顶距标题栏 12px，右/下留白 14px，10px 圆角，1px 边框），仅保留两档宽度：standard（≤720px）与 wide（≤960px）。结构为：头部 → 可选吸顶工具条 → 唯一纵向滚动内容区 → 可选 `DrawerFooter`。完整内部规范见 §2.4。 |
 | Toast | 由 ToastProvider 提供全局右上角堆叠，并通过 useToast 调用。成功 3 秒后消失；错误需用户手动关闭。写操作结果通过 Toast 呈现，不在标题下方保留临时状态文案。 |
 | Notice | 内容区顶部的持续性横幅，支持 info / warn / error、图标和可选操作。用于需用户持续处理的状态。 |
 | EmptyState | 显示图标、空状态原因和下一步操作按钮。 |
@@ -171,6 +171,15 @@ v0.9.0 的 T7：可排序表头按升序、降序、默认三态循环；点击�
 | T4 数字对齐 | 数字列表头与数据单元格均右对齐，数据使用 `font-variant-numeric: tabular-nums`。 | 检查表头与每个可见数据单元格的计算对齐一致，且数据计算样式包含 `tabular-nums`。 |
 | T5 空列 | 完全没有值的列默认隐藏，可在列设置中恢复。 | 单测覆盖空列默认值与恢复。 |
 | T6 共享表格 | 所有 `hasTable` 路由必须使用共享 DataTable v2，不得自行拼接表格。 | 检查表格路由渲染 `.si-data-table`，并具备内部滚动区、`colgroup` 和 `table-layout: fixed`。 |
+
+### 2.4 Drawer 内部规范（DR1–DR8，v0.9.8）
+
+1. **外壳与宽度**：沿用独立浮层外壳（顶距标题栏 12px、右与下留 14px、10px 圆角、1px 边框）。宽度只保留两档：`standard`（≤720px，表单/列表/详情）与 `wide`（≤960px，含图表或 ≥5 列表格）；不新增第三档，同类内容在不同页面必须同宽。
+2. **四段结构**：头部（标题单行省略带 `title` 提示 + 可选对象标识 `description` + 右侧 ✕）→ 工具条（`toolbar`，可选吸顶，承载页内 `Segmented`、周期、筛选）→ 内容区（整个抽屉唯一的纵向滚动容器）→ 底部（`DrawerFooter`，右对齐、间距 12px、主按钮最右）。
+3. **副标题与说明**：`description` 仅允许对象标识（如 `SKU …`、域名、`规则 · 状态`、`来源 · 项目`），操作与口径说明改用标题旁 `InfoTooltip`，数据不全提醒用抽屉内 `Notice`。
+4. **共享内容组件**：内容区仅使用 `DrawerSection`（统一 `h4` 标题与细线分隔）、`DrawerMetricGrid`、`DrawerKeyValueList`、`DrawerList`、`DrawerState`（加载/报错/空态）与 `DrawerFooter`；禁止卡片套卡片、私有 `h3` 分区或非日志 `<pre>`。
+5. **交互**：有未保存表单输入的抽屉（`hasUnsavedChanges`）在点击 ✕、按 Esc 或点击遮罩关闭时，必须弹出二次确认弹窗防止丢失输入。
+6. **自动化断言（DR1–DR8）**：`ui:check` 在 4 个标准视口下校验外壳偏移（DR1）、宽度档位（DR2）、单一纵向滚动容器（DR3）、无横向溢出（DR4）、`description` 对象标识白名单（DR5）、底部按钮对齐与间距（DR6）、无私有 `h3` 与非日志 `<pre>`（DR7）及 4 视口全通过（DR8）。
 
 ## 3. 页面骨架与右上角操作区
 

@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProjectSummary, SiteConfig } from "@siteindex/shared";
 import { api, apiErrorDetails, apiErrorMessage, isMockApi } from "../../api";
-import { ApiErrorNotice, Button, Card, Chip, ConfirmDialog, Drawer, EmptyState, Notice, useToast } from "../../components";
+import { ApiErrorNotice, Button, Card, Chip, ConfirmDialog, Drawer, DrawerFooter, EmptyState, Notice, useToast } from "../../components";
 
 type CredentialState = "configured" | "not_configured" | "needs_reentry" | "unavailable";
 interface CredentialBridge {
@@ -194,7 +194,13 @@ export function WordPressCredentialsCard() {
         title={editingState === "configured" ? "替换 WordPress 凭据" : "配置 WordPress 凭据"}
         description={editing ? `${editing.origin} · 关联项目：${editing.projects.join("、")}` : undefined}
         width="standard"
-        footer={<><Button onClick={closeEditor} disabled={saving}>取消</Button><Button variant="primary" type="submit" form="si-wp-credential-form" disabled={saving}>{saving ? "保存中…" : "保存到本机"}</Button></>}
+        hasUnsavedChanges={Boolean(editing && (username.trim() || applicationPassword.trim()))}
+        footer={
+          <DrawerFooter>
+            <Button onClick={closeEditor} disabled={saving}>取消</Button>
+            <Button variant="primary" type="submit" form="si-wp-credential-form" disabled={saving}>{saving ? "保存中…" : "保存到本机"}</Button>
+          </DrawerFooter>
+        }
       >
         <form id="si-wp-credential-form" className="si-wp-credential-form" onSubmit={(event) => void saveCredentials(event)}>
           <label htmlFor="si-wp-username">WordPress 用户名</label>

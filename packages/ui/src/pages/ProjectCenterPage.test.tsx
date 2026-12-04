@@ -657,7 +657,7 @@ describe("ProjectCenterPage local-storage policy", () => {
     fireEvent.click(screen.getByRole("button", { name: /待处理提醒/ }));
     const attention = screen.getByRole("region", { name: "待处理提醒列表" });
     const cloudProject = await within(attention).findByText("Demo Catalog");
-    const projectRow = cloudProject.closest("article");
+    const projectRow = cloudProject.closest("section, article");
     expect(projectRow).toBeTruthy();
     expect(within(projectRow as HTMLElement).getByText("已识别为第三方同步目录；提醒仅可查看。")).toBeTruthy();
     expect(within(projectRow as HTMLElement).queryByRole("button", { name: "已处理" })).toBeNull();

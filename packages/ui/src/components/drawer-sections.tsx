@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { ApiErrorNotice } from "./ApiErrorNotice";
+import { EmptyState } from "./layout-primitives";
 import "./drawer-sections.css";
 
 export interface DrawerSectionProps {
@@ -64,12 +66,96 @@ export function DrawerKeyValueList({
 }) {
   return (
     <dl className={className ? `si-drawer-kv-list ${className}` : "si-drawer-kv-list"}>
-      {items.map((item) => (
-        <div key={item.label} className="si-drawer-kv-row">
+      {items.map((item, index) => (
+        <div key={`${item.label}-${index}`} className="si-drawer-kv-row">
           <dt>{item.label}</dt>
           <dd>{item.value}</dd>
         </div>
       ))}
     </dl>
+  );
+}
+
+export function DrawerFooter({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return <div className={className ? `si-drawer-footer-actions ${className}` : "si-drawer-footer-actions"}>{children}</div>;
+}
+
+export interface DrawerStateProps {
+  loading?: boolean;
+  loadingLabel?: string;
+  error?: unknown;
+  errorLabel?: string;
+  onRetry?: () => void;
+  empty?: boolean;
+  emptyTitle?: string;
+  emptyDescription?: ReactNode;
+  emptyAction?: ReactNode;
+  children?: ReactNode;
+}
+
+export function DrawerState({
+  loading = false,
+  loadingLabel = "正在加载…",
+  error,
+  errorLabel = "加载失败。",
+  onRetry,
+  empty = false,
+  emptyTitle = "暂无数据",
+  emptyDescription,
+  emptyAction,
+  children,
+}: DrawerStateProps) {
+  if (loading) {
+    return <div className="si-drawer-state-loading" role="status">{loadingLabel}</div>;
+  }
+  if (error) {
+    return <ApiErrorNotice label={errorLabel} error={error} onRetry={onRetry} />;
+  }
+  if (empty) {
+    return <EmptyState title={emptyTitle} action={emptyAction}>{emptyDescription}</EmptyState>;
+  }
+  return <>{children}</>;
+}
+
+export interface DrawerListItem {
+  key: string;
+  primary: ReactNode;
+  secondary?: ReactNode;
+  trailing?: ReactNode;
+  active?: boolean;
+  onClick?: () => void;
+}
+
+export function DrawerList({
+  items,
+  className,
+  ariaLabel,
+}: {
+  items: readonly DrawerListItem[];
+  className?: string;
+  ariaLabel?: string;
+}) {
+  return (
+    <ul className={className ? `si-drawer-list ${className}` : "si-drawer-list"} aria-label={ariaLabel}>
+      {items.map((item) => (
+        <li
+          key={item.key}
+          className={`si-drawer-list-item${item.onClick ? " is-clickable" : ""}${item.active ? " is-active" : ""}`}
+          onClick={item.onClick}
+        >
+          <div className="si-drawer-list-main">
+            <div className="si-drawer-list-primary">{item.primary}</div>
+            {item.secondary && <div className="si-drawer-list-secondary">{item.secondary}</div>}
+          </div>
+          {item.trailing && <div className="si-drawer-list-trailing">{item.trailing}</div>}
+        </li>
+      ))}
+    </ul>
   );
 }
