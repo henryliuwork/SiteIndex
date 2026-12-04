@@ -17,6 +17,9 @@ export const CLI_COMMANDS = [
   "schedule",
   "runner",
   "skills",
+  "agent",
+  "changes",
+  "todo",
 ] as const;
 export type CliCommand = (typeof CLI_COMMANDS)[number];
 

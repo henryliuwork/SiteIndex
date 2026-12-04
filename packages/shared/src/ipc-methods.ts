@@ -105,6 +105,8 @@ export const API_INVOKE_METHODS = [
   "jobs.cancel",
   "jobs.history",
   "jobs.running",
+  "agentActivity.list",
+  "agentActivity.append",
   "schedule.get",
   "schedule.save",
   "schedule.verify",
@@ -135,6 +137,8 @@ export const API_EVENT_METHODS = [
 export const PENDING_HANDLERS: readonly string[] = [
   "inventory.skuTimeline",
   "seo.indexHistory",
+  "agentActivity.list",
+  "agentActivity.append",
   "gsc.status",
   "gsc.connect",
   "gsc.disconnect",

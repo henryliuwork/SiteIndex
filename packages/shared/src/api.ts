@@ -431,6 +431,7 @@ export interface ProductFilters {
   tag?: string;
   category?: string;
   parent_only?: boolean;
+  source?: "feed" | "page";
 }
 
 export interface ProductFull {
@@ -833,6 +834,37 @@ export interface UpdateStatus {
 
 // ---------- 主接口 ----------
 
+// ---------- Agent 活动与增量变更（v0.10.0） ----------
+
+/** bot 经 `siteindex agent log` 追加上报的单条活动记录，存放于 `logs/agent_activity.jsonl`。 */
+export interface AgentActivityEntry {
+  id: string;
+  recorded_at: ISODateTime;
+  agent: string;
+  task: string;
+  /** 项目内相对路径列表（正斜杠）；严禁越出项目根目录。 */
+  outputs: string[];
+}
+
+export interface AppendAgentActivityInput {
+  agent: string;
+  task: string;
+  outputs?: string[];
+}
+
+/** `siteindex changes --since <runId>` 汇总的跨表稳定排序变更清单（仅 CLI，P3）。 */
+export interface ProjectChangesResult {
+  since_run_id: string | null;
+  latest_run_id: string | null;
+  since_at: ISODateTime | null;
+  latest_at: ISODateTime | null;
+  new_skus: InventoryEvent[];
+  removed_skus: InventoryEvent[];
+  price_changes: InventoryEvent[];
+  stock_changes: InventoryEvent[];
+  new_seo_issues: SeoIssue[];
+}
+
 export interface SiteIndexApi {
   updates?: {
     check(): Promise<UpdateStatus>;
@@ -1046,6 +1078,10 @@ export interface SiteIndexApi {
     running(id: ProjectId): Promise<{ runId: string; job: string } | null>;
     onProgress(cb: (p: JobProgress) => void): Unsubscribe;
     onFinished(cb: (r: JobResult) => void): Unsubscribe;
+  };
+  agentActivity?: {
+    list(id: ProjectId, limit?: number): Promise<AgentActivityEntry[]>;
+    append?(id: ProjectId, input: AppendAgentActivityInput): Promise<AgentActivityEntry>;
   };
   schedule: {
     get(id: ProjectId): Promise<ScheduleState>;

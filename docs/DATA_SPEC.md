@@ -45,6 +45,8 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 | `index/edm/*`、`_site-index/edm/*` | 用户或 EDM 技能；SiteIndex 的清单导出不会写入项目内固定路径 |
 | `index/site.json` | SiteIndex 设置界面 / 用户手改 |
 | `index/content/keywords.jsonl`、`index/ledgers/*` | agent 与用户，经 `siteindex ledger` 或软件界面；手写须严格遵守格式与排序 |
+| `index/logs/agent_activity.jsonl` | agent 经 `siteindex agent log` 追加写入（软件只读展示，不扫描项目工作目录） |
+| `index/todos/manual-state.jsonl`、`index/todos/history.jsonl` | 软件界面，或 agent 经 `siteindex todo update` / MCP `todo_update` 写入 |
 | `README.md` 用户区块 | 用户、agent、软件（README 页） |
 | `README.md` 自动区块、`_agent/`、`AGENTS.md`、`CLAUDE.md` | 仅 SiteIndex |
 | `index/`、`_agent/` 以外的其他目录与文件 | 用户与 agent 自由使用，软件不读写、不校验 |
@@ -267,6 +269,14 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 ### 5.20 `design/tokens.json`、`site/sitemaps.json`、`site/tech.json`
 同 v1.0（见 `schemas/`），tokens 增加 `email_safe: {font_stack, button_color}`。
 
+### 5.21 `logs/agent_activity.jsonl`（追加，v0.10.0）
+记录 bot 通过 `siteindex agent log` 主动上报的工作记录；软件仅读取该表展示，不扫描 `index/`、`_agent/` 以外的目录。
+```json
+{"id":"act-20261204-001","recorded_at":"2026-12-04T09:00:00Z","agent":"grokbot","task":"完成本周 EDM 选品草稿","outputs":["04-edm/emails/2026-12-04-winter-draft.html"]}
+```
+- 字段：`id`（字符串主键）、`recorded_at`（ISO 时间戳）、`agent`（非空名称）、`task`（非空任务说明）、`outputs`（项目内相对路径数组，正斜杠；路径越出项目根目录时拒绝写入，返回 `PATH_OUTSIDE_PROJECT`）。
+- 缺失该文件视为空列表，旧项目无需迁移。
+
 ## 6. 数据校验规则（validate）
 
 | 规则 id | 检查 |
@@ -281,6 +291,7 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 | `conflict_copy` | 同目录存在命名冲突副本（文件名含 冲突 / conflict / 副本 / `(1)` 等，可在设置补充模式） |
 | `stale` | daily 超过 36 小时未成功（项目级） |
 | `readme_markers` | README 自动区块标记不成对 |
+| `agent_activity_path` | `logs/agent_activity.jsonl` 的 `outputs` 含绝对路径或越出项目根目录的相对路径 |
 
 修复映射：
 
