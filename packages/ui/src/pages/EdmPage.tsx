@@ -7,9 +7,9 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { EdmCommandInput, EdmSkuIndexExportResult, JobResult, ListQuery, MediaPrepareSkuResult, RunLog, SkuGroupingRule, SkuImageFilters, SkuImageRow, StockStatus } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, DetailPanel, Drawer, FilterBar, FilterCheckbox, FilterPill, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, DetailPanel, Drawer, DrawerState, FilterBar, FilterCheckbox, FilterPill, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
 import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
-import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-settings-config/sku-grouping-preview";
+import { SkuGroupingRuleDrawer } from "./products/sku-grouping-drawer";
 import { getEdmMediaCapability } from "./edm/media-capability";
 import { edmMediaJobMonitor, type EdmMediaRunSnapshot } from "./edm/media-job-monitor";
 import { getEdmExportCapability, isEdmExportDefinitiveNoWrite, isEdmExportOutcomeUnknown } from "./edm/export-capability";
@@ -206,27 +206,6 @@ type EdmExportFeedback =
   | { projectId: string; result: EdmSkuIndexExportResult; safetyWarning?: string }
   | { projectId: string; error: { tone: "warn" | "error"; message: string } }
   | { projectId: string; localWarning: string };
-
-function EdmGroupingPreview({ projectId, rule, enabled }: { projectId: string; rule: SkuGroupingRule; enabled: boolean }) {
-  const previewQuery = useQuery({
-    queryKey: skuGroupingPreviewQueryKey(projectId, rule),
-    queryFn: () => fetchSkuGroupingPreview(api, projectId, rule),
-    enabled,
-    staleTime: 60_000,
-  });
-  const preview = previewQuery.data;
-  return <div className="si-edm-grouping-preview">
-    <div className="si-edm-grouping-rule"><span>当前规则</span><code>{rule.type} · {rule.value}</code></div>
-    {previewQuery.isLoading ? <p role="status">正在通过 Core 计算 SKU 分组预览…</p>
-      : previewQuery.isError ? <ApiErrorNotice label="SKU 分组预览加载失败。" error={previewQuery.error} onRetry={() => void previewQuery.refetch()} />
-        : preview ? <>
-          <div className="si-edm-grouping-stats"><span><strong>{preview.parents}</strong> 个父 SKU</span><span>已匹配 <strong>{preview.children}</strong> 个子 SKU</span><span>未匹配 <strong>{preview.unmatched}</strong> 个</span></div>
-          {preview.samples.length > 0 ? <ul>{preview.samples.slice(0, 6).map((sample) => <li key={sample.parent}><code>{sample.parent}</code><span>{sample.children.length} 个：{sample.children.slice(0, 4).join("、")}{sample.children.length > 4 ? " …" : ""}</span></li>)}</ul> : <p>当前规则没有可展示的分组样例。</p>}
-          {preview.collisions?.length ? <details><summary>有 {preview.collisions.length} 组父 SKU 本身也在售，已跳过分组</summary><ul>{preview.collisions.map((collision) => <li key={collision.parent}><code>{collision.parent}</code><span>子 SKU：{collision.children.length ? collision.children.join("、") : "未提供明细"}</span></li>)}</ul></details> : null}
-          <small>规则预览不代表父 SKU 的库存或在线率。</small>
-        </> : <p role="status">正在准备 SKU 分组预览…</p>}
-  </div>;
-}
 
 function ImageThumbnail({ src, label }: { src: string | null; label: string }) {
   const [failed, setFailed] = useState(false);
@@ -807,12 +786,24 @@ function EdmPageContent({
         {(selected.manual_image_url?.startsWith("http://") || selected.manual_image_url?.startsWith("https://") || selected.feed_image_url?.startsWith("http://") || selected.feed_image_url?.startsWith("https://")) && <Button size="small" onClick={() => void openSelectedImage()}><ExternalLink size={13} />打开图片</Button>}
       </div>}
     </DetailPanel>
-    <Drawer open={groupingDrawerOpen} onOpenChange={setGroupingDrawerOpen} title="配置父子 SKU 规则" description="仅当项目启用分组后，EDM 图片列表才会筛选父 SKU。预览由 Core 计算。" footer={<div className="si-edm-drawer-actions"><Button onClick={() => setGroupingDrawerOpen(false)}>关闭</Button><Button variant="primary" onClick={openGroupingSettings}>前往项目设置</Button></div>}>
-      <Notice tone="warn" title="当前未启用父子 SKU 分组">“仅展示父 SKU”暂时不会改变 EDM 图片列表。先在项目设置中启用规则，再返回这里筛选。</Notice>
-      <EdmGroupingPreview projectId={id} rule={groupingRule} enabled={groupingDrawerOpen} />
-    </Drawer>
+    <SkuGroupingRuleDrawer
+      open={groupingDrawerOpen}
+      onOpenChange={setGroupingDrawerOpen}
+      projectId={id}
+      rule={groupingRule}
+      title="配置父子 SKU 规则"
+      helpText="仅当项目启用分组后，EDM 图片列表才会筛选父 SKU。预览由 Core 计算。"
+      notice={<Notice tone="warn" title="当前未启用父子 SKU 分组">“仅展示父 SKU”暂时不会改变 EDM 图片列表。先在项目设置中启用规则，再返回这里筛选。</Notice>}
+      onOpenSettings={openGroupingSettings}
+    />
     <Drawer open={mediaHistoryDrawerOpen} onOpenChange={setMediaHistoryDrawerOpen} title="最近图片任务结果">
-      {recoveredMediaRun ? <MediaHistoryRecovery run={recoveredMediaRun} stale={mediaHistoryQuery.isError} /> : <p>暂无可显示的图片任务结果。</p>}
+      <DrawerState
+        empty={!recoveredMediaRun}
+        emptyTitle="暂无图片任务结果"
+        emptyDescription="暂无可显示的图片任务结果。"
+      >
+        {recoveredMediaRun && <MediaHistoryRecovery run={recoveredMediaRun} stale={mediaHistoryQuery.isError} />}
+      </DrawerState>
     </Drawer>
     <ConfirmDialog
       open={Boolean(pendingMediaPrepare)}
