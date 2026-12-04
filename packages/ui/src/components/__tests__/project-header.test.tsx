@@ -32,12 +32,14 @@ describe("ProjectHeader compact layout", () => {
     const header = container.querySelector(".si-project-header-single");
     expect(header).not.toBeNull();
     expect(header?.querySelector(".si-project-header-row")).toBeNull();
-    expect(header?.textContent).toContain("产品管理");
+    expect(header?.textContent).toContain("产品");
     expect(header?.textContent).toContain("导出 CSV");
     expect(header?.textContent).not.toContain(project.domain);
     expect(header?.textContent).not.toContain("同步完成");
     expect(header?.textContent).not.toContain("11-08 17:00");
     expect(header?.querySelector(`#${projectTabId(project.id, "products")}`)).not.toBeNull();
+    expect(within(header as HTMLElement).getByRole("button", { name: /项目待办/ })).toBeTruthy();
+    expect(within(header as HTMLElement).queryByRole("button", { name: /README/i })).toBeNull();
   });
 
   it("keeps the shared project navigation order and all project destinations", () => {
@@ -53,12 +55,12 @@ describe("ProjectHeader compact layout", () => {
 
     const destinations = [
       ["概览", "/p/demo-store"],
-      ["产品管理", "/p/demo-store/products"],
-      ["SEO优化", "/p/demo-store/seo"],
-      ["博客管理", "/p/demo-store/content"],
+      ["产品", "/p/demo-store/products"],
+      ["SEO", "/p/demo-store/seo"],
+      ["内容", "/p/demo-store/content"],
       ["EDM", "/p/demo-store/edm"],
-      ["设计Token", "/p/demo-store/design"],
-      ["抓取任务", "/p/demo-store/runs"],
+      ["设计", "/p/demo-store/design"],
+      ["运行", "/p/demo-store/runs"],
       ["设置", "/p/demo-store/settings/config"],
     ] as const;
     for (const [label, path] of destinations) {
@@ -85,7 +87,7 @@ describe("ProjectHeader compact layout", () => {
     expect(identity?.textContent).toContain("store.example.test");
     expect(identity?.textContent).toContain("同步完成");
     expect(identity?.textContent).not.toContain("导出 CSV");
-    expect(tabsRow?.textContent).toContain("产品管理");
+    expect(tabsRow?.textContent).toContain("产品");
     expect(tabsRow?.textContent).toContain("11-08 17:00");
     expect(tabsRow?.textContent).toContain("导出 CSV");
     expect(container.querySelector(".si-project-header-tabs-row .si-tabs")).not.toBeNull();
@@ -100,7 +102,7 @@ describe("ProjectHeader compact layout", () => {
     </MemoryRouter>);
     const scoped = within(container);
 
-    const productTab = scoped.getByRole("tab", { name: "产品管理" });
+    const productTab = scoped.getByRole("tab", { name: "产品" });
     expect(PROJECT_TABS.filter(({ value }) => value === "products")).toHaveLength(1);
     expect(scoped.queryByRole("tab", { name: "库存" })).toBeNull();
     expect(productTab.getAttribute("aria-selected")).toBe("true");
@@ -197,9 +199,9 @@ describe("ProjectHeader compact layout", () => {
       const menu = screen.getByRole("menu", { name: "更多项目页面" });
       fireEvent.keyDown(menu, { key: "ArrowDown" });
       expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
-      fireEvent.click(within(menu).getByRole("menuitem", { name: "SEO优化" }));
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "SEO" }));
       expect(screen.getByTestId("current-path").textContent).toBe("/p/demo-store/seo");
-      await waitFor(() => expect(screen.getByRole("tab", { name: "SEO优化" })).toBe(document.activeElement));
+      await waitFor(() => expect(screen.getByRole("tab", { name: "SEO" })).toBe(document.activeElement));
     } finally {
       rectSpy.mockRestore();
       if (oldClientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", oldClientWidth);
