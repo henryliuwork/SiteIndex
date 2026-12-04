@@ -10,8 +10,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  appendAgentActivity,
   atomicWrite,
   assertProjectStorageLocal,
+  computeProjectChanges,
   createCoreService,
   deleteLedger,
   pathsForProject,
@@ -154,7 +156,7 @@ async function writeEdmIndexNoClobber(outputPath: string, content: string): Prom
   }
 }
 
-const BOOLEAN_OPTIONS = new Set(["allow-oos", "force", "json", "repair", "parent-only", "include-excluded", "auto-collect", "only-child"]);
+const BOOLEAN_OPTIONS = new Set(["allow-oos", "force", "json", "repair", "parent-only", "include-excluded", "auto-collect", "only-child", "clear-note"]);
 const QUERY_CONTROL_OPTIONS = new Set(["page", "size", "search", "sort", "order"]);
 
 function parseArgs(argv: readonly string[]): ParsedArgs {
@@ -903,6 +905,85 @@ async function execute(runtime: Runtime, parsed: ParsedArgs): Promise<Outcome> {
       return success({ name: skill.info.name, platform, path: target }, "Skill 已安装到 " + target);
     }
     throw new CliError("BAD_ARGS", "skills 只支持 list、sync 或 install。");
+  }
+
+  if (command === "agent") {
+    const operation = requiredArg(rest, 0, "agent log <p> --agent <名称> --task <说明> [--output <相对路径>...]");
+    if (operation !== "log") throw new CliError("BAD_ARGS", "agent 目前只支持 log。");
+    const project = requiredArg(rest, 1, "agent log <p> --agent <名称> --task <说明> [--output <相对路径>...]");
+    const agentName = option(parsed.options, "agent")?.trim();
+    const taskDesc = option(parsed.options, "task")?.trim();
+    if (!agentName || !taskDesc) {
+      throw new CliError("BAD_ARGS", "agent log 必须提供 --agent <名称> 与 --task <说明>。");
+    }
+    const outputs = repeatableStrings(parsed.options, "output");
+    const projectPath = resolveProjectPath(project, runtime.cwd, runtime.settings);
+    const entry = await appendAgentActivity(
+      projectPath,
+      { agent: agentName, task: taskDesc, outputs },
+      { deviceId: runtime.deviceId, deviceName: runtime.deviceName },
+    );
+    return success(entry, `已记录 Agent 活动：${entry.agent} — ${entry.task}`);
+  }
+
+  if (command === "changes") {
+    const project = requiredArg(rest, 0, "changes <p> [--since <runId>]");
+    const sinceRunId = option(parsed.options, "since");
+    const projectPath = resolveProjectPath(project, runtime.cwd, runtime.settings);
+    const changes = await computeProjectChanges(projectPath, sinceRunId);
+    const summary = `变更汇总：新增 SKU ${changes.new_skus.length}，移除 ${changes.removed_skus.length}，调价 ${changes.price_changes.length}，库存变化 ${changes.stock_changes.length}，新增 SEO 问题 ${changes.new_seo_issues.length}。`;
+    return success(changes, summary);
+  }
+
+  if (command === "todo") {
+    const operation = requiredArg(rest, 0, "todo list <p> [--status <状态>] | update <p> <dedupe_key> [--status <状态>] [--note <文字>|--clear-note] | history <p> <dedupe_key>");
+    const VALID_TODO_STATUSES = new Set(["open", "in_progress", "done", "ignored", "pending_review"]);
+    if (operation === "list") {
+      const id = projectId(requiredArg(rest, 1, "todo list <p> [--status <状态>]"));
+      const status = option(parsed.options, "status")?.trim();
+      if (status && !VALID_TODO_STATUSES.has(status)) {
+        throw new CliError("BAD_ARGS", "不支持的待办状态: " + status);
+      }
+      const result = await runtime.service.todos.list(id);
+      const items = status ? result.items.filter((item) => item.state.status === status) : result.items;
+      return success({ ...result, items }, `共 ${items.length} 条待办。`);
+    }
+    if (operation === "update") {
+      const id = projectId(requiredArg(rest, 1, "todo update <p> <dedupe_key> [--status <状态>] [--note <文字>|--clear-note]"));
+      const dedupeKey = requiredArg(rest, 2, "todo update <p> <dedupe_key> [--status <状态>] [--note <文字>|--clear-note]");
+      const status = option(parsed.options, "status")?.trim();
+      const note = option(parsed.options, "note");
+      const clearNote = booleanOption(parsed.options, "clear-note");
+      if (note !== undefined && clearNote) {
+        throw new CliError("BAD_ARGS", "--note 与 --clear-note 不能同时使用。");
+      }
+      if (status !== undefined && !VALID_TODO_STATUSES.has(status)) {
+        throw new CliError("BAD_ARGS", "不支持的待办状态: " + status);
+      }
+      if (status === undefined && note === undefined && !clearNote) {
+        throw new CliError("BAD_ARGS", "todo update 至少需要提供 --status、--note 或 --clear-note。");
+      }
+      const nextNote: string | null | undefined = clearNote ? null : note;
+      const payload = status !== undefined
+        ? {
+            dedupe_key: dedupeKey,
+            status: status as "open" | "in_progress" | "done" | "ignored" | "pending_review",
+            ...(nextNote !== undefined ? { note: nextNote } : {}),
+          }
+        : {
+            dedupe_key: dedupeKey,
+            note: nextNote ?? null,
+          };
+      const updated = await runtime.service.todos.update(id, payload);
+      return success(updated, `待办已更新：${updated.dedupe_key}（${updated.status}）。`);
+    }
+    if (operation === "history") {
+      const id = projectId(requiredArg(rest, 1, "todo history <p> <dedupe_key>"));
+      const dedupeKey = requiredArg(rest, 2, "todo history <p> <dedupe_key>");
+      const history = await runtime.service.todos.history(id, dedupeKey);
+      return success(history, `共 ${history.length} 条变更历史。`);
+    }
+    throw new CliError("BAD_ARGS", "todo 只支持 list、update 或 history。");
   }
 
   throw new CliError("BAD_ARGS", "未知命令: " + command);

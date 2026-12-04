@@ -45,4 +45,11 @@ export { syncProjectSearchAnalytics } from "./gsc/project-service";
 export type { GscProjectSyncOptions } from "./gsc/project-service";
 
 export { backupJobOutputs, type JobBackupResult } from "./io/job-backup";
+export {
+  appendAgentActivity,
+  normalizeProjectRelativeOutput,
+  readAgentActivity,
+  type AppendAgentActivityOptions,
+} from "./agent-activity";
+export { computeProjectChanges } from "./changes";
 export const CORE_SCHEMA_VERSION = SCHEMA_VERSION;
