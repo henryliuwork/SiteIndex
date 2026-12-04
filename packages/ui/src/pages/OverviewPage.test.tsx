@@ -211,7 +211,7 @@ describe("OverviewPage 布局和操作", () => {
 
     const content = document.querySelector(".si-overview-content");
     expect([...content!.children].map((element) => element.classList[0] || element.tagName.toLowerCase())).toEqual([
-      "si-overview-modules", "si-overview-readme",
+      "si-summary-line", "si-overview-modules", "si-overview-readme",
     ]);
     expect(screen.queryByRole("heading", { name: "需要关注" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "变更记录" })).toBeNull();

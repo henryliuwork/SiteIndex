@@ -71,11 +71,30 @@ type ProjectRunLog = RunLog & {
   project_name: string;
 };
 
-function RunDetail({ run }: { run: ProjectRunLog }) {
+function formatRunDiagnosticText(run: ProjectRunLog): string {
+  const lines = [
+    `项目：${run.project_name} (${run.project_id})`,
+    `任务：${jobNames[run.job] ?? run.job} (${run.run_id})`,
+    `状态：${run.status}${run.exit_code != null ? ` (exit=${run.exit_code})` : ""}`,
+    `开始：${run.started_at}`,
+    `结束：${run.finished_at ?? "进行中"}`,
+    `设备：${run.device_name ?? "本机"}`,
+  ];
+  if (run.errors?.length) {
+    lines.push("错误：", ...run.errors.map((err) => `- ${err}`));
+  }
+  return lines.join("\n");
+}
+
+function RunDetail({ run, onCopyDiagnostic }: { run: ProjectRunLog; onCopyDiagnostic: (run: ProjectRunLog) => void }) {
   const statusText = run.status === "ok" ? "成功" : run.status === "partial" ? "部分完成" : run.status === "failed" ? "失败" : "已跳过";
+  const showCopy = run.status === "failed" || run.status === "partial";
   return (
     <div className="si-drawer-stack">
-      <DrawerSection title="运行信息">
+      <DrawerSection
+        title="运行信息"
+        actions={showCopy ? <Button size="small" onClick={() => onCopyDiagnostic(run)}>复制诊断</Button> : undefined}
+      >
         <DrawerKeyValueList items={[
           { label: "项目", value: run.project_name },
           { label: "任务", value: jobNames[run.job] ?? run.job },
@@ -730,7 +749,11 @@ export function ProjectCenterPage() {
         onConfirm={removeProject}
       />
       <Drawer open={Boolean(selectedRun)} onOpenChange={(open) => { if (!open) setSelectedRun(null); }} title="运行详情">
-        {selectedRun && <RunDetail run={selectedRun} />}
+        {selectedRun && <RunDetail run={selectedRun} onCopyDiagnostic={(run) => {
+          void api.shell.copyText(formatRunDiagnosticText(run))
+            .then(() => toast.success("已复制运行诊断信息。"))
+            .catch((cause) => toast.error(apiErrorMessage(cause, "复制诊断信息失败。")));
+        }} />}
       </Drawer>
     </div>
     </PageFrame>

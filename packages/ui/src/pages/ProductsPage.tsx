@@ -26,6 +26,9 @@ const priceOptions = [
   { value: "none", label: "全部价格" }, { value: "30", label: "近 30 天" }, { value: "60", label: "近 60 天" },
   { value: "90", label: "近 90 天" }, { value: "all", label: "有历史变动" },
 ] as const;
+const sourceOptions = [
+  { value: "all", label: "全部来源" }, { value: "feed", label: "Feed" }, { value: "page", label: "页面发现" },
+] as const;
 type ProductManagementFilters = ProductFilters & Pick<SkuStockFilters, "status" | "watched_only" | "price_changed_within">;
 type ProductManagementQuery = ListQuery<ProductManagementFilters>;
 type DrawerSegment = "overview" | "variants" | "history";
@@ -53,6 +56,7 @@ function productColumns(onOpen: (row: ProductManagementRow) => void, onOpenUrl: 
     { id: "stock_status", accessorFn: (row) => resolveRowStockStatus(row), header: "库存状态", meta: { width: 108, grow: 0, minWidth: 100, align: "start", text: "single" }, cell: ({ row }) => {
       const status = resolveRowStockStatus(row.original);
       if (status === "removed") return <Chip tone="neutral">已下架</Chip>;
+      if (status === "unknown") return <Chip tone="neutral">页面发现</Chip>;
       return <Chip tone={stockTone[status]}>{stockNames[status]}</Chip>;
     }, enableSorting: true },
     { id: "days_in_status", accessorFn: (row) => row.stock?.days_in_status ?? null, header: "持续", meta: { defaultHidden: true, width: 120, grow: 0, minWidth: 112, align: "end", text: "single", help: "子 SKU 当前库存状态自最近一次状态变化起持续的天数；父 SKU 暂不展示。" }, cell: ({ row }) => <span className="si-mono">{row.original.stock ? formatInventoryTableDuration(row.original.stock) : "—"}</span>, enableSorting: true },
@@ -579,8 +583,8 @@ export function ProductsPage() {
   const projectQuery = useQuery({ queryKey: projectQueryKeys.detail(id), queryFn: () => api.projects.get(id) });
   const parentOnly = Boolean(query.filters?.parent_only);
   const productListQuery = useQuery({
-    queryKey: ["products-merged", id, parentOnly, query.filters?.tag],
-    queryFn: () => api.products.list(id, { page: 1, pageSize: 0, filters: { parent_only: parentOnly || undefined, tag: query.filters?.tag } }),
+    queryKey: ["products-merged", id, parentOnly, query.filters?.tag, query.filters?.source],
+    queryFn: () => api.products.list(id, { page: 1, pageSize: 0, filters: { parent_only: parentOnly || undefined, tag: query.filters?.tag, source: query.filters?.source } }),
     placeholderData: (previous) => previous,
   });
   const inventoryListQuery = useQuery({
@@ -799,6 +803,7 @@ export function ProductsPage() {
                 <Select ariaLabel="库存状态" value={query.filters?.status ?? "all"} onValueChange={(value) => onFilter("status", !value || value === "all" ? undefined : value as SkuStockFilters["status"])} options={stockOptions} />
                 <Select ariaLabel="分类" value={query.filters?.category ?? "all"} onValueChange={(value) => onFilter("category", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部分类" }, ...categoryOptions.map((value) => ({ value, label: value }))]} />
                 <Select ariaLabel="价格变动" value={query.filters?.price_changed_within?.toString() ?? "none"} onValueChange={(value) => onFilter("price_changed_within", value === "none" ? undefined : value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={priceOptions} />
+                <Select ariaLabel="商品来源" value={query.filters?.source ?? "all"} onValueChange={(value) => onFilter("source", !value || value === "all" ? undefined : value as ProductFilters["source"])} options={sourceOptions} />
                 <Select ariaLabel="标签" value={query.filters?.tag ?? "all"} onValueChange={(value) => onFilter("tag", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部标签" }, ...(tagsQuery.data ?? []).map((item) => ({ value: item.tag, label: item.tag }))]} />
                 <FilterCheckbox label="仅关注分类" checked={Boolean(query.filters?.watched_only)} onCheckedChange={(checked) => onFilter("watched_only", checked || undefined)} />
               </FilterBar>

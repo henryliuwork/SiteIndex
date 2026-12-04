@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clipboard, FileCheck2, FileText, FolderOpen, RefreshCw } from "lucide-react";
+import { Bot, Clipboard, FileCheck2, FileText, RefreshCw } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import { EXIT, type AttentionItem, type OverviewData, type SeoIssue } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
@@ -9,6 +9,8 @@ import { ApiErrorNotice, Button, Notice, PageFrame, ProjectHeader, ProjectTabPan
 import { ProductModule, SeoModule, TodoModule } from "./overview/core-modules";
 import { ContentModule, DesignModule, JobsModule } from "./overview/secondary-modules";
 import { OverviewSummary, attentionDestination, labelAttentionText } from "./overview/summary";
+import { AgentAccessDrawer } from "./overview/agent-drawer";
+import { DataHealthBar } from "./overview/data-health";
 import { issueLabels } from "./seo/labels";
 import { hasFeedlessProductCollection } from "./project-settings-config/product-source";
 function projectPath(path: string, file: string): string {
@@ -50,6 +52,7 @@ export function OverviewPage() {
   const [syncMessage, setSyncMessage] = useState("");
   const [runId, setRunId] = useState<string | null>(null);
   const [guardAbortRunId, setGuardAbortRunId] = useState<string | null>(null);
+  const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
 
   useEffect(() => {
     setSyncMessage(""); setRunId(null); setRunning(false); setGuardAbortRunId(null);
@@ -154,7 +157,10 @@ export function OverviewPage() {
       project={summary}
       activeTab="overview"
       hasTabPanel
-      actions={<Button variant="primary" icon={<RefreshCw size={15} />} disabled={running} onClick={() => void runSync()}>{running ? "同步中…" : "立即同步"}</Button>}
+      actions={<>
+        <Button icon={<Bot size={15} />} onClick={() => setAgentDrawerOpen(true)}>Agent 接入</Button>
+        <Button variant="primary" icon={<RefreshCw size={15} />} disabled={running} onClick={() => void runSync()}>{running ? "同步中…" : "立即同步"}</Button>
+      </>}
       overflow={[
         { label: "校验本地数据文件", onSelect: () => void validateFiles(), icon: <FileCheck2 size={14} /> },
         { label: "复制 agent 接入指令", onSelect: () => void copyInstruction(), disabled: !overview?.agent_instruction, icon: <Clipboard size={14} /> },
@@ -164,6 +170,7 @@ export function OverviewPage() {
     <div className="si-page si-overview-page">
     <ProjectTabPanel projectId={summary.id} tab="overview">
     <div className="si-overview-content">
+    <DataHealthBar projectId={id} runs={jobsQuery.data} inventory={productQuery.data} seo={seoSummaryQuery.data} />
     {running && <Notice tone="info" title="每日同步进行中">{syncMessage || "正在同步项目数据…"}</Notice>}
     {guardAbortRunId && <Notice tone="warn" title="每日同步被商品消失比例保护拦截" action={<Button size="small" onClick={() => navigate(`/p/${id}/runs?run=${encodeURIComponent(guardAbortRunId)}`)}>查看运行记录</Button>}>本次同步未执行；可在运行记录中查看拦截原因。</Notice>}
     {summary.sync.state === "failed" && !running && <Notice tone="error" title="最近一次同步失败">请查看运行记录中的原因，或重新同步。</Notice>}
@@ -188,6 +195,12 @@ export function OverviewPage() {
     </>}
     </div>
     </ProjectTabPanel>
+    <AgentAccessDrawer
+      open={agentDrawerOpen}
+      onOpenChange={setAgentDrawerOpen}
+      project={project}
+      agentInstruction={overview?.agent_instruction ?? ""}
+    />
     </div>
   </PageFrame>;
 }
