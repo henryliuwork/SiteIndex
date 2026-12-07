@@ -8,6 +8,16 @@ import { DataTable } from "../table";
 import { StatusCells } from "../primitives";
 import type { ListQuery } from "@siteindex/shared";
 
+const virtualizerRef = vi.hoisted(() => ({ current: null as null | { measure: () => void; getTotalSize: () => number } }));
+vi.mock("@tanstack/react-virtual", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-virtual")>();
+  return { ...actual, useVirtualizer: (...args: Parameters<typeof actual.useVirtualizer>) => {
+    const virtualizer = actual.useVirtualizer(...args);
+    virtualizerRef.current = virtualizer;
+    return virtualizer;
+  } };
+});
+
 interface Row { id: string; label: string; kind: string }
 const columns: ColumnDef<Row, unknown>[] = [
   { accessorKey: "label", header: "名称", meta: { width: 200, grow: 1, minWidth: 120 } },
@@ -370,5 +380,57 @@ describe("DataTable v2", () => {
     const visibleRows = document.querySelectorAll("tbody tr:not(.si-virtual-space)");
     expect(visibleRows.length).toBeGreaterThan(0);
     expect(visibleRows.length).toBeLessThan(100);
+  });
+
+  it("resets scrolling and remeasures when switching to All, then removes the bottom spacer at the last row", async () => {
+    const allRows = Array.from({ length: 80 }, (_, index) => ({ id: `row-${index}`, label: `DEMO ${index}`, kind: "产品" }));
+    const props = { tableId: "test.table-v2", columns, getRowId: (row: Row) => row.id, onQueryChange: vi.fn(), height: 220 };
+    const { rerender } = render(<DataTable {...props} rows={allRows.slice(0, 50)} total={80} query={{ page: 1, pageSize: 50 }} />);
+    const scroll = document.querySelector<HTMLDivElement>(".si-table-scroll")!;
+    fireEvent.scroll(scroll, { target: { scrollTop: 1200 } });
+    expect(scroll.scrollTop).toBe(1200);
+    const measure = vi.spyOn(virtualizerRef.current!, "measure");
+
+    fireEvent.change(screen.getByRole("combobox", { name: "每页条数" }), { target: { value: "0" } });
+    expect(scroll.scrollTop).toBe(0);
+    expect(measure).toHaveBeenCalled();
+    measure.mockClear();
+    rerender(<DataTable {...props} rows={allRows} total={80} query={{ page: 1, pageSize: 0 }} />);
+    expect(measure).toHaveBeenCalled();
+    fireEvent.scroll(scroll);
+    await waitFor(() => expect(document.querySelector("tbody tr[data-row-id]")?.getAttribute("data-row-id")).toBe("row-0"));
+    const visibleRows = document.querySelectorAll("tbody tr[data-row-id]");
+    const bottomSpacer = document.querySelector<HTMLElement>("tbody tr:last-child.si-virtual-space td")!;
+    expect(Number.parseFloat(bottomSpacer.style.height)).toBe((80 - visibleRows.length) * 40);
+    expect(virtualizerRef.current!.getTotalSize()).toBe(80 * 40);
+
+    fireEvent.scroll(scroll, { target: { scrollTop: 80 * 40 - 400 } });
+    await waitFor(() => expect(document.querySelector("tbody tr:last-child")?.getAttribute("data-row-id")).toBe("row-79"));
+    expect(document.querySelector("tbody tr:last-child.si-virtual-space")).toBeNull();
+
+    measure.mockClear();
+    rerender(<DataTable {...props} rows={allRows} total={80} rowHeight={52} query={{ page: 1, pageSize: 0 }} />);
+    expect(measure).toHaveBeenCalled();
+    expect(virtualizerRef.current!.getTotalSize()).toBe(80 * 52);
+    measure.mockClear();
+    rerender(<DataTable {...props} rows={allRows.slice(0, 3)} total={3} rowHeight={52} query={{ page: 1, pageSize: 0 }} />);
+    expect(measure).toHaveBeenCalled();
+    fireEvent.scroll(scroll, { target: { scrollTop: 0 } });
+    await waitFor(() => expect(document.querySelectorAll("tbody tr[data-row-id]")).toHaveLength(3));
+    expect(document.querySelector("tbody .si-virtual-space")).toBeNull();
+    expect(virtualizerRef.current!.getTotalSize()).toBe(3 * 52);
+  });
+
+  it("renders every row with duplicate IDs without duplicate React keys or stale rows after updates", () => {
+    const duplicateRows = Array.from({ length: 4 }, (_, index) => ({ id: "duplicate", label: `DEMO ${index}`, kind: "产品" }));
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const props = { tableId: "test.table-v2", columns, getRowId: (row: Row) => row.id, onQueryChange: vi.fn(), query: { page: 1, pageSize: 0 } };
+    const { rerender } = render(<DataTable {...props} rows={duplicateRows} total={4} />);
+    expect([...document.querySelectorAll("tbody tr[data-row-id] td:first-child")].map((cell) => cell.textContent)).toEqual(duplicateRows.map((row) => row.label));
+    const updatedRows = duplicateRows.slice(0, 2).reverse();
+    rerender(<DataTable {...props} rows={updatedRows} total={2} />);
+    expect([...document.querySelectorAll("tbody tr[data-row-id] td:first-child")].map((cell) => cell.textContent)).toEqual(updatedRows.map((row) => row.label));
+    expect(consoleError.mock.calls.filter((args) => args.some((value) => typeof value === "string" && /same key|unique.*key/i.test(value)))).toEqual([]);
+    expect(document.querySelector("tbody .si-virtual-space")).toBeNull();
   });
 });
