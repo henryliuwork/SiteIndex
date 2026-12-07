@@ -7,7 +7,7 @@ import { EXIT, type InventorySummary, type JobResult, type ListQuery, type Produ
 import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
 import { ToastProvider } from "../components";
-import { ProductsPage } from "./ProductsPage";
+import { ProductsPage, ProductThumbnail } from "./ProductsPage";
 import { route as inventoryRoute } from "./inventory/route";
 import { formatInStockVariants, matchesFilteredStockRows, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus } from "./products/merged-rows";
 import { sortRows } from "../components/utils";
@@ -201,6 +201,19 @@ function findCell(row: HTMLElement, headerName: string): string | undefined {
 }
 
 describe("合并后的产品管理表", () => {
+  it("缩略图加载失败后更换地址会恢复图片", async () => {
+    const { container, rerender } = render(<ProductThumbnail src="https://demo-store.example.test/broken.png" />);
+    const image = container.querySelector("img")!;
+    fireEvent.error(image);
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByRole("img", { name: "暂无商品图片" })).toBeTruthy();
+
+    const newSrc = "https://demo-store.example.test/valid.png";
+    rerender(<ProductThumbnail src={newSrc} />);
+    await waitFor(() => expect(container.querySelector("img")?.getAttribute("src")).toBe(newSrc));
+    expect(screen.queryByRole("img", { name: "暂无商品图片" })).toBeNull();
+  });
+
   it("产品管理每个可排序字段都按展示字段重排", () => {
     const makeSortableParent = (name: "alpha" | "zulu"): ProductView => {
       const values = name === "alpha"
