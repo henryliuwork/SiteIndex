@@ -4,6 +4,7 @@ import { gunzipSync } from "node:zlib";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { EXIT, type SiteIndexErrorCode, type SkuAttributes, type StockStatus } from "@siteindex/shared";
 import { atomicWrite } from "../io/atomic-write";
+import { sanitizeProductImageUrl } from "../products/image-url";
 
 export type { StockStatus };
 
@@ -476,7 +477,7 @@ export function toSnapshot(items: readonly FeedItem[], site: FeedSiteConfig, tod
       price,
       compare_at_price: compareAt,
       currency: baseCurrency ?? saleCurrency ?? site.currency ?? "",
-      image_url: cleanUrl(typeof item.image_link === "string" ? item.image_link : undefined),
+      image_url: cleanUrl(sanitizeProductImageUrl(typeof item.image_link === "string" ? item.image_link : null) ?? undefined),
       stock_status: stock,
       qty,
     };

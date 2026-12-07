@@ -76,7 +76,7 @@ function commonCategory(children: readonly SkuStockView[]): string {
 
 /** Builds query-only parent rows; a real feed parent is a display key, not a stock member. */
 export function parentStockRows(rows: readonly SkuStockView[], asOf: ISODate,
-  parentSource: "derived" | "feed" | "explicit" = "derived"): ParentStockRows {
+  parentSource: "derived" | "feed" | "auto" | "explicit" = "derived"): ParentStockRows {
   const existingSkus = new Set(rows.map((row) => row.sku));
   const childrenByParent = new Map<string, SkuStockView[]>();
   for (const row of rows) {

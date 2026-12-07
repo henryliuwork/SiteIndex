@@ -36,7 +36,7 @@ function stubProductSite(products: readonly ProductFixture[]): void {
       name: product.name,
       ...(product.sku ? { sku: product.sku } : {}),
       ...(product.price !== undefined ? { offers: { "@type": "Offer", price: product.price, priceCurrency: "USD" } } : {}),
-      image: "/images/synthetic-product.jpg",
+      image: ["/Magento_Catalog/images/product/placeholder/image.jpg", "/images/synthetic-product.jpg"],
     };
     const html = `<html><head><title>${product.name}</title><script type="application/ld+json">${JSON.stringify(productLd)}</script></head><body><main><h1>${product.name}</h1></main></body></html>`;
     return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
@@ -134,7 +134,7 @@ describe("P7 page-discovered SKU catalog", () => {
     expect(skuRows).toHaveLength(197);
     expect(skuRows.every((row) => row.source === "page")).toBe(true);
     expect(skuRows.map((row) => row.sku)).toEqual([...skuRows.map((row) => String(row.sku))].sort());
-    expect(skuRows[0]).toMatchObject({ sku: "DEMO-PAGE-001", price: 1, currency: "USD" });
+    expect(skuRows[0]).toMatchObject({ sku: "DEMO-PAGE-001", price: 1, currency: "USD", image_url: "https://shop.example.test/images/synthetic-product.jpg" });
     const latest = await readJsonl(path.join(project, paths.inventoryLatest));
     expect(latest).toHaveLength(197);
     expect(latest.every((row) => row.stock_status === "unknown")).toBe(true);

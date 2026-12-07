@@ -11,6 +11,7 @@ import { backupJobOutputs } from "../io/job-backup";
 import { readJsonl, writeJsonl } from "../io/jsonl";
 import { resolveProjectLayoutOrLegacy } from "../io/project-layout";
 import { categorySlug, categorySlugForUrl } from "./category-url-rule";
+import { sanitizeProductImageUrl } from "../products/image-url";
 
 type HtmlNode = { type: string; name?: string; data?: string; attribs?: Record<string, string>; children?: HtmlNode[] };
 type JsonObject = Record<string, unknown>;
@@ -839,7 +840,7 @@ function pageCatalogObservation(row: Parsed, date: string, currency: string): Pa
       return [item.url, item.contentUrl].filter((source): source is string => typeof source === "string");
     }
     return [];
-  }).map((value) => cleanUrl(value, url)).find((value): value is string => !!value) ?? null;
+  }).map((value) => sanitizeProductImageUrl(cleanUrl(value, url))).find((value): value is string => !!value) ?? null;
   const record = sku && price !== null ? {
     sku,
     product_id: typeof product?.productID === "string" && product.productID.trim() ? product.productID.trim() : sku,

@@ -264,7 +264,7 @@ async function readGroupingConfig(projectPath: string, relativePath: string): Pr
     || !rule.value.trim()) {
     return { field, source: source(field, label), state: "invalid", rows: null, mode: "enabled" };
   }
-  if (rule.type === "regex" && rule.parent_source !== undefined && rule.parent_source !== "derived" && rule.parent_source !== "feed") {
+  if (rule.type === "regex" && rule.parent_source !== undefined && rule.parent_source !== "derived" && rule.parent_source !== "feed" && rule.parent_source !== "auto") {
     return { field, source: source(field, label), state: "invalid", rows: null, mode: "enabled" };
   }
   if (rule.type === "regex" && rule.case_insensitive !== undefined && typeof rule.case_insensitive !== "boolean") {
@@ -272,7 +272,7 @@ async function readGroupingConfig(projectPath: string, relativePath: string): Pr
   }
   const parsedRule: SkuGroupingRule = rule.type === "regex"
     ? { type: "regex", value: rule.value,
-      ...(rule.parent_source ? { parent_source: rule.parent_source as "derived" | "feed" } : {}),
+      ...(rule.parent_source ? { parent_source: rule.parent_source as "derived" | "feed" | "auto" } : {}),
       ...(typeof rule.case_insensitive === "boolean" ? { case_insensitive: rule.case_insensitive } : {}) }
     : { type: rule.type, value: rule.value };
   return {

@@ -14,6 +14,7 @@ import { compareKeys } from "../io/compare";
 import { groupProductRows } from "../products/parent-view";
 import type { SiteIndexError } from "@siteindex/shared";
 import { currencyMinorDigits } from "./currency";
+import { sanitizeProductImageUrl } from "../products/image-url";
 
 const GENERATED_MARKER = "<!-- siteindex:generated:edm-sku-index:v1 -->";
 const TABLE_HEADER = "| SKU | 标题 | 短描述 | URL | 图片 URL | 原价 | 折扣价 | 库存 |";
@@ -91,6 +92,7 @@ function normalizePublicUrl(value: unknown, variantSkus: readonly string[] = [])
 function supportedImageUrl(value: unknown): PublicUrlResult {
   const normalized = normalizePublicUrl(value);
   if (!normalized.url) return normalized;
+  if (!sanitizeProductImageUrl(normalized.url)) return { url: null, needsReview: false };
   const extension = path.posix.extname(new URL(normalized.url).pathname).toLowerCase();
   return extension === ".jpg" || extension === ".jpeg" || extension === ".png"
     ? normalized
@@ -194,7 +196,8 @@ function exportRows(input: EdmSkuIndexInput): ExportRow[] {
     if (product.status !== "active" || product.exclude_edm === 1) continue;
     if (product.row_kind === "parent") {
       const children = product.skus.filter((sku) => activeBySku.has(sku)).sort(compareKeys);
-      const feedParent = input.grouping?.rule.type === "regex" && input.grouping.rule.parent_source === "feed"
+      const feedParent = input.grouping?.rule.type === "regex"
+        && (input.grouping.rule.parent_source === "feed" || input.grouping.rule.parent_source === "auto")
         ? activeBySku.get(product.product_id) : undefined;
       const parentHasImage = feedParent && (supportedImageUrl(mediaBySku.get(feedParent.sku)?.image_url).url
         || supportedImageUrl(feedParent.image_url).url);

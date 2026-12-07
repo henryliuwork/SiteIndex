@@ -221,9 +221,9 @@ describe("product scenario queries", () => {
     });
   });
 
-  it.each(["legacy", "workspace"] as const)("returns the real feed parent and child stock in %s layout", async (layout) => {
+  it.each([["legacy", "feed"], ["workspace", "feed"], ["legacy", "auto"], ["workspace", "auto"]] as const)("returns the real parent and child stock in %s/%s layout", async (layout, parent_source) => {
     const { projectPath, paths } = await makeProject(layout, {
-      sku_grouping: { enabled: true, rule: { type: "regex", value: "^(.*CP)\\d+$", parent_source: "feed" } },
+      sku_grouping: { enabled: true, rule: { type: "regex", value: "^(.*CP)\\d+$", parent_source } },
     });
     const rows = [skuRecord("DEMOCP"), skuRecord("DEMOCP01"), skuRecord("MISSINGCP01")];
     await Promise.all([
@@ -238,7 +238,7 @@ describe("product scenario queries", () => {
         members: [{ sku: "DEMOCP", role: "parent", stock: stockView("DEMOCP") },
           { sku: "DEMOCP01", role: "child", stock: stockView("DEMOCP01") }] });
     }
-    expect((await api.products.groupFamily!("fixture", "MISSINGCP01")).data?.role).toBe("single");
+    expect((await api.products.groupFamily!("fixture", "MISSINGCP01")).data?.role).toBe(parent_source === "auto" ? "child" : "single");
   });
 
   it.each(["legacy", "workspace"] as const)("keeps case-insensitive real-parent grouping in %s config reads", async (layout) => {

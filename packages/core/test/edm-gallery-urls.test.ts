@@ -29,7 +29,8 @@ describe("EDM gallery URLs", () => {
       sku: product[0]!.sku, stock_status: "in_stock",
     }) + "\n");
     await writeFile(path.join(project, PATHS.productDetails), JSON.stringify({
-      handle: product[0]!.slug, gallery: [main, side, "javascript:alert(1)", side],
+      handle: product[0]!.slug, gallery: [main, side, "javascript:alert(1)", side,
+        "https://shop.example.test/Magento_Catalog/images/product/placeholder/image.jpg"],
     }) + "\n");
     const api = createCoreService({ resolveProject: () => project, deviceId: "gallery-test", cacheDir: path.join(root, "cache") });
     const query = { page: 1, pageSize: 20 } as const;
