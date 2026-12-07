@@ -72,13 +72,15 @@ function productColumns(onOpen: (row: ProductManagementRow) => void, onOpenUrl: 
   ];
 }
 
-function ProductThumbnail({ src }: { src: string | null }) {
+export function ProductThumbnail({ src }: { src: string | null }) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
   return src && !failed ? <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} /> : <span className="si-product-thumb-placeholder" role="img" aria-label="暂无商品图片" />;
 }
 
 function ProductPreview({ src, alt }: { src: string | null; alt: string }) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
   return <div className="si-product-detail-image">{src && !failed ? <img src={src} alt={alt} onError={() => setFailed(true)} /> : <ImageIcon size={32} aria-label="暂无商品图片" />}</div>;
 }
 
