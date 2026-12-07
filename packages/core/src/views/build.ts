@@ -21,6 +21,7 @@ import { withLock } from "../io/runner-lock";
 import { recoverDailyOutputTransaction } from "../jobs/daily-output-transaction";
 import { groupSkuIds } from "../inventory/sku-grouping";
 import { buildPriceHistory } from "../inventory/price-history";
+import { sanitizeProductImageUrl } from "../products/image-url";
 
 const PRODUCT_FIELDS = [
   "handle", "product_id", "title", "url", "category", "categories", "price_min", "price_max",
@@ -163,8 +164,8 @@ export function buildProductViews(
     }).sort(compareText)[0] ?? null;
 
     // 与 reference/scripts/build_views.py 一致：依 SKU 顺序取首个 feed 图，再取首个手动 main 图。
-    const feedImage = selected.map((variant) => variant.image_url).find((image): image is string => Boolean(image)) ?? null;
-    const manualImage = selected.map((variant) => csvString(media.get(variant.sku)?.get("main"), "image_url"))
+    const feedImage = selected.map((variant) => sanitizeProductImageUrl(variant.image_url)).find((image): image is string => Boolean(image)) ?? null;
+    const manualImage = selected.map((variant) => sanitizeProductImageUrl(csvString(media.get(variant.sku)?.get("main"), "image_url")))
       .find((image): image is string => Boolean(image)) ?? null;
     const imageSource = feedImage ? "feed" : manualImage ? "manual" : "none";
     const imageUrl = feedImage ?? manualImage;

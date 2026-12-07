@@ -25,6 +25,7 @@ import { compareKeys } from "../io/compare";
 import { parseJsonl, type JsonRecord } from "../io/jsonl";
 import { pathsForProject } from "../io/project-layout";
 import { groupSkuIds } from "../inventory/sku-grouping";
+import { sanitizeProductImageUrl } from "../products/image-url";
 import { normalizeEdmImageSourceUrl, normalizeEdmImageUrl } from "./sku-index";
 
 type SourceState = "ok" | "missing" | "invalid" | "unreadable";
@@ -432,8 +433,8 @@ function baseCandidateRows(sources: EdmSources, featuredThrough?: string): Candi
   return skus.filter((sku) => sku.status === "active").map((sku) => {
     const tag = tags.get(sku.sku);
     const mediaRow = media.get(sku.sku);
-    const feedRaw = sku.image_url;
-    const manualRaw = mediaRow?.image_url;
+    const feedRaw = sanitizeProductImageUrl(sku.image_url);
+    const manualRaw = sanitizeProductImageUrl(mediaRow?.image_url);
     const feedImage = normalizeEdmImageUrl(feedRaw);
     const manualImage = normalizeEdmImageUrl(manualRaw);
     const imageSource: EdmCandidate["image_source"] = priority.find((item) => item === "feed" ? Boolean(feedImage) : Boolean(manualImage)) ?? "none";

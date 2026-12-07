@@ -1,6 +1,15 @@
 import type { ProductView, SkuGroupingRule, SkuRecord, SkuStockView, StockStatus } from "@siteindex/shared";
 import { compareKeys } from "../io/compare";
 import { groupSkuIds } from "../inventory/sku-grouping";
+import { sanitizeProductImageUrl } from "./image-url";
+
+function cleanProductImages(row: ProductView): ProductView {
+  const feedImage = sanitizeProductImageUrl(row.feed_image_url);
+  const manualImage = sanitizeProductImageUrl(row.manual_image_url);
+  const image = feedImage ?? manualImage ?? sanitizeProductImageUrl(row.image_url);
+  return { ...row, feed_image_url: feedImage, manual_image_url: manualImage, image_url: image,
+    image_source: feedImage ? "feed" : manualImage ? "manual" : image ? row.image_source : "none" };
+}
 
 function groupedStockStatus(statuses: readonly StockStatus[]): StockStatus {
   if (statuses.some((status) => status === "in_stock")) return "in_stock";
@@ -28,6 +37,7 @@ function subsetProductRow(
   skuById: ReadonlyMap<string, SkuRecord>,
   stockBySku: ReadonlyMap<string, SkuStockView>,
 ): ProductView {
+  row = cleanProductImages(row);
   if (skuIds.length === row.skus.length) return { ...row, row_kind: "single", parent_sku: null };
   const selected = skuIds.flatMap((sku) => {
     const record = skuById.get(sku);
@@ -85,8 +95,16 @@ function parentProductRow(
     const stock = stockBySku.get(sku);
     return stock?.stock_status === stockStatus ? [stock.since] : [];
   }).sort(compareKeys)[0] ?? null;
+  const feedImage = childSkus.map((sku) => sanitizeProductImageUrl(productBySku.get(sku)?.feed_image_url)
+    ?? sanitizeProductImageUrl(skuById.get(sku)?.image_url)).find((image) => image !== null) ?? null;
+  const manualImage = childSkus.map((sku) => sanitizeProductImageUrl(productBySku.get(sku)?.manual_image_url))
+    .find((image) => image !== null) ?? null;
   return {
     ...source.row,
+    feed_image_url: feedImage,
+    manual_image_url: manualImage,
+    image_url: feedImage ?? manualImage,
+    image_source: feedImage ? "feed" : manualImage ? "manual" : "none",
     handle: source.row.handle,
     product_id: parent,
     category: commonValue(records.map((record) => record.category)),
@@ -139,6 +157,7 @@ function groupedProductRows(
 
   if (!parentOnly) {
     return products.map((row) => {
+      row = cleanProductImages(row);
       const parents = [...new Set(row.skus.flatMap((sku) => {
         const parent = parentByChild.get(sku);
         return parent ? [parent] : [];
