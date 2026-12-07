@@ -13,6 +13,7 @@ import { compareKeys } from "../io/compare";
 import { atomicWrite } from "../io/atomic-write";
 import { readCsv, writeCsv, type CsvRow } from "../io/csv";
 import { groupSkuIds } from "../inventory/sku-grouping";
+import { sanitizeProductImageUrl } from "../products/image-url";
 import { capWasmMemory } from "./wasm-memory";
 
 const MAX_SOURCE_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -728,9 +729,9 @@ function chooseRepresentative(
   const children = parentToChildren.get(requestedSku);
   if (!children) return activeBySku.has(requestedSku) ? requestedSku : null;
   const realParent = activeBySku.get(requestedSku);
-  if (realParent?.image_url) return requestedSku;
+  if (sanitizeProductImageUrl(realParent?.image_url)) return requestedSku;
   const sorted = [...children].sort(compareKeys);
-  const withImage = sorted.filter((sku) => activeBySku.get(sku)?.image_url);
+  const withImage = sorted.filter((sku) => sanitizeProductImageUrl(activeBySku.get(sku)?.image_url));
   const candidates = realParent ? withImage : sorted;
   return candidates.find((sku) => statusBySku.get(sku) === "in_stock") ?? candidates[0] ?? (realParent ? requestedSku : null);
 }
@@ -982,7 +983,8 @@ export async function runMediaJob(options: MediaJobOptions): Promise<MediaJobOut
       continue;
     }
     const record = activeBySku.get(representativeSku);
-    if (!record?.image_url) {
+    const sourceUrl = sanitizeProductImageUrl(record?.image_url);
+    if (!record || !sourceUrl) {
       results.push({ sku: requestedSku, status: "failed", reason: "没有可用的商品源图片。" });
       unknown.pop();
       errors.push("部分商品没有可用的源图片。");
@@ -992,7 +994,7 @@ export async function runMediaJob(options: MediaJobOptions): Promise<MediaJobOut
       continue;
     }
     try {
-      const outcome = await processSku(requestedSku, representativeSku, record, record.image_url, options,
+      const outcome = await processSku(requestedSku, representativeSku, record, sourceUrl, options,
         wordpressBase, credential, fetchImpl, ledger, isFirstNetworkRequest);
       results.push(outcome.result);
       unknown.pop();
