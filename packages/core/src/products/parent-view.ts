@@ -150,9 +150,9 @@ function groupedProductRows(
     });
   }
 
-  const feedMode = rule?.type === "regex" && rule.parent_source === "feed";
+  const feedMode = rule?.type === "regex" && (rule.parent_source === "feed" || rule.parent_source === "auto");
   const parentRows = groups.flatMap(({ parent, children }) => {
-    const hasRealParent = feedMode || (!rule && skuById.has(parent));
+    const hasRealParent = (feedMode || !rule) && skuById.has(parent);
     const members = hasRealParent ? [parent, ...children] : children;
     const row = parentProductRow(parent, members, productBySku, skuById, stockBySku);
     if (!row || !hasRealParent) return row ? [row] : [];
@@ -166,7 +166,7 @@ function groupedProductRows(
       in_stock_variants: childStocks.filter((stock) => stock?.stock_status === "in_stock").length,
     }];
   });
-  const groupedParents = new Set(groups.filter((group) => feedMode || (!rule && skuById.has(group.parent)))
+  const groupedParents = new Set(groups.filter((group) => (feedMode || !rule) && skuById.has(group.parent))
     .map((group) => group.parent));
   const singles: ProductView[] = [];
   for (const row of products) {

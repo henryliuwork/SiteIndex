@@ -107,6 +107,7 @@ import {
 } from "../projects/create-guard";
 import { hasPriceChangeWithin } from "../inventory/price-history";
 import { parentStockRows } from "../inventory/parent-stock-view";
+import { sanitizeProductImageUrl } from "../products/image-url";
 import { productManagementSummary } from "../inventory/product-management-summary";
 import { buildSkuInventoryTimeline } from "../inventory/sku-timeline";
 import { collectShopifyProductsJson } from "../crawl/shopify-store-api";
@@ -1095,7 +1096,7 @@ function defaultProductStockRows(snapshot: ProjectSnapshot) {
     ? parentStockRows(snapshot.skuStock, snapshot.asOf,
       snapshot.config.sku_grouping?.enabled
         ? snapshot.config.sku_grouping.rule.type === "regex"
-          && snapshot.config.sku_grouping.rule.parent_source === "feed" ? "feed" : "derived"
+          ? snapshot.config.sku_grouping.rule.parent_source ?? "derived" : "derived"
         : "explicit")
     : null;
   return { grouped, rows: grouped?.rows ?? snapshot.skuStock };
@@ -1224,8 +1225,8 @@ function imageRowForSku(
   manualBySku: ReadonlyMap<string, string | null>,
   priority: readonly ("feed" | "manual")[],
 ): SkuImageRow {
-  const feedImage = sku.image_url ?? null;
-  const manualImage = manualBySku.get(sku.sku) ?? null;
+  const feedImage = sanitizeProductImageUrl(sku.image_url);
+  const manualImage = sanitizeProductImageUrl(manualBySku.get(sku.sku));
   return {
     sku: sku.sku,
     title: sku.title,
@@ -1245,7 +1246,8 @@ function parentImageRow(
   manualBySku: ReadonlyMap<string, string | null>,
   priority: readonly ("feed" | "manual")[],
 ): SkuImageRow | null {
-  const representative = children.flatMap((sku) => {
+  const imageSkus = skuById.has(parent) ? [parent, ...children] : children;
+  const representative = imageSkus.flatMap((sku) => {
     const record = skuById.get(sku);
     return record ? [record] : [];
   })[0];
@@ -1254,8 +1256,8 @@ function parentImageRow(
   const stockStatus: StockStatus = statuses.includes("in_stock") ? "in_stock"
     : statuses.length > 0 && statuses.every((status) => status === "out_of_stock") ? "out_of_stock"
       : statuses.includes("preorder") ? "preorder" : "unknown";
-  const feedImage = children.map((sku) => skuById.get(sku)?.image_url ?? null).find((value) => value !== null) ?? null;
-  const manualImage = children.map((sku) => manualBySku.get(sku) ?? null).find((value) => value !== null) ?? null;
+  const feedImage = imageSkus.map((sku) => sanitizeProductImageUrl(skuById.get(sku)?.image_url)).find((value) => value !== null) ?? null;
+  const manualImage = imageSkus.map((sku) => sanitizeProductImageUrl(manualBySku.get(sku))).find((value) => value !== null) ?? null;
   return {
     sku: parent,
     title: representative.title,
@@ -2474,11 +2476,11 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       const metrics = filters?.summary_metric
         ? productManagementForSnapshot(snapshot, parentRows ?? defaultProductStockRows(snapshot)) : null;
       const rule = snapshot.config.sku_grouping?.rule;
-      const feedParents = rule?.type === "regex" && rule.parent_source === "feed";
+      const feedParents = rule?.type === "regex" && (rule.parent_source === "feed" || rule.parent_source === "auto");
       const grouped = parentRows?.grouped;
       const source = parentRows?.rows ?? snapshot.skuStock;
       const relatedRows = (row: SkuStockView): readonly SkuStockView[] =>
-        row.is_parent ? [...(feedParents ? [row] : []), ...(grouped?.childrenByParent.get(row.sku) ?? [])] : [row];
+        row.is_parent ? [...(feedParents && snapshot.skus.some((sku) => sku.sku === row.sku) ? [row] : []), ...(grouped?.childrenByParent.get(row.sku) ?? [])] : [row];
       const todaySkus = new Set(snapshot.events.filter((event) => event.date === snapshot.asOf).map((event) => event.sku));
       const watchedCategoryTokens = filters?.watched_only
         ? new Set(mergedCategoryRates(snapshot).filter((category) => category.watched).flatMap((category) => [...category.tokens]))
@@ -3040,15 +3042,14 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       if (parentOnly && groupingConfig) {
         const grouping = groupSkuIds(activeSkus.map((sku) => sku.sku), groupingConfig.rule);
         for (const group of grouping.groups) childrenByParent.set(group.parent, group.children);
-        const feedParents = groupingConfig.rule.type === "regex" && groupingConfig.rule.parent_source === "feed";
+        const feedParents = groupingConfig.rule.type === "regex"
+          && (groupingConfig.rule.parent_source === "feed" || groupingConfig.rule.parent_source === "auto");
         const parents = grouping.groups.flatMap(({ parent, children }) => {
-          const row = parentImageRow(parent, feedParents ? [parent, ...children] : children, skuById, latestBySku, manualBySku, priority);
-          if (!row) return [];
-          const real = feedParents ? skuById.get(parent) : undefined;
-          return [real ? { ...row, title: real.title, stock_status: latestBySku.get(parent)?.stock_status ?? "unknown" } : row];
+          const row = parentImageRow(parent, children, skuById, latestBySku, manualBySku, priority);
+          return row ? [row] : [];
         });
         const groupedChildren = new Set([...childrenByParent.values()].flat());
-        const groupedParents = new Set(feedParents ? grouping.groups.map((group) => group.parent) : []);
+        const groupedParents = new Set(feedParents ? grouping.groups.filter((group) => skuById.has(group.parent)).map((group) => group.parent) : []);
         const singles = activeSkus.filter((sku) => !groupedChildren.has(sku.sku) && !groupedParents.has(sku.sku))
           .map((sku) => imageRowForSku(sku, latestBySku, manualBySku, priority));
         sourceRows = [...parents, ...singles].sort((left, right) => compareKeys(left.sku, right.sku));
@@ -3056,13 +3057,6 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         sourceRows = activeSkus.map((sku) => imageRowForSku(sku, latestBySku, manualBySku, priority));
       }
       const galleries = new Map(snapshot.productDetails.map((detail) => [detail.handle, detail.gallery]));
-      const validImage = (value: string | null): string | null => {
-        if (!value) return null;
-        try {
-          const url = new URL(value);
-          return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.href : null;
-        } catch { return null; }
-      };
       const tagsBySku = latestLedgerRows(snapshot.skuTags, "sku");
       const tiers = configuredDiscountTiers(snapshot.config.edm?.discount_tiers);
       const rows = sourceRows.map((row) => {
@@ -3070,7 +3064,7 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
           ?? childrenByParent.get(row.sku)?.map((child) => skuById.get(child)?.handle).find((value) => !!value);
         const first = row.used === "feed" ? row.feed_image_url : row.used === "manual" ? row.manual_image_url : null;
         const gallery = [...new Set([first, ...(handle ? galleries.get(handle) ?? [] : [])]
-          .map(validImage).filter((url): url is string => !!url))];
+          .map(sanitizeProductImageUrl).filter((url): url is string => !!url))];
         return { ...row, discount_tier: selectedTier(tagsBySku.get(row.sku)?.discount_tier, tiers),
           ...(gallery.length > 1 ? { gallery_urls: gallery } : {}) };
       }).filter((row) => {

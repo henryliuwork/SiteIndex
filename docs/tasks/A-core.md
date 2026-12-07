@@ -1,5 +1,8 @@
 # 工作流 A · Core + CLI
 
+### v0.10.1 · PR 1（看板 #982）
+- [x] 修复 auto 真实父 SKU 重复、子库存聚合与 Magento 占位图过滤；回归与检查结果见 PR，安装包验收由 E 后续执行。
+
 **负责目录**：`packages/core/`、`packages/cli/`、`schemas/`、`fixtures/`、`reference/`
 **必读**：`docs/DATA_SPEC.md`（全文）、`docs/ARCHITECTURE.md` §6–§10、`fixtures/README.md`、`reference/scripts/`（Python 参考实现，行为以它为准；1.1 新增部分以 DATA_SPEC 为准）
 **原则**：纯 Node（≥ 20），不 import electron；所有输出与参考实现**逐字节一致**；所有路径来自 `@siteindex/shared` 的 `PATHS`。

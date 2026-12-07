@@ -231,11 +231,11 @@ async function readSiteSource(projectPath: string, relativePath: string): Promis
       const rawRule = value.sku_grouping.rule;
       if (!object(rawRule) || (rawRule.type !== "suffix" && rawRule.type !== "separator" && rawRule.type !== "regex")
         || typeof rawRule.value !== "string" || !rawRule.value.trim()) throw new Error("invalid grouping rule");
-      if (rawRule.type === "regex" && rawRule.parent_source !== undefined && rawRule.parent_source !== "derived" && rawRule.parent_source !== "feed") throw new Error("invalid parent source");
+      if (rawRule.type === "regex" && rawRule.parent_source !== undefined && rawRule.parent_source !== "derived" && rawRule.parent_source !== "feed" && rawRule.parent_source !== "auto") throw new Error("invalid parent source");
       if (rawRule.type === "regex" && rawRule.case_insensitive !== undefined && typeof rawRule.case_insensitive !== "boolean") throw new Error("invalid case sensitivity");
       grouping = { enabled: value.sku_grouping.enabled, rule: rawRule.type === "regex"
         ? { type: "regex", value: rawRule.value,
-          ...(rawRule.parent_source ? { parent_source: rawRule.parent_source as "derived" | "feed" } : {}),
+          ...(rawRule.parent_source ? { parent_source: rawRule.parent_source as "derived" | "feed" | "auto" } : {}),
           ...(typeof rawRule.case_insensitive === "boolean" ? { case_insensitive: rawRule.case_insensitive } : {}) }
         : { type: rawRule.type, value: rawRule.value } };
     }
@@ -394,14 +394,15 @@ function candidateRows(sources: EdmSources, parentOnly: boolean, extras: Scenari
     const bySku = new Map(base.map((row) => [row.candidate.sku, row]));
     const children = new Set(grouping.groups.flatMap((group) => group.children));
     const rule = sources.site.rows.grouping.rule;
-    const feedParents = rule.type === "regex" && rule.parent_source === "feed";
-    const parentIds = new Set(feedParents ? grouping.groups.map((group) => group.parent) : []);
+    const feedParents = rule.type === "regex" && (rule.parent_source === "feed" || rule.parent_source === "auto");
+    const parentIds = new Set(feedParents ? grouping.groups.filter((group) => bySku.has(group.parent)).map((group) => group.parent) : []);
     const parents = grouping.groups.flatMap((group) => {
       const childRows = group.children.flatMap((sku) => bySku.get(sku) ? [bySku.get(sku)!] : []);
       const realParent = feedParents ? bySku.get(group.parent) : undefined;
       const parent = aggregateParent(group.parent, realParent ? [realParent, ...childRows] : childRows, sources.site.rows!.imagePriority);
       if (!parent) return [];
       return realParent ? [{ ...parent, candidate: { ...realParent.candidate,
+        stock_status: groupedStatus(childRows.map((row) => row.candidate.stock_status)),
         image_url: parent.candidate.image_url, image_source: parent.candidate.image_source } }] : [parent];
     });
     const singles = base.filter((row) => !children.has(row.candidate.sku) && !parentIds.has(row.candidate.sku));

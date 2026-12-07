@@ -191,12 +191,12 @@ describe("EDM scenario queries", () => {
     expect(result.data?.rows[0]).toMatchObject({ stock_status: "in_stock", price: 20, tags: ["blue", "summer"] });
   });
 
-  it.each(["legacy", "workspace"] as const)("keeps a real feed parent once in %s queries", async (layout) => {
+  it.each([["legacy", "feed"], ["workspace", "feed"], ["legacy", "auto"], ["workspace", "auto"]] as const)("keeps a real parent once in %s/%s queries", async (layout, parent_source) => {
     const { projectPath, paths } = await makeProject(layout);
     await writeFile(path.join(projectPath, paths.site), JSON.stringify({
       schema_version: "1.0", domain: "shop.example.test", currency: "USD",
       edm: { cooldown_days: 21, image_priority: ["feed", "manual"], discount_tiers: [10] },
-      sku_grouping: { enabled: true, rule: { type: "regex", value: "^(.*CP)\\d+$", parent_source: "feed" } },
+      sku_grouping: { enabled: true, rule: { type: "regex", value: "^(.*CP)\\d+$", parent_source } },
     }));
     await populate(projectPath, paths, {
       skus: [{ sku: "DEMOCP" }, { sku: "DEMOCP01", image_url: "https://images.example.test/child.jpg" }, { sku: "MISSINGCP01" }],
@@ -204,10 +204,10 @@ describe("EDM scenario queries", () => {
     });
     const edm = service(projectPath).edm;
     const result = await edm.candidates("synthetic", { parent_only: true, stock: "any" });
-    expect(result.data?.rows.map((row) => row.sku)).toEqual(["DEMOCP", "MISSINGCP01"]);
-    expect(result.data?.rows[0]).toMatchObject({ stock_status: "out_of_stock", image_url: "https://images.example.test/child.jpg" });
+    expect(result.data?.rows.map((row) => row.sku)).toEqual(["DEMOCP", parent_source === "auto" ? "MISSINGCP" : "MISSINGCP01"]);
+    expect(result.data?.rows[0]).toMatchObject({ stock_status: "in_stock", image_url: "https://images.example.test/child.jpg" });
     const gaps = await edm.mediaGaps("synthetic", { parent_only: true, stock: "any" });
-    expect(gaps.data?.rows.map((row) => row.sku)).toEqual(["MISSINGCP01"]);
+    expect(gaps.data?.rows.map((row) => row.sku)).toEqual([parent_source === "auto" ? "MISSINGCP" : "MISSINGCP01"]);
   });
 
   it.each(["legacy", "workspace"] as const)("preserves case-insensitive real-parent grouping in %s EDM reads", async (layout) => {
@@ -230,7 +230,7 @@ describe("EDM scenario queries", () => {
 
     const result = await service(projectPath).edm.candidates("synthetic", { parent_only: true, stock: "any" });
     expect(result.data?.rows.map((row) => row.sku)).toEqual(["DEMO-SINGLE", "demoCP"]);
-    expect(result.data?.rows.find((row) => row.sku === "demoCP")).toMatchObject({ stock_status: "out_of_stock" });
+    expect(result.data?.rows.find((row) => row.sku === "demoCP")).toMatchObject({ stock_status: "in_stock" });
   });
 
   it("reports absent and incompatible images without fetching or exposing unsafe URLs", async () => {
