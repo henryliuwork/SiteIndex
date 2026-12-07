@@ -1,5 +1,8 @@
 # 工作流 B · UI
 
+## v0.10.1 · DataTable 显示全部
+- [x] PR 2（#982）：切换页长时复位滚动，页长、行数和行高变化后重新测量；虚拟行使用 ID + 索引 key，overscan 调整为 6，末行不保留尾部占位；补充显示全部与重复 ID 回归测试。
+
 **负责目录**：`packages/ui/`
 **必读**：`docs/DESIGN.md`（全文）、`docs/PRD.md` §4–§5、`packages/shared/src/api.ts`、`design/README.md` 与 `design/demo/*.dc.html`（21 个画板，界面以此为准）
 **原则**：只依赖 `@siteindex/shared`；所有数据通过 `window.siteindex`（`SiteIndexApi`）获取；浏览器中用 mock 独立运行，不需要 Electron。

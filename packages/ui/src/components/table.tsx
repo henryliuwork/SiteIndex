@@ -177,7 +177,7 @@ export function DataTable<T, F = Record<string, unknown>>({
     initialRect: { width: availableWidth || 800, height: 400 },
     initialOffset: 0,
     estimateSize: () => resolvedRowHeight,
-    overscan: 2,
+    overscan: 6,
     rangeExtractor: (range) => {
       const indexes = new Set(defaultRangeExtractor(range));
       for (const index of pinnedActionIndices) indexes.add(index);
@@ -190,6 +190,14 @@ export function DataTable<T, F = Record<string, unknown>>({
   const selectedVisibleCount = rowModel.rows.filter((row) => selectedIds.has(row.id)).length;
   const allVisibleSelected = rowModel.rows.length > 0 && selectedVisibleCount === rowModel.rows.length;
   const pageSize = pageSizeState.pageSize;
+
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [pageSize]);
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [pageSize, rows.length, resolvedRowHeight, virtualizer]);
 
   useEffect(() => {
     if (headerSelectionRef.current) headerSelectionRef.current.indeterminate = selectedVisibleCount > 0 && !allVisibleSelected;
@@ -392,7 +400,7 @@ export function DataTable<T, F = Record<string, unknown>>({
     const selected = selectedIds.has(row.id);
     virtualRowNodes.push(
       <tr
-        key={row.id}
+        key={`${row.id}-${virtualRow.index}`}
         data-row-id={row.id}
         style={{ height: virtualRow.size }}
         className={(onRowClick ? "is-clickable " : "") + (selectedRowId === row.id || selected ? "is-selected" : "")}
@@ -435,7 +443,9 @@ export function DataTable<T, F = Record<string, unknown>>({
       </tr>,
     );
   }
-  const trailingSpacerHeight = Math.max(0, virtualizer.getTotalSize() - previousVirtualEnd);
+  const trailingSpacerHeight = virtualRows.at(-1)?.index === rowModel.rows.length - 1
+    ? 0
+    : Math.max(0, virtualizer.getTotalSize() - previousVirtualEnd);
 
   return (
     <section
