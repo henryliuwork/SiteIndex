@@ -258,6 +258,8 @@ export interface ProjectSummary {
   today: { restock: number; oos: number; price: number; new: number; removed: number };
   attention: number; // 待处理提醒数
   warnings: string[]; // 卡片上的异常说明，如 "尚未填写 GMC feed"
+  /** 单项目加载失败时的脱敏错误；仍保留登记标识供展示与移除，不代表有效业务数据。 */
+  load_error?: string | null;
   /** Only set when the path matches a known sync root; absence does not certify local storage. */
   storage_location?: "known_cloud_sync";
   runner_device: string | null;
@@ -730,12 +732,22 @@ export interface EdmCampaignSafetyData {
 // ---------- README / 文件夹 / 分类 ----------
 
 export interface ReadmeData {
+  /** README.md 原始字节的 revision；只经 IPC 传递，不写入文档。 */
+  revision?: string;
   user_blocks: { overview: string; focus: string; rules: string };
   auto_blocks: { id: string; title: string; updated_at: ISODateTime | null; schedule: string }[];
   /** User sections whose headings are absent from README.md. */
   missing_user_blocks?: (keyof ReadmeData["user_blocks"])[];
   /** @deprecated 2026-10-27 起软件不再管理工作区文件夹（docs/decisions/2026-10-27-data-index-focus.md），待 A/B/C 移除调用后删除。 */
   folder_map: FolderRow[];
+}
+
+export type ReadmeUserSectionKey = keyof ReadmeData["user_blocks"];
+
+/** 保留完整 blocks 参数；仅更新 dirty_paths 指定区块，清空须显式列入 clear。 */
+export interface ReadmeSaveOptions extends ConfigSaveOptions {
+  dirty_paths?: ReadmeUserSectionKey[];
+  clear?: ReadmeUserSectionKey[];
 }
 
 export interface FolderRow {
@@ -753,6 +765,8 @@ export interface CategoriesConfig {
 }
 
 export interface CategoryPreview {
+  /** 保存并回读后的 site.json revision；只经 IPC 传递。 */
+  revision?: string;
   categories: { slug: string; name: string; url: string; sku_count: number }[];
   uncategorized: number;
   multi_matched: number;
@@ -762,6 +776,8 @@ export interface CategoryPreview {
 // ---------- 运行 / 计划 / 执行设备 ----------
 
 export interface ScheduleState {
+  /** 与 config 同次读取的 site.json revision；只经 IPC 传递。 */
+  revision?: string;
   config: ScheduleConfig;
   registered: boolean; // 已注册到系统计划任务
   next_runs: { job: string; at: ISODateTime | null }[];
@@ -1061,13 +1077,14 @@ export interface SiteIndexApi {
   };
   readme: {
     get(id: ProjectId): Promise<ReadmeData>;
-    saveUserBlocks(id: ProjectId, blocks: ReadmeData["user_blocks"]): Promise<void>;
+    saveUserBlocks(id: ProjectId, blocks: ReadmeData["user_blocks"], options?: ReadmeSaveOptions): Promise<void>;
     refresh(id: ProjectId): Promise<{ runId: string }>;
   };
   categories: {
-    get(id: ProjectId): Promise<CategoriesConfig>;
+    /** revision 对应 site.json 原始字节，不属于持久化分类配置。 */
+    get(id: ProjectId): Promise<CategoriesConfig & { revision?: string }>;
     preview(id: ProjectId, config: CategoriesConfig): Promise<CategoryPreview>;
-    save(id: ProjectId, config: CategoriesConfig): Promise<CategoryPreview>; // 保存并重新归类
+    save(id: ProjectId, config: CategoriesConfig, options?: ConfigSaveOptions): Promise<CategoryPreview>; // 保存并重新归类
   };
   /** @deprecated 2026-10-27 起软件不再管理工作区文件夹（docs/decisions/2026-10-27-data-index-focus.md），待 A/B/C 移除调用后删除。 */
   folders: {
@@ -1096,7 +1113,7 @@ export interface SiteIndexApi {
   };
   schedule: {
     get(id: ProjectId): Promise<ScheduleState>;
-    save(id: ProjectId, config: ScheduleConfig): Promise<ScheduleState>;
+    save(id: ProjectId, config: ScheduleConfig, options?: ConfigSaveOptions): Promise<ScheduleState>;
     verify?(id: ProjectId, opts?: { repair?: boolean }): Promise<ScheduleVerification>;
     listOrphans?(): Promise<{ taskName: string; path: string; reason: string }[]>;
     removeOrphan?(taskName: string): Promise<void>;
