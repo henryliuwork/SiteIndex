@@ -114,8 +114,10 @@ export function ReadmeEditorPanel({ projectId, projectPath, embedded = false }: 
   };
   const reload = async () => {
     if (dirty && !window.confirm("重新载入将放弃未保存的 README 修改，继续吗？")) return;
-    const result = await readmeQuery.refetch();
-    if (result.data) { baseline.current = result.data; setDraft(result.data.user_blocks); setSaveError(""); }
+    try {
+      const result = await readmeQuery.refetch({ throwOnError: true });
+      if (result.data) { baseline.current = result.data; setDraft(result.data.user_blocks); setSaveError(""); toast.success("README 已重新载入。"); }
+    } catch (cause) { toast.error(apiErrorMessage(cause, "重新载入 README 失败，草稿已保留。")); }
   };
   const onSave = async () => {
     const original = baseline.current;

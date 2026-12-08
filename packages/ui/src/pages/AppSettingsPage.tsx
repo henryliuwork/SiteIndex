@@ -143,7 +143,7 @@ export function AppSettingsPage() {
     if (!draft) return;
     try {
       const selected = await api.settings.chooseDirectory(draft.projects_root);
-      if (selected) await saveSettings({ projects_root: selected });
+      if (selected && await saveSettings({ projects_root: selected }, null)) toast.success("项目根目录已保存");
     } catch (error) {
       toast.error("选择目录失败：" + apiErrorMessage(error, "请稍后重试"));
     }
