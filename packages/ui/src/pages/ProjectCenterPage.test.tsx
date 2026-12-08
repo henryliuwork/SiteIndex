@@ -46,6 +46,29 @@ async function expectToast(message: string, tone: "success" | "error") {
 }
 
 describe("ProjectCenterPage add existing project flow", () => {
+  it("isolates broken registrations and retains removal without querying their business data", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const mockApi = createMockApi();
+    const healthy = (await mockApi.projects.list())[0]!;
+    const broken = { ...healthy, id: "broken", name: "Broken fixture", path: "C:/Fixture/broken", load_error: "配置无法解析" };
+    let registered = [broken, healthy];
+    vi.spyOn(mockApi.projects, "list").mockImplementation(async () => registered);
+    const history = vi.spyOn(mockApi.jobs, "history");
+    const schedule = vi.spyOn(mockApi.schedule, "get");
+    const remove = vi.fn(async () => { registered = [healthy]; });
+    mockApi.projects.remove = remove;
+    setTestApiOverrides({ api: mockApi, isMockApi: true });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ToastProvider><MemoryRouter><ProjectCenterPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
+    expect(await screen.findByText("Broken fixture：项目加载失败")).toBeTruthy();
+    expect(await screen.findByRole("link", { name: healthy.name })).toBeTruthy();
+    expect(history.mock.calls.every(([id]) => id !== "broken")).toBe(true);
+    expect(schedule.mock.calls.every(([id]) => id !== "broken")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "移除登记" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "移除项目" }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("broken"));
+    await waitFor(() => expect(screen.queryByText("Broken fixture：项目加载失败")).toBeNull());
+  });
   it("adds a project, refreshes the center, opens its path, navigates by ID, and reports duplicates", async () => {
     const mockApi = createMockApi();
     const openPath = vi.spyOn(mockApi.shell, "openPath");

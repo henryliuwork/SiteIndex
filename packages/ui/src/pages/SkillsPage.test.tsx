@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { resetTestApiOverrides, setTestApiOverrides } from "../api";
@@ -14,6 +14,24 @@ afterEach(() => {
 });
 
 describe("SkillsPage skill catalog", () => {
+  it("refreshes the catalog, detail and targets after installing one Skill", async () => {
+    const mockApi = createMockApi();
+    const list = vi.spyOn(mockApi.skills, "list");
+    const detail = vi.spyOn(mockApi.skills, "get");
+    const targets = vi.spyOn(mockApi.skills, "targets");
+    setTestApiOverrides({ api: mockApi, isMockApi: true });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("radio", { name: /stock-report/ }));
+    const install = (await screen.findAllByRole("button", { name: /^(安装|更新|重新安装)$/ }))[0]!;
+    const before = [list.mock.calls.length, detail.mock.calls.length, targets.mock.calls.length];
+    fireEvent.click(install);
+    await waitFor(() => {
+      expect(list.mock.calls.length).toBeGreaterThan(before[0]!);
+      expect(detail.mock.calls.length).toBeGreaterThan(before[1]!);
+      expect(targets.mock.calls.length).toBeGreaterThan(before[2]!);
+    });
+  });
   it("lists the manual image Skill and keeps media writes out of sku-media-enrich", async () => {
     const mockApi = createMockApi();
     setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { JobResult, SiteIndexApi } from "@siteindex/shared";
+import { INIT_STEPS } from "@siteindex/shared";
 import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
 import { NewProjectWizardPage } from "./NewProjectWizardPage";
@@ -276,4 +277,54 @@ describe("NewProjectWizardPage workspace step", () => {
     expect(screen.queryByRole("button", { name: "下一步：Agent 工作区" })).toBeNull();
     expect(screen.getByRole("button", { name: "创建项目" })).toBeTruthy();
   }, 30_000);
+});
+
+
+describe("v0.10.5 wizard timing", () => {
+  it("keeps the SKU input mounted and focused until the changed parsing settings are rechecked", async () => {
+    const mock = createMockApi(); mock.workspace = undefined;
+    setTestApiOverrides({ api: mock, isMockApi: true });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ToastProvider><WizardDraftProvider><MemoryRouter initialEntries={["/new/url"]}><Routes><Route path="/new/*" element={<NewProjectWizardPage />} /></Routes></MemoryRouter></WizardDraftProvider></ToastProvider></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "检测" }));
+    const next = await screen.findByRole("button", { name: "下一步：数据源" });
+    await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(next);
+    fireEvent.click(await screen.findByRole("button", { name: "检测 Feed" }));
+    const sku = await screen.findByLabelText("SKU 字段") as HTMLInputElement;
+    sku.focus();
+    for (const value of ["s", "sk", "sku"]) fireEvent.change(sku, { target: { value } });
+    expect(screen.getByLabelText("SKU 字段")).toBe(sku);
+    expect(document.activeElement).toBe(sku);
+    expect(sku.value).toBe("sku");
+    expect(screen.getByText("解析设置已修改，需重新检测 Feed。")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "下一步：品牌配置" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "重新检测" }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "下一步：品牌配置" }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it.each([["ok", "event"], ["failed", "event"], ["ok", "history"]] as const)("receives a fast %s init result through %s", async (status, delivery) => {
+    const mock = createMockApi(); mock.workspace = undefined;
+    let finish: (result: JobResult) => void = () => undefined;
+    vi.spyOn(mock.jobs, "onFinished").mockImplementation((cb) => { finish = cb; return () => undefined; });
+    const result: JobResult = { runId: "fast-init", job: "init", status, exitCode: status === "ok" ? 0 : 1, summary: "Fast fixture",
+      steps: INIT_STEPS.map((key) => ({ key, status: status === "failed" && key === "daily" ? "failed" : "ok" })) };
+    vi.spyOn(mock.jobs, "history").mockResolvedValue(delivery === "history" ? [{ run_id: result.runId, job: "init", status, steps: result.steps,
+      started_at: "2026-12-08T00:00:00Z", finished_at: "2026-12-08T00:00:01Z" }] : []);
+    vi.spyOn(mock.projects, "create").mockImplementation(async () => {
+      if (delivery === "event") finish(result);
+      return { id: "woo", runId: "fast-init" };
+    });
+    setTestApiOverrides({ api: mock, isMockApi: true });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ToastProvider><WizardDraftProvider><MemoryRouter initialEntries={["/new/url"]}><Routes><Route path="/new/*" element={<NewProjectWizardPage />} /></Routes></MemoryRouter></WizardDraftProvider></ToastProvider></QueryClientProvider>);
+    fireEvent.change(await screen.findByRole("textbox", { name: "网站地址" }), { target: { value: "woo.example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "检测" }));
+    const next = await screen.findByRole("button", { name: "下一步：数据源" });
+    await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(next);
+    fireEvent.click(await screen.findByRole("button", { name: "下一步：品牌配置" }));
+    fireEvent.click(await screen.findByRole("button", { name: "创建项目" }));
+    expect(await screen.findByRole("heading", { name: status === "ok" ? "项目创建完成" : "创建完成，但有步骤失败" })).toBeTruthy();
+  });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import type { AppSettings, AppSettingsSnapshot, SettingsPatch, SkillPlatform } from "@siteindex/shared";
@@ -48,6 +48,9 @@ export function AppSettingsPage() {
   const runningJobsQuery = useAnyRunningJob(activeTab === "about" && updates.status?.state === "ready");
   const [draft, setDraft] = useState<AppSettings | null>(null);
   const [saving, setSaving] = useState(false);
+  const pending = useRef(new Map<string, unknown>());
+  const savingPromise = useRef<Promise<boolean> | null>(null);
+  const [saveError, setSaveError] = useState("");
   const [saveConflict, setSaveConflict] = useState(false);
   const [testingBrowser, setTestingBrowser] = useState(false);
   const [installingCli, setInstallingCli] = useState(false);
@@ -58,48 +61,78 @@ export function AppSettingsPage() {
     if (loaded) setDraft((current) => current ?? loaded);
   }, [settingsQuery.data]);
 
-  const saveSettings = async (patch: SettingsPatch, message: string | null = "已保存") => {
-    const baseline = settingsQuery.data;
-    if (saving || !baseline) return false;
-    const changes = changedSettings(patch, baseline);
-    if (!changes.length) return true;
-    const dirtyPatch: Record<string, unknown> = {};
-    for (const { path, value } of changes) {
-      const [key, field] = path.split(".");
-      if (field) dirtyPatch[key!] = { ...(dirtyPatch[key!] as object | undefined), [field]: value };
-      else dirtyPatch[key!] = value;
+  const saveSettings = (patch: SettingsPatch, message: string | null = "已保存"): Promise<boolean> => {
+    const baseline = queryClient.getQueryData<AppSettingsSnapshot>(["settings"]);
+    if (!baseline) return Promise.resolve(false);
+    if (!savingPromise.current && !pending.current.size && !changedSettings(patch, baseline).length) return Promise.resolve(true);
+    // 保留全部请求值，包括保存期间把字段改回旧值的操作。
+    for (const [key, value] of Object.entries(patch)) {
+      if ((key === "browser" || key === "notify") && value) {
+        for (const [field, entry] of Object.entries(value)) pending.current.set(`${key}.${field}`, entry);
+      } else pending.current.set(key, value);
     }
-    setSaving(true);
-    try {
-      const saved = await api.settings.set(dirtyPatch as SettingsPatch, {
-        revision: baseline.revision,
-        dirty_paths: changes.map(({ path }) => path),
-        clear: changes.filter(({ value }) => value === null || value === "" || Array.isArray(value) && value.length === 0).map(({ path }) => path),
-      });
-      queryClient.setQueryData(["settings"], saved);
-      setDraft((current) => {
-        if (!current) return saved;
-        const submitted = new Set(changes.map(({ path }) => path));
-        const pending = changedSettings(current as SettingsPatch, baseline).filter(({ path }) => !submitted.has(path));
-        const next: AppSettings = { ...saved, browser: { ...saved.browser }, notify: { ...saved.notify } };
-        for (const { path, value } of pending) {
+    setDraft((current) => current ? {
+      ...current, ...patch, browser: { ...current.browser, ...patch.browser }, notify: { ...current.notify, ...patch.notify },
+    } : current);
+    if (savingPromise.current) return savingPromise.current;
+    setSaving(true); setSaveError("");
+    const drain = async () => {
+      while (pending.current.size) {
+        const baseline = queryClient.getQueryData<AppSettingsSnapshot>(["settings"])!;
+        const entries = [...pending.current];
+        pending.current.clear();
+        const dirtyPatch: Record<string, unknown> = {};
+        for (const [path, value] of entries) {
           const [key, field] = path.split(".");
-          if (field) (next[key as "browser" | "notify"] as unknown as Record<string, unknown>)[field] = value;
-          else (next as unknown as Record<string, unknown>)[key!] = value;
+          if (field) dirtyPatch[key!] = { ...(dirtyPatch[key!] as object | undefined), [field]: value };
+          else dirtyPatch[key!] = value;
         }
-        return next;
-      });
-      setSaveConflict(false);
+        const changes = changedSettings(dirtyPatch as SettingsPatch, baseline);
+        if (!changes.length) continue;
+        for (const key of Object.keys(dirtyPatch)) delete dirtyPatch[key];
+        for (const { path, value } of changes) {
+          const [key, field] = path.split(".");
+          if (field) dirtyPatch[key!] = { ...(dirtyPatch[key!] as object | undefined), [field]: value };
+          else dirtyPatch[key!] = value;
+        }
+        try {
+          const saved = await api.settings.set(dirtyPatch as SettingsPatch, {
+            revision: baseline.revision,
+            dirty_paths: changes.map(({ path }) => path),
+            clear: changes.filter(({ value }) => value === null || value === "" || Array.isArray(value) && value.length === 0).map(({ path }) => path),
+          });
+          queryClient.setQueryData(["settings"], saved);
+          setDraft((current) => {
+            if (!current) return saved;
+            const expected = { ...baseline, ...dirtyPatch,
+              browser: { ...baseline.browser, ...(dirtyPatch.browser as object | undefined) },
+              notify: { ...baseline.notify, ...(dirtyPatch.notify as object | undefined) } };
+            const edits = changedSettings(current as SettingsPatch, expected as AppSettingsSnapshot);
+            const next: AppSettings = { ...saved, browser: { ...saved.browser }, notify: { ...saved.notify } };
+            for (const { path, value } of edits) {
+              const [key, field] = path.split(".");
+              if (field) (next[key as "browser" | "notify"] as unknown as Record<string, unknown>)[field] = value;
+              else (next as unknown as Record<string, unknown>)[key!] = value;
+            }
+            return next;
+          });
+          if (changes.some(({ path }) => path === "skill_platforms")) await queryClient.invalidateQueries({ queryKey: ["skills"] });
+          setSaveConflict(false);
+        } catch (error) {
+          // 新请求优先，失败批次保留供重试。
+          pending.current = new Map([...entries, ...pending.current]);
+          const reason = apiErrorMessage(error, "请稍后重试");
+          setSaveError(reason);
+          if (reason.includes("配置已在别处更新")) setSaveConflict(true);
+          toast.error("保存失败：" + reason);
+          return false;
+        }
+      }
       if (message) toast.success(message);
       return true;
-    } catch (error) {
-      const reason = apiErrorMessage(error, "请稍后重试");
-      if (reason.includes("配置已在别处更新")) setSaveConflict(true);
-      toast.error("保存失败：" + reason);
-      return false;
-    } finally {
-      setSaving(false);
-    }
+    };
+    savingPromise.current = drain().finally(() => { savingPromise.current = null; setSaving(false); });
+    return savingPromise.current;
   };
 
   const saveBrowserPath = () => {
@@ -197,7 +230,8 @@ export function AppSettingsPage() {
     <PageFrame kind="global" scroll="content" header={<PageHeader title="全局设置" meta={<InfoTooltip label="设置文件位置" content={<><code>{settingsPath}</code>，只对本机生效。</>} />} />}>
     <div className="si-page si-app-settings-page">
       <Tabs value={activeTab} options={settingsTabs} onChange={setActiveTab} ariaLabel="软件设置分区" tabIdPrefix="app-settings-tab" panelIdPrefix="app-settings-panel" />
-      {saveConflict && <Notice tone="warn" title="配置已在别处更新" action={<Button onClick={() => void settingsQuery.refetch().then((result) => { if (result.data) { setDraft(result.data); setSaveConflict(false); } })}>刷新设置</Button>}>当前草稿未覆盖其他窗口的修改。刷新后可重新编辑。</Notice>}
+      {(saving || saveError || changedSettings(draft as SettingsPatch, settingsQuery.data!).length > 0) && <Notice tone={saveError ? "warn" : "info"} action={saveError && !saveConflict ? <Button onClick={() => void saveSettings({})}>重试保存</Button> : undefined}>{saving ? "保存中…" : saveError ? "保存失败：" + saveError : "未保存"}</Notice>}
+      {saveConflict && <Notice tone="warn" title="配置已在别处更新" action={<Button onClick={() => void settingsQuery.refetch().then((result) => { if (result.data) { pending.current.clear(); setDraft(result.data); setSaveConflict(false); setSaveError(""); } })}>刷新设置</Button>}>当前草稿未覆盖其他窗口的修改。刷新后可重新编辑。</Notice>}
       {platformQuery.isError && <ApiErrorNotice label="系统平台信息读取失败。" error={platformQuery.error} onRetry={() => void platformQuery.refetch()} />}
 
       <TabPanel className="si-app-settings-panel" id={`app-settings-panel-${activeTab}`} labelledBy={`app-settings-tab-${activeTab}`}>
@@ -227,12 +261,12 @@ export function AppSettingsPage() {
       {activeTab === "basic" && (typeof draft.close_to_tray === "boolean" || typeof draft.launch_at_login === "boolean") && <Card className="si-app-settings-card">
         <h2>启动与关闭</h2>
         {typeof draft.close_to_tray === "boolean" && <div className="si-app-setting-row">
-          <label><input type="checkbox" checked={draft.close_to_tray} disabled={saving} onChange={(event) => void saveSettings({ close_to_tray: event.target.checked })} />关闭窗口时最小化到托盘</label>
+          <label><input type="checkbox" checked={draft.close_to_tray} onChange={(event) => void saveSettings({ close_to_tray: event.target.checked })} />关闭窗口时最小化到托盘</label>
           <InfoTooltip label="关闭窗口行为" content="启用后关闭窗口会在后台运行；关闭此选项则退出软件。" />
           <span />
         </div>}
         {typeof draft.launch_at_login === "boolean" && <div className="si-app-setting-row">
-          <label><input type="checkbox" checked={draft.launch_at_login} disabled={saving} onChange={(event) => void saveSettings({ launch_at_login: event.target.checked })} />开机时启动 SiteIndex</label>
+          <label><input type="checkbox" checked={draft.launch_at_login} onChange={(event) => void saveSettings({ launch_at_login: event.target.checked })} />开机时启动 SiteIndex</label>
           <span />
           <span />
         </div>}

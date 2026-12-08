@@ -117,6 +117,7 @@ export function NewProjectWizardPage() {
   const steps = getVisibleWizardSteps(workspaceApiAvailable);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [feedNeedsInspection, setFeedNeedsInspection] = useState(false);
   const [feedError, setFeedError] = useState("");
   const [canRetryFeed, setCanRetryFeed] = useState(false);
   const toast = useToast();
@@ -127,12 +128,16 @@ export function NewProjectWizardPage() {
   const [finished, setFinished] = useState<JobResult | null>(null);
   const [workspaceCheck, setWorkspaceCheck] = useState<{ state: "idle" | "checking" | "empty" | "not-empty" | "error"; message?: string }>({ state: "idle" });
   const [workspaceCheckAttempt, setWorkspaceCheckAttempt] = useState(0);
+  const earlyResults = useRef(new Map<string, JobResult>());
+  const creating = useRef(false);
+  const initRunId = useRef<string | undefined>(undefined);
   const retryRunIds = useRef(new Map<string, RetryableStep>());
   const checkRequestId = useRef(0);
   const matchedStepIndex = steps.findIndex((step) => pathname.endsWith(step.path));
   const active = Math.max(0, matchedStepIndex);
   const activeStepKey = matchedStepIndex >= 0 ? steps[matchedStepIndex]?.key : null;
   const createdRunId = draft.created?.runId;
+  initRunId.current = createdRunId;
   const projectRoot = draft.projectsRoot || settings.data?.projects_root || "";
   const targetWorkspacePath = workspacePathJoin(projectRoot, draft.folderName);
 
@@ -151,18 +156,21 @@ export function NewProjectWizardPage() {
     if (active === 0 && draft.created) reset();
   }, [active, draft.created, reset]);
   useEffect(() => {
-    setStepStates({}); setRetryStates({}); setProgressPct(0); setFinished(null); retryRunIds.current.clear();
+    const result = createdRunId ? earlyResults.current.get(createdRunId) : undefined;
+    earlyResults.current.clear();
+    setStepStates(result ? applyInitResult({}, result) : {}); setRetryStates({});
+    setProgressPct(result ? finalInitProgressPercent(result) : 0); setFinished(result ?? null); retryRunIds.current.clear();
   }, [createdRunId]);
   useEffect(() => {
-    if (activeStepKey !== "done" || !createdRunId) return;
     const onProgress = api.jobs.onProgress((event) => {
-      if (event.runId === createdRunId && event.job === "init") {
+      if (event.runId === initRunId.current && event.job === "init") {
         setStepStates((current) => applyInitProgress(current, event));
         setProgressPct((current) => nextInitProgressPercent(current, event.pct));
       }
     });
     const onFinished = api.jobs.onFinished((result) => {
-      if (result.runId === createdRunId) {
+      if (creating.current && result.job === "init") earlyResults.current.set(result.runId, result);
+      if (result.runId === initRunId.current) {
         setFinished(result);
         setStepStates((current) => applyInitResult(current, result));
         setProgressPct(finalInitProgressPercent(result));
@@ -179,7 +187,21 @@ export function NewProjectWizardPage() {
       }
     });
     return () => { onProgress(); onFinished(); };
-  }, [activeStepKey, createdRunId, toast]);
+  }, [toast]);
+  useEffect(() => {
+    if (activeStepKey !== "done" || !createdRunId || !draft.created) return;
+    let cancelled = false;
+    void api.jobs.history(draft.created.id, 100).then((runs) => {
+      const run = runs.find((item) => item.run_id === createdRunId && item.finished_at);
+      if (!cancelled && run) {
+        const result: JobResult = { runId: run.run_id, job: run.job, status: run.status,
+          exitCode: run.exit_code ?? (run.status === "ok" ? 0 : 1), summary: run.errors?.join("；") || "初始化任务已结束",
+          steps: run.steps, errors: run.errors, counts: run.counts };
+        setFinished(result); setStepStates((current) => applyInitResult(current, result)); setProgressPct(finalInitProgressPercent(result));
+      }
+    }).catch((cause: unknown) => { if (!cancelled) setError(apiErrorMessage(cause, "初始化记录读取失败，请查看项目任务。")); });
+    return () => { cancelled = true; };
+  }, [activeStepKey, createdRunId, draft.created?.id]);
 
   useEffect(() => {
     const check = api.workspace?.check;
@@ -234,6 +256,7 @@ export function NewProjectWizardPage() {
     try {
       const result = await api.projects.inspectFeed(feedUrls, { sku_field: draft.skuField, category_depth: draft.categoryDepth });
       update({ feedUrls, feedResult: result, feedSkipped: false });
+      setFeedNeedsInspection(false);
       toast.success("Feed 检测完成。");
       return true;
     } catch (cause) { const message = apiErrorMessage(cause, "Feed 检测失败，请检查地址后重试。"); setFeedError(message); setCanRetryFeed(true); toast.error(message); return false; }
@@ -250,7 +273,7 @@ export function NewProjectWizardPage() {
 
   const createProject = async () => {
     const root = draft.projectsRoot || settings.data?.projects_root || "";
-    if (!draft.feedResult && !draft.feedSkipped) { setError("请先检测 Feed，或选择稍后配置。"); return; }
+    if ((!draft.feedResult || feedNeedsInspection) && !draft.feedSkipped) { setError("请先检测 Feed，或选择稍后配置。"); return; }
     if (!draft.brand.name.trim() || !draft.folderName.trim() || !root.trim()) { setError("请填写品牌名、项目文件夹名和项目根目录。"); return; }
     if (workspaceApiAvailable && draft.workspaceEnabled && workspaceCheck.state !== "empty") {
       setError(workspaceCheck.message || "请先确认 Agent 工作区目标目录为空。");
@@ -266,6 +289,7 @@ export function NewProjectWizardPage() {
       }
       const rules = categoryUrlRules(draft.categoryRules);
       const autoCollectProducts = supportsFeedlessPlatform(draft.detect?.platform) && draft.feedSkipped && draft.autoCollectProducts;
+      creating.current = true;
       const created = await api.projects.create({
         url: draft.detect?.final_url ?? draft.url,
         feed_urls: draft.feedSkipped ? [] : draft.feedUrls,
@@ -295,7 +319,7 @@ export function NewProjectWizardPage() {
       toast.success("项目已创建，正在初始化。");
       navigate("/new/done");
     } catch (cause) { const message = apiErrorMessage(cause, "创建项目失败，请重试。"); setError(message); toast.error(message); }
-    finally { setBusy(false); }
+    finally { creating.current = false; setBusy(false); }
   };
 
   const openFolder = async () => {
@@ -355,7 +379,7 @@ export function NewProjectWizardPage() {
   if (pathname.endsWith("/agent-workspace") && !workspaceApiAvailable) return <Navigate to="/new/brand" replace />;
   if (activeStepKey === "done" && !draft.created) return <Navigate to="/new/brand" replace />;
   const detection = draft.detect;
-  const canContinueFeed = Boolean(draft.feedResult || draft.feedSkipped);
+  const canContinueFeed = Boolean(draft.feedResult && !feedNeedsInspection || draft.feedSkipped);
   const duplicateProject = findExistingProject(registeredProjects.data ?? [], draft.url, detection?.final_url ?? "");
   const previewPath = pathJoin(projectRoot || "D:/SiteIndex/projects", draft.folderName || "[文件夹名]");
   const states: InitStepStates = { ...stepStates, ...retryStates };
@@ -417,9 +441,10 @@ export function NewProjectWizardPage() {
           </div>
           {error && <p className="si-form-error" role="alert">{error}</p>}
         </section>
+        {feedNeedsInspection && <Notice tone="warn">解析设置已修改，需重新检测 Feed。</Notice>}
         {draft.feedResult && <FeedInspection result={draft.feedResult} settings={<section className="si-wizard-subpanel"><h2>解析设置</h2><div className="si-wizard-config-grid">
-            <label className="si-wizard-field">SKU 字段<input className="si-text-field" value={draft.skuField} onChange={(event) => update({ skuField: event.target.value, feedResult: null })} /></label>
-            <label className="si-wizard-field">主分类层级<select className="si-text-field" value={draft.categoryDepth} onChange={(event) => update({ categoryDepth: Number(event.target.value), feedResult: null })}><option value={1}>第 1 层</option><option value={2}>第 2 层</option><option value={3}>第 3 层</option></select></label>
+            <label className="si-wizard-field">SKU 字段<input className="si-text-field" value={draft.skuField} onChange={(event) => { setFeedNeedsInspection(true); update({ skuField: event.target.value }); }} /></label>
+            <label className="si-wizard-field">主分类层级<select className="si-text-field" value={draft.categoryDepth} onChange={(event) => { setFeedNeedsInspection(true); update({ categoryDepth: Number(event.target.value) }); }}><option value={1}>第 1 层</option><option value={2}>第 2 层</option><option value={3}>第 3 层</option></select></label>
           </div><div className="si-wizard-field"><span>商品从 Feed 消失时</span><label className="si-radio-row"><input type="radio" checked={draft.missingAs === "out_of_stock"} onChange={() => update({ missingAs: "out_of_stock" })} />先记为缺货，连续 30 天未出现再判定下架</label><label className="si-radio-row"><input type="radio" checked={draft.missingAs === "removed"} onChange={() => update({ missingAs: "removed" })} />立即判定下架</label></div>
             <div className="si-wizard-category-chips">{draft.feedResult.category_distribution.slice(0, 4).map((category) => <Chip key={category.slug}>{category.slug} · {category.count}</Chip>)}</div>
           </section>} />}
