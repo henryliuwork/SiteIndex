@@ -4,7 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Download, ExternalLink, FileText, Image as ImageIcon, MoreHorizontal, Plus, RefreshCw, Settings2, Tag, Trash2, TrendingUp, X } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { EXIT, type HistoryRange, type InventorySummary, type InventoryTimelineRange, type InventoryTimelineSegment, type ListQuery, type ProductFilters, type ProductFull, type ProductVariantStock, type ProductView, type SkuGroupingRule, type SkuRecord, type SkuStockFilters, type SkuStockView, type StockStatus, type TagStat } from "@siteindex/shared";
+import { EXIT, type HistoryRange, type InventorySummary, type InventoryTimelineRange, type InventoryTimelineSegment, type ListQuery, type ProductFilters, type ProductFull, type ProductVariantStock, type SkuGroupingRule, type SkuRecord, type SkuStockFilters, type SkuStockView, type StockStatus, type TagStat } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
@@ -15,12 +15,12 @@ import { hasFeedlessProductCollection } from "./project-settings-config/product-
 import { requestInventorySummary, stockNames } from "./products/inventory-widgets";
 import { SkuGroupingRuleDrawer } from "./products/sku-grouping-drawer";
 import { InventoryTrendDrawer } from "./products/trend-drawer";
-import { formatInStockVariants, formatProductPrice, matchesFilteredStockRows, matchesProductManagementSearch, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus, type ProductManagementRow } from "./products/merged-rows";
+import { formatInStockVariants, formatPriceRange, formatProductPrice, isPositivePrice, productStockStatus, matchesFilteredStockRows, matchesProductManagementSearch, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus, type ProductManagementRow } from "./products/merged-rows";
 import { ProductScenarioSection } from "./products/drawer/scenario-sections";
 
 const stockOptions = [
   { value: "all", label: "全部" }, { value: "in_stock", label: "有货" }, { value: "out_of_stock", label: "缺货" },
-  { value: "preorder", label: "预售" }, { value: "unknown", label: "未知" }, { value: "today", label: "今日有变化" },
+  { value: "preorder", label: "预售" }, { value: "today", label: "今日有变化" },
 ] as const;
 const priceOptions = [
   { value: "none", label: "全部价格" }, { value: "30", label: "近 30 天" }, { value: "60", label: "近 60 天" },
@@ -56,14 +56,14 @@ function productColumns(onOpen: (row: ProductManagementRow) => void, onOpenUrl: 
     { id: "stock_status", accessorFn: (row) => resolveRowStockStatus(row), header: "库存状态", meta: { width: 108, grow: 0, minWidth: 100, align: "start", text: "single" }, cell: ({ row }) => {
       const status = resolveRowStockStatus(row.original);
       if (status === "removed") return <Chip tone="neutral">已下架</Chip>;
-      if (status === "unknown") return <Chip tone="neutral">页面发现</Chip>;
       return <Chip tone={stockTone[status]}>{stockNames[status]}</Chip>;
     }, enableSorting: true },
+    { id: "source", accessorFn: (row) => row.product.source ?? "feed", header: "来源", meta: { width: 104, grow: 0, minWidth: 96, align: "start", text: "single", help: "Feed 表示商品 Feed 同步；页面发现表示从站点页面采集。" }, cell: ({ row }) => row.original.product.source === "page" ? "页面发现" : "Feed", enableSorting: false },
     { id: "days_in_status", accessorFn: (row) => row.stock?.days_in_status ?? null, header: "持续", meta: { defaultHidden: true, width: 120, grow: 0, minWidth: 112, align: "end", text: "single", help: "子 SKU 当前库存状态自最近一次状态变化起持续的天数；父 SKU 暂不展示。" }, cell: ({ row }) => <span className="si-mono">{row.original.stock ? formatInventoryTableDuration(row.original.stock) : "—"}</span>, enableSorting: true },
     { id: "online_rate_30d", accessorFn: (row) => row.stock?.online_rate_30d ?? null, header: "30 天在线率", meta: { width: 176, grow: 0, minWidth: 168, align: "end", text: "single", help: "近 30 天有记录的日期中，有货日期所占比例；无记录时不计算。" }, cell: ({ row }) => <InventoryRateCell value={row.original.stock?.online_rate_30d} />, enableSorting: true },
     { id: "history_30d", accessorFn: (row) => row.stock?.history_30d ?? "", header: "近 30 天趋势", meta: { defaultHidden: true, width: 202, grow: 0, minWidth: 202, align: "start", text: "single", help: "最近 30 个日历日每格一天，颜色表示库存状态；缺少记录的日期留空。" }, cell: ({ row }) => row.original.stock ? <InventoryHistoryCell row={row.original.stock} /> : "—", enableSorting: false },
     { id: "in_stock_variants", accessorFn: (row) => row.product.in_stock_variants, header: "有货变体", meta: { width: 104, grow: 0, minWidth: 96, align: "end", text: "single" }, cell: ({ row }) => <span className="si-mono">{formatInStockVariants(row.original)}</span>, enableSorting: true },
-    { id: "price", accessorFn: (row) => row.kind === "parent" ? row.product.price_min : row.stock?.price ?? row.product.price_min, header: "价格", meta: { width: 112, grow: 0, minWidth: 96, align: "end", text: "single" }, cell: ({ row }) => <span className="si-mono">{formatProductPrice(row.original)}</span>, enableSorting: true },
+    { id: "price", accessorFn: (row) => productManagementSortValue(row, "price"), header: "价格", meta: { width: 112, grow: 0, minWidth: 96, align: "end", text: "single" }, cell: ({ row }) => <span className="si-mono">{formatProductPrice(row.original)}</span>, enableSorting: true },
     { id: "category", accessorFn: (row) => row.stock?.category ?? row.product.category, header: "分类", meta: { defaultHidden: true, width: 142, grow: 1, minWidth: 120, align: "start", text: "single" }, cell: ({ row }) => <code className="si-mono">{(row.original.stock?.category ?? row.original.product.category) || "—"}</code>, enableSorting: true },
     { id: "last_change", accessorFn: (row) => row.stock?.last_change_at ?? null, header: "最近变化", meta: { defaultHidden: true, width: 158, grow: 1, minWidth: 140, align: "start", text: "clamp2", help: "最近一次已记录的变化事件及日期；父 SKU 只显示库存状态变化。" }, cell: ({ row }) => row.original.stock?.last_change ? <span className="si-products-last-change"><strong>{row.original.stock.last_change_at ?? "近期"}</strong><small>{row.original.stock.last_change}</small></span> : <span className="si-muted">—</span>, enableSorting: true },
     { id: "rating", accessorFn: (row) => row.product.rating ?? null, header: "评分 / 评价数", meta: { defaultHidden: true, width: 176, grow: 0, minWidth: 168, align: "end", text: "single", help: "来自站点商品详情页的评分与评价数；未抓取到时显示“—”。" }, cell: ({ row }) => <span className="si-mono">{row.original.product.rating == null && row.original.product.review_count == null ? "—" : `${row.original.product.rating == null ? "—" : row.original.product.rating.toFixed(1)} · ${row.original.product.review_count ?? "—"}`}</span>, enableSorting: true },
@@ -82,12 +82,6 @@ function ProductPreview({ src, alt }: { src: string | null; alt: string }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
   return <div className="si-product-detail-image">{src && !failed ? <img src={src} alt={alt} onError={() => setFailed(true)} /> : <ImageIcon size={32} aria-label="暂无商品图片" />}</div>;
-}
-
-function priceLabel(product: ProductView): string {
-  if (product.price_min === null) return "—";
-  if (product.price_max === null || product.price_min === product.price_max) return product.price_min.toFixed(2);
-  return product.price_min.toFixed(2) + "–" + product.price_max.toFixed(2);
 }
 
 function removedSkuReason(sku: SkuRecord): string | null {
@@ -121,7 +115,9 @@ function drawerVariantColumns(): ColumnDef<DrawerVariant, unknown>[] {
     { id: "sku", accessorKey: "sku", header: "SKU", meta: { width: 124, grow: 0, minWidth: 108, sticky: "left", text: "single" }, enableHiding: false, cell: ({ row }) => <span className="si-product-variant-sku">{row.original.sku}</span>, enableSorting: true },
     { id: "title", accessorKey: "title", header: "变体", meta: { width: 156, grow: 1, minWidth: 124, text: "clamp2" }, cell: ({ row }) => <span>{row.original.title}{removedSkuReason(row.original.record ?? ({ status: "active" } as SkuRecord)) && <small className="si-product-sku-reason">{removedSkuReason(row.original.record!)}</small>}</span>, enableSorting: true },
     { id: "stock_status", accessorFn: (row) => row.stock?.stock_status ?? row.variant?.stock_status ?? null, header: "库存", meta: { width: 78, grow: 0, minWidth: 74, text: "single" }, cell: ({ row }) => {
-      const status = row.original.stock?.stock_status ?? row.original.variant?.stock_status;
+      const rawStatus = row.original.stock?.stock_status ?? row.original.variant?.stock_status;
+      if (row.original.record?.status === "removed") return <Chip tone="neutral">已下架</Chip>;
+      const status = rawStatus ? productStockStatus(rawStatus) : null;
       return status ? <Chip tone={stockTone[status]}>{stockNames[status]}</Chip> : <span className="si-muted">—</span>;
     } },
     { id: "days_in_status", accessorFn: (row) => row.stock?.days_in_status ?? row.variant?.days_in_status ?? null, header: "持续", meta: { width: 78, grow: 0, minWidth: 72, align: "end", text: "single" }, cell: ({ row }) => row.original.stock ? formatInventoryDetailDuration(row.original.stock) : row.original.variant ? `${row.original.variant.days_in_status} 天` : "—" },
@@ -311,15 +307,14 @@ function formatSegmentTooltip(segment: InventoryTimelineSegment): string {
 
 function formatParentPriceSummary(variants: readonly DrawerVariant[], fallbackRow: ProductManagementRow): string {
   const prices = variants
-    .map((item) => item.stock?.price ?? item.record?.price)
-    .filter((price): price is number => typeof price === "number" && Number.isFinite(price));
+    .map((item) => item.stock?.price ?? item.record?.price ?? item.variant?.price)
+    .filter(isPositivePrice);
   if (prices.length > 0) {
     const min = Math.min(...prices);
     const max = Math.max(...prices);
-    return min === max ? `$${min.toFixed(2)}` : `$${min.toFixed(2)}–$${max.toFixed(2)}`;
+    return formatPriceRange(min, max);
   }
-  const formatted = formatProductPrice(fallbackRow);
-  return formatted === "—" ? "—" : `$${formatted}`;
+  return formatProductPrice(fallbackRow);
 }
 
 function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuChange, defaultRange = 30, loading, error, onRetry }: {
@@ -352,15 +347,17 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
   const pricePoints = selectedVariant?.stock?.price_history ?? [];
   const latestPriceDate = pricePoints.at(-1)?.date;
   const cutoff = timelineRange === "all" || !latestPriceDate ? null : Date.parse(latestPriceDate) - Number(timelineRange) * 86_400_000;
-  const visiblePrices = pricePoints.filter((point) => cutoff === null || Date.parse(point.date) >= cutoff).map((point) => ({ date: point.date.slice(5), price: point.price }));
+  const visiblePrices = pricePoints.filter((point) => isPositivePrice(point.price) && (cutoff === null || Date.parse(point.date) >= cutoff)).map((point) => ({ date: point.date.slice(5), price: point.price }));
   const inStockChildren = variants.filter((item) => (item.stock?.stock_status ?? item.variant?.stock_status) === "in_stock").length;
-  const outStockChildren = variants.filter((item) => (item.stock?.stock_status ?? item.variant?.stock_status) === "out_of_stock").length;
+  const outStockChildren = variants.filter((item) => productStockStatus(item.stock?.stock_status ?? item.variant?.stock_status ?? "unknown") === "out_of_stock").length;
   const inStockDays = timeline?.segments.reduce((sum, seg) => sum + seg.in_stock_days, 0) ?? 0;
   const outStockDays = timeline?.segments.reduce((sum, seg) => sum + seg.out_of_stock_days, 0) ?? 0;
   const effectiveOnlineRate = timeline?.online_rate ?? row.stock?.online_rate_30d ?? null;
   const resolvedParentStatus = resolveRowStockStatus(row);
   const parentPriceText = formatParentPriceSummary(variants, row);
-  const currentPrice = selectedVariant?.stock?.price ?? selectedVariant?.record?.price ?? row.stock?.price ?? row.product.price_min ?? null;
+  const currentPrice = selectedVariant
+    ? selectedVariant.stock?.price ?? selectedVariant.record?.price ?? selectedVariant.variant?.price
+    : row.stock?.price ?? row.product.price_min;
   const priceValues = visiblePrices.map((point) => point.price);
   const minPrice = priceValues.length > 0 ? Math.min(...priceValues) : currentPrice;
   const maxPrice = priceValues.length > 0 ? Math.max(...priceValues) : currentPrice;
@@ -459,8 +456,8 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
       {variants.length > 1 && (
         <div className="si-child-sku-strip" role="list" aria-label="子 SKU 价格与库存">
           {variants.map((item) => {
-            const status = item.stock?.stock_status ?? item.variant?.stock_status ?? "unknown";
-            const itemPrice = item.stock?.price ?? item.record?.price;
+            const status = productStockStatus(item.stock?.stock_status ?? item.variant?.stock_status ?? "unknown");
+            const itemPrice = item.stock?.price ?? item.record?.price ?? item.variant?.price;
             const active = item.sku === selectedSku;
             return (
               <button
@@ -472,8 +469,8 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
                 onClick={() => onSelectedSkuChange(item.sku)}
               >
                 <span className="si-child-sku-code">{item.sku}</span>
-                <span className="si-child-sku-price">{itemPrice != null ? `$${itemPrice.toFixed(2)}` : "—"}</span>
-                <Chip tone={stockTone[status]}>{stockNames[status]}</Chip>
+                <span className="si-child-sku-price">{formatPriceRange(itemPrice)}</span>
+                {item.record?.status === "removed" ? <Chip tone="neutral">已下架</Chip> : <Chip tone={stockTone[status]}>{stockNames[status]}</Chip>}
               </button>
             );
           })}
@@ -482,13 +479,13 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
       <DrawerMetricGrid
         columns={4}
         items={[
-          { label: "当前价格", value: currentPrice == null ? "—" : `$${currentPrice.toFixed(2)}` },
-          { label: "区间最低", value: minPrice == null ? "—" : `$${minPrice.toFixed(2)}` },
-          { label: "区间最高", value: maxPrice == null ? "—" : `$${maxPrice.toFixed(2)}` },
+          { label: "当前价格", value: formatPriceRange(currentPrice) },
+          { label: "区间最低", value: formatPriceRange(minPrice) },
+          { label: "区间最高", value: formatPriceRange(maxPrice) },
           { label: "调价次数", value: `${priceChangesCount} 次` },
         ]}
       />
-      {loading ? <p role="status">正在加载 SKU 历史…</p> : error ? <ApiErrorNotice label="SKU 历史加载失败。" error={error} onRetry={onRetry} /> : visiblePrices.length > 0 ? <div className="si-product-history-plot"><ResponsiveContainer width="100%" height="100%"><LineChart data={visiblePrices} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}><CartesianGrid stroke="var(--color-line-soft)" vertical={false} /><XAxis dataKey="date" tick={{ fill: "var(--color-muted)", fontSize: "var(--fs-caption)" }} tickLine={false} axisLine={false} /><YAxis width={52} tickFormatter={(v: number) => `$${v}`} tick={{ fill: "var(--color-muted)", fontSize: "var(--fs-caption)" }} tickLine={false} axisLine={false} /><Tooltip formatter={(value) => [typeof value === "number" ? `$${value.toFixed(2)}` : "—", "价格"]} /><Line type="monotone" dataKey="price" name="价格" stroke="var(--color-chart-feeders)" strokeWidth={2} dot={visiblePrices.length <= 12 ? { r: 3 } : false} activeDot={{ r: 4 }} isAnimationActive={false} /></LineChart></ResponsiveContainer></div> : <p className="si-muted">所选 SKU 在当前时间窗内暂无价格变动记录。</p>}
+      {loading ? <p role="status">正在加载 SKU 历史…</p> : error ? <ApiErrorNotice label="SKU 历史加载失败。" error={error} onRetry={onRetry} /> : visiblePrices.length > 0 ? <div className="si-product-history-plot"><ResponsiveContainer width="100%" height="100%"><LineChart data={visiblePrices} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}><CartesianGrid stroke="var(--color-line-soft)" vertical={false} /><XAxis dataKey="date" tick={{ fill: "var(--color-muted)", fontSize: "var(--fs-caption)" }} tickLine={false} axisLine={false} /><YAxis width={52} tickFormatter={(v: number) => formatPriceRange(v)} tick={{ fill: "var(--color-muted)", fontSize: "var(--fs-caption)" }} tickLine={false} axisLine={false} /><Tooltip formatter={(value) => [formatPriceRange(value), "价格"]} /><Line type="monotone" dataKey="price" name="价格" stroke="var(--color-chart-feeders)" strokeWidth={2} dot={visiblePrices.length <= 12 ? { r: 3 } : false} activeDot={{ r: 4 }} isAnimationActive={false} /></LineChart></ResponsiveContainer></div> : <p className="si-muted">所选 SKU 在当前时间窗内暂无价格变动记录。</p>}
     </DrawerSection>
     {row.sku && <DrawerSection title="近期价格与库存变更记录">
       <ProductScenarioSection id={projectId} sku={row.sku} tab="changes" />
@@ -593,7 +590,8 @@ export function ProductsPage() {
     queryKey: ["inventory-skus-merged", id, parentOnly, query.filters?.status, query.filters?.watched_only, query.filters?.price_changed_within, summaryMetric],
     queryFn: () => api.inventory.listSkus(id, { page: 1, pageSize: 0, filters: {
       parent_only: parentOnly || undefined,
-      status: query.filters?.status,
+      // 缺货包含仅在产品页按缺货展示的 unknown；保留其他库存筛选的服务端口径。
+      status: query.filters?.status === "out_of_stock" ? undefined : query.filters?.status,
       watched_only: query.filters?.watched_only,
       price_changed_within: query.filters?.price_changed_within,
       summary_metric: summaryMetric ?? undefined,
@@ -619,11 +617,12 @@ export function ProductsPage() {
   const summary = summaryQuery.data;
   const allStockRows = inventoryListQuery.data?.rows ?? [];
   const productRows = productListQuery.data?.rows ?? [];
-  const needsInventoryMatch = Boolean(query.filters?.status || query.filters?.watched_only || query.filters?.price_changed_within || summaryMetric);
+  const needsInventoryMatch = Boolean((query.filters?.status && query.filters.status !== "out_of_stock") || query.filters?.watched_only || query.filters?.price_changed_within || summaryMetric);
   const mergedRows = useMemo(() => mergeProductAndStockRows(productRows, allStockRows, needsInventoryMatch)
     .filter((row) => !query.filters?.category || row.product.categories.includes(query.filters.category) || row.product.category === query.filters.category || row.stock?.category === query.filters.category)
+    .filter((row) => query.filters?.status !== "out_of_stock" || resolveRowStockStatus(row) === "out_of_stock")
     .filter((row) => matchesProductManagementSearch(row, query.search ?? "")),
-  [allStockRows, needsInventoryMatch, productRows, query.filters?.category, query.search]);
+  [allStockRows, needsInventoryMatch, productRows, query.filters?.category, query.filters?.status, query.search]);
   const filteredStockMismatch = Boolean(summaryMetric && !query.search && !query.filters?.category && !query.filters?.tag
     && productListQuery.data && inventoryListQuery.data
     && !productListQuery.isFetching && !inventoryListQuery.isFetching
@@ -636,7 +635,7 @@ export function ProductsPage() {
     // 默认列以父 SKU 视图判定；切到子 SKU 时保留用户已开启的列。
     if (parentOnly && mergedRows.length && mergedRows.every((row) => formatInStockVariants(row) === "—")) empty.add("in_stock_variants");
     if (parentOnly && mergedRows.length && mergedRows.every((row) => row.stock?.online_rate_30d == null)) empty.add("online_rate_30d");
-    if (parentOnly && mergedRows.length && mergedRows.every((row) => (row.kind === "parent" ? row.product.price_min : row.stock?.price ?? row.product.price_min) == null)) empty.add("price");
+    if (parentOnly && mergedRows.length && mergedRows.every((row) => formatProductPrice(row) === "—")) empty.add("price");
     if (parentOnly && mergedRows.length && mergedRows.every((row) => !row.stock?.last_change)) empty.add("last_change");
     if (parentOnly && mergedRows.length && mergedRows.every((row) => row.product.rating == null && row.product.review_count == null)) empty.add("rating");
     return productColumns((row) => { setSelectedRow(row); setDrawerSegment("overview"); }, (url) => void openExternal(url))
@@ -706,7 +705,7 @@ export function ProductsPage() {
     try {
       const headers = ["SKU", "产品", "库存状态", "持续", "30 天在线率", "30 天趋势", "有货变体", "价格", "分类", "链接", "标签", "评分", "评价数", "最近变化", "变化日期"];
       const values = sortedRows.map((row) => [
-        row.sku, row.product.title, stockNames[row.stock?.stock_status ?? row.product.stock_status], row.stock ? formatInventoryTableDuration(row.stock) : "—",
+        row.sku, row.product.title, resolveRowStockStatus(row) === "removed" ? "已下架" : stockNames[productStockStatus(row.stock?.stock_status ?? row.product.stock_status)], row.stock ? formatInventoryTableDuration(row.stock) : "—",
         row.stock?.online_rate_30d == null ? "—" : `${(row.stock.online_rate_30d * 100).toFixed(0)}%`, row.stock?.history_30d ?? "—", formatInStockVariants(row), formatProductPrice(row),
         row.stock?.category ?? row.product.category, row.product.url, row.product.tags.join("、"), row.product.rating ?? "—", row.product.review_count ?? "—", row.stock?.last_change ?? "—", row.stock?.last_change_at ?? "—",
       ]);
