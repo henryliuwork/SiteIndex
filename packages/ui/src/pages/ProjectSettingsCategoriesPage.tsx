@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import type { CategoryMatchType, CategoriesConfig, CategoryPreview, ListQuery, ManualCategory, SiteConfig } from "@siteindex/shared";
-import { api, apiErrorMessage } from "../api";
+import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, DataTable, DetailPanel, InfoTooltip, InputWithAction, ProjectHeader, ProjectTabPanel, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, DataTable, DetailPanel, InfoTooltip, InputWithAction, Notice, ProjectHeader, ProjectTabPanel, useToast } from "../components";
 import { sortRows } from "../components/utils";
 import type { ColumnDef } from "@tanstack/react-table";
 import { categoryUrlPatternError, joinCategoryUrlPatterns, splitCategoryUrlPatterns } from "./project-settings-categories/url-patterns";
 import "./project-settings-categories/page.css";
+import { useSettingsNavigation, type SettingsEditor } from "./project-settings-config/unsaved-navigation";
+import "./project-settings-config/page.css";
 
 const settingsTabs = [
   { value: "config", label: "配置" }, { value: "categories", label: "分类" }, { value: "files", label: "本地文件" },
@@ -46,7 +48,7 @@ function categorySlug(url: string): string {
 // Core stores the complete categories object, so include the latest persisted watched list in the same save.
 type CategoriesSaveConfig = CategoriesConfig & Pick<SiteConfig["categories"], "watched">;
 
-export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved }: { embedded?: boolean; onConfigSaved?: (config: CategoriesConfig) => void } = {}) {
+export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved, onDirtyChange, editorRef }: { embedded?: boolean; onConfigSaved?: (config: SiteConfig, revision?: string) => void; onDirtyChange?: (dirty: boolean) => void; editorRef?: RefObject<SettingsEditor | null> } = {}) {
   const { id = "demo" } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -60,10 +62,21 @@ export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved 
   const [saving, setSaving] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
+  const baseline = useRef<CategoriesConfig | null>(null);
+  const revision = useRef<string | undefined>(undefined);
+  const initializedId = useRef<string | null>(null);
+  const [saveError, setSaveError] = useState<unknown>(null);
   useEffect(() => {
     if (!configQuery.data) return;
-    const initial = cloneConfig(configQuery.data);
+    if (initializedId.current === id && JSON.stringify(draftRef.current) !== JSON.stringify(baseline.current)) return;
+    initializedId.current = id;
+    revision.current = configQuery.data.revision;
+    const { revision: _revision, ...config } = configQuery.data;
+    baseline.current = cloneConfig(config);
+    const initial = cloneConfig(config);
     setDraft(initial);
     let current = true;
     setPreviewing(true);
@@ -134,13 +147,14 @@ export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved 
   };
 
   const saveConfig = async () => {
-    if (!draft || saving) return;
-    if (urlRuleError) { setShowRuleError(true); toast.error(urlRuleError); return; }
+    if (!draft || saving) return false;
+    if (urlRuleError) { setShowRuleError(true); toast.error(urlRuleError); return false; }
     const categories = draft.manual ?? [];
     if (draft.mode === "manual" && categories.some((category) => !category.name.trim() || !category.slug.trim() || !category.url.trim() || category.match.length === 0 || category.match.some((rule) => !rule.value.trim()))) {
       toast.error("请补齐分类名、slug、分类页 URL 和至少一条匹配规则。");
-      return;
+      return false;
     }
+    if (!revision.current && !isMockApi) { setSaveError(new Error("当前版本无法安全保存分类配置，请更新软件。")); return false; }
     setSaving(true);
     try {
       const latestProject = await api.projects.get(id);
@@ -148,10 +162,17 @@ export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved 
         ...draft,
         watched: latestProject.config.categories.watched,
       };
-      const result = await api.categories.save(id, configToSave);
+      const result = await api.categories.save(id, configToSave, revision.current ? { revision: revision.current } : undefined);
       setPreview(result);
       setPreviewedRuleKey(draft.mode === "url_rule" ? draft.url_pattern ?? "" : null);
-      onConfigSaved?.(draft);
+      const refreshed = await api.projects.get(id);
+      baseline.current = cloneConfig(refreshed.config.categories);
+      revision.current = refreshed.config_revision;
+      setDraft(cloneConfig(refreshed.config.categories));
+      draftRef.current = cloneConfig(refreshed.config.categories);
+      setSaveError(null);
+      onConfigSaved?.(refreshed.config, refreshed.config_revision);
+      queryClient.setQueryData(projectQueryKeys.detail(id), refreshed);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["categories", id] }),
         queryClient.invalidateQueries({ queryKey: ["inventory-summary", id] }),
@@ -159,12 +180,32 @@ export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved 
         invalidateProjectSummary(queryClient, id),
       ]);
       toast.success("分类配置已保存并重新归类。");
+      return true;
     } catch (error) {
+      setSaveError(error);
       toast.error("分类配置保存失败：" + apiErrorMessage(error, "请稍后重试"));
+      return false;
     } finally {
       setSaving(false);
     }
   };
+
+  const dirty = Boolean(draft && baseline.current && JSON.stringify(draft) !== JSON.stringify(baseline.current));
+  const discard = () => { setDraft(baseline.current ? cloneConfig(baseline.current) : null); setSelectedIndex(null); onDirtyChange?.(false); };
+  const reload = async () => {
+    try {
+      const latest = await api.categories.get(id);
+      revision.current = latest.revision;
+      const { revision: _revision, ...config } = latest;
+      baseline.current = cloneConfig(config); setDraft(cloneConfig(config)); setSaveError(null);
+      toast.success("已载入最新分类配置。");
+    } catch (error) { setSaveError(error); toast.error(apiErrorMessage(error, "载入最新分类配置失败。")); }
+  };
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    if (editorRef) editorRef.current = { save: saveConfig, discard };
+  });
+  const navigation = useSettingsNavigation(!embedded && dirty, { save: saveConfig, discard });
 
   const addCategory = (url = "") => {
     const slug = categorySlug(url || "new-category");
@@ -211,6 +252,8 @@ export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved 
   if (configQuery.isLoading || !draft) return embedded ? <section id="categories" className="si-category-embedded" aria-labelledby="categories-heading"><h2 id="categories-heading">分类设置</h2><div className="si-query-loading" role="status">正在加载分类设置…</div></section> : <div className="si-page-loading" role="status">正在加载分类设置…</div>;
 
   const categoryContent = <>
+    {navigation.dialog}
+    {saveError != null && <Notice tone="warn" title="分类保存失败，草稿已保留" action={<><Button onClick={() => void reload()}>载入最新配置</Button><Button onClick={() => void saveConfig()}>重试</Button></>}>{apiErrorMessage(saveError, "配置可能已被外部修改。")}</Notice>}
     <section className="si-category-mode-section"><h2>分类识别方式</h2><div className="si-category-mode-grid">{matchingModes.map((mode) => <div key={mode.value} className={`si-category-mode-card${draft.mode === mode.value ? " active" : ""}`}>
       <div className="si-category-mode-title"><Button aria-pressed={draft.mode === mode.value} aria-describedby={`category-mode-detail-${mode.value}`} variant={draft.mode === mode.value ? "primary" : "secondary"} onClick={() => { setShowRuleError(false); setDraft((current) => current ? { ...current, mode: mode.value } : current); }}>{mode.title}</Button><Chip tone={draft.mode === mode.value ? "ok" : "neutral"}>{draft.mode === mode.value ? "当前" : mode.hint}</Chip></div>
       <span id={`category-mode-detail-${mode.value}`}>{mode.detail}</span>

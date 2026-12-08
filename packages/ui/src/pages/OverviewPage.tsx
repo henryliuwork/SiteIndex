@@ -47,7 +47,7 @@ export function OverviewPage() {
   const blogQuery = useQuery({ queryKey: ["content", "blogs", id, "overview"],
     queryFn: () => api.content.listBlog(id, { page: 1, pageSize: 0, filters: {} }) });
   const designQuery = useQuery({ queryKey: ["design", id], queryFn: () => api.design.get(id) });
-  const jobsQuery = useQuery({ queryKey: ["job-history", id, "overview"], queryFn: () => api.jobs.history(id, 5) });
+  const jobsQuery = useQuery({ queryKey: ["job-history", id, "overview"], queryFn: () => api.jobs.history(id, 500) });
   const [running, setRunning] = useState(false);
   const [syncMessage, setSyncMessage] = useState("");
   const [runId, setRunId] = useState<string | null>(null);
@@ -170,7 +170,7 @@ export function OverviewPage() {
     <div className="si-page si-overview-page">
     <ProjectTabPanel projectId={summary.id} tab="overview">
     <div className="si-overview-content">
-    <DataHealthBar projectId={id} runs={jobsQuery.data} inventory={productQuery.data} seo={seoSummaryQuery.data} />
+    <DataHealthBar projectId={id} runs={jobsQuery.data} runsError={jobsQuery.isError} inventory={productQuery.data} seo={seoSummaryQuery.data} />
     {running && <Notice tone="info" title="每日同步进行中">{syncMessage || "正在同步项目数据…"}</Notice>}
     {guardAbortRunId && <Notice tone="warn" title="每日同步被商品消失比例保护拦截" action={<Button size="small" onClick={() => navigate(`/p/${id}/runs?run=${encodeURIComponent(guardAbortRunId)}`)}>查看运行记录</Button>}>本次同步未执行；可在运行记录中查看拦截原因。</Notice>}
     {summary.sync.state === "failed" && !running && <Notice tone="error" title="最近一次同步失败">请查看运行记录中的原因，或重新同步。</Notice>}

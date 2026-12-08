@@ -4,6 +4,7 @@ import { PENDING_HANDLERS, SEO_RULE_LABELS, type SeoIssue, type SiteIndexApi } f
 import { api, isMockApi } from "../../../api";
 import { ApiErrorNotice, Button, Chip, DrawerList, DrawerSection, DrawerState, EmptyState, formatDateTime, Segmented } from "../../../components";
 import "./scenario-sections.css";
+import { seoDataUnavailable } from "../data-quality";
 
 type ScenarioTab = "index" | "indexHistory" | "issues" | "links";
 
@@ -43,6 +44,8 @@ function QueryState({ loading, error, data, onRetry, empty, children }: {
 
 function CandidateIssues({ id, url }: { id: string; url: string }) {
   const query = useQuery({ queryKey: ["seo", "issueCandidates", id, url], queryFn: () => api.seo.issueCandidates!(id, url) });
+  const unavailable = seoDataUnavailable(query.data?.metadata);
+  if (query.isSuccess && (unavailable || query.data.data == null)) return <DrawerState empty emptyTitle="问题候选数据不可用" emptyDescription={unavailable ?? "缺少问题候选数据。"} emptyAction={<Button onClick={() => void query.refetch()}>重试</Button>} />;
   return <QueryState loading={query.isLoading} error={query.error} data={query.data?.data} onRetry={() => void query.refetch()} empty="没有可用的问题候选数据。">
     {query.data?.data?.length ? <ul className="si-seo-scenario-list">{query.data.data.map((issue) =>
       <IssueRow key={`${issue.url}:${issue.rule}`} issue={issue} actions={{}} />)}</ul>
@@ -54,12 +57,14 @@ function PageIssues({ id, url, actions, hasBrief, hasCandidates }: { id: string;
   const [showCandidates, setShowCandidates] = useState(false);
   const query = useQuery({ queryKey: ["seo", "pageBrief", id, url], queryFn: () => api.seo.pageBrief!(id, url), enabled: hasBrief });
   const result = query.data;
+  const unavailable = seoDataUnavailable(result?.metadata);
   return <div className="si-seo-scenario">
-    {hasBrief && <QueryState loading={query.isLoading} error={query.error} data={result?.data} onRetry={() => void query.refetch()} empty="没有这张页面的问题数据。">
+    {hasBrief && <DrawerState loading={query.isLoading} error={query.error} errorLabel="查询失败。" onRetry={() => void query.refetch()}
+      empty={!result?.data || Boolean(unavailable)} emptyTitle="SEO 数据不可用或不完整" emptyDescription={unavailable ?? "缺少这张页面的问题数据。"} emptyAction={<Button onClick={() => void query.refetch()}>重试</Button>}>
       {result?.data?.issues.length ? <ul className="si-seo-scenario-list">{result.data.issues.map((issue) =>
       <IssueRow key={`${issue.url}:${issue.rule}`} issue={issue} actions={actions} />)}</ul>
         : <EmptyState>这张页面没有 SEO 问题。</EmptyState>}
-    </QueryState>}
+    </DrawerState>}
     {hasCandidates && <section><Button size="small" variant="quiet" aria-expanded={showCandidates} onClick={() => setShowCandidates((value) => !value)}>待处理问题候选</Button>
       {showCandidates && <CandidateIssues id={id} url={url} />}</section>}
   </div>;

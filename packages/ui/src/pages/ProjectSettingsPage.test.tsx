@@ -2,10 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import type { SiteConfig } from "@siteindex/shared";
 import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
+import { projectQueryKeys } from "../project-queries";
 import { ProjectSettingsConfigPage } from "./ProjectSettingsConfigPage";
 import { ToastProvider } from "../components/overlays";
 
@@ -22,7 +23,8 @@ afterEach(() => {
 
 function LocationProbe() {
   const location = useLocation();
-  return <output data-testid="location">{location.pathname + location.search}</output>;
+  const navigate = useNavigate();
+  return <><output data-testid="location">{location.pathname + location.search}</output><button onClick={() => navigate("/p/demo/overview")}>离开设置</button></>;
 }
 
 async function renderSettings(initialEntry: string, omitGsc = false, initialGscProperty?: string) {
@@ -47,9 +49,12 @@ async function renderSettings(initialEntry: string, omitGsc = false, initialGscP
     await mockApi.gsc?.selectProperty("demo", initialGscProperty);
   }
   const getProject = mockApi.projects.get.bind(mockApi.projects);
+  let revision = "synthetic-revision";
   vi.spyOn(mockApi.projects, "get").mockImplementation(async (id) => ({
-    ...await getProject(id), config_revision: "synthetic-revision",
+    ...await getProject(id), config_revision: revision,
   }));
+  const getCategories = mockApi.categories.get.bind(mockApi.categories);
+  vi.spyOn(mockApi.categories, "get").mockImplementation(async (id) => ({ ...await getCategories(id), revision }));
   const originalUpdateConfig = mockApi.projects.updateConfig.bind(mockApi.projects);
   const updateConfig = vi.spyOn(mockApi.projects, "updateConfig").mockImplementation(originalUpdateConfig);
   const originalSaveCategories = mockApi.categories.save.bind(mockApi.categories);
@@ -57,6 +62,7 @@ async function renderSettings(initialEntry: string, omitGsc = false, initialGscP
     const result = await originalSaveCategories(id, config);
     const currentProject = await mockApi.projects.get(id);
     await originalUpdateConfig(id, { ...currentProject.config, categories: config });
+    revision = "synthetic-category-revision";
     return result;
   });
   const validateFiles = vi.spyOn(mockApi.files, "validate");
@@ -70,17 +76,17 @@ async function renderSettings(initialEntry: string, omitGsc = false, initialGscP
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <MemoryRouter initialEntries={[initialEntry]}>
-          <Routes><Route path="/p/:id/settings/:section" element={<ProjectSettingsConfigPage />} /></Routes>
+          <Routes><Route path="/p/:id/settings/:section" element={<ProjectSettingsConfigPage />} /><Route path="/p/:id/overview" element={<div>概览目标</div>} /></Routes>
           <LocationProbe />
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
-  return { mockApi, updateConfig, saveCategories, validateFiles };
+  return { mockApi, updateConfig, saveCategories, validateFiles, queryClient };
 }
 
 describe("项目设置单页区块", () => {
-  it("左侧悬停分组保留站点地图草稿且保存会解析仍聚焦的文本", async () => {
+  it("切组先确认，继续编辑保留原始文本，保存并离开解析仍聚焦的草稿", async () => {
     const { updateConfig } = await renderSettings("/p/demo2/settings/config?section=crawl");
     const sitemap = await screen.findByRole("textbox", { name: "站点地图（每行一个地址）" }) as HTMLTextAreaElement;
     expect(sitemap.tagName).toBe("TEXTAREA");
@@ -89,14 +95,17 @@ describe("项目设置单页区块", () => {
     fireEvent.change(sitemap, { target: { value: "https://demo.example.test/sitemap-main.xml\n\nhttps://demo.example.test/sitemap-extra.xml\n" } });
 
     fireEvent.click(screen.getByRole("button", { name: "内容与集成" }));
+    expect(await screen.findByRole("dialog", { name: "有未保存的修改" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+    expect(sitemap.value).toBe("https://demo.example.test/sitemap-main.xml\n\nhttps://demo.example.test/sitemap-extra.xml\n");
+    fireEvent.click(screen.getByRole("button", { name: "内容与集成" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存并离开" }));
     const keywords = await screen.findByRole("textbox", { name: "核心关键词（每行一项）" }) as HTMLTextAreaElement;
     fireEvent.change(keywords, { target: { value: "demo search term" } });
-
     fireEvent.click(screen.getByRole("button", { name: "数据源与抓取" }));
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
     const restoredSitemap = await screen.findByRole("textbox", { name: "站点地图（每行一个地址）" }) as HTMLTextAreaElement;
-    expect(restoredSitemap.value).toBe("https://demo.example.test/sitemap-main.xml\n\nhttps://demo.example.test/sitemap-extra.xml\n");
-    fireEvent.focus(restoredSitemap);
-    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    expect(restoredSitemap.value).toBe("https://demo.example.test/sitemap-main.xml\nhttps://demo.example.test/sitemap-extra.xml");
 
     await waitFor(() => expect(updateConfig).toHaveBeenCalledOnce());
     const [projectId, patch, options] = updateConfig.mock.calls[0]!;
@@ -105,8 +114,8 @@ describe("项目设置单页区块", () => {
       "https://demo.example.test/sitemap-main.xml",
       "https://demo.example.test/sitemap-extra.xml",
     ]);
-    expect(patch?.seo?.core_keywords).toEqual(["demo search term"]);
-    expect(options?.dirty_paths).toEqual(expect.arrayContaining(["sitemaps", "seo.core_keywords"]));
+    expect(patch?.seo).toBeUndefined();
+    expect(options?.dirty_paths).toEqual(["sitemaps"]);
   }, 20_000);
 
   it("五个左侧悬停设置分组使用单层按钮导航并定位对应区块", async () => {
@@ -237,7 +246,7 @@ describe("项目设置单页区块", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存并重新归类" }));
     await waitFor(() => expect(saveCategories).toHaveBeenCalledWith("demo2", expect.objectContaining({
       url_pattern: "/shop/{slug}, /collections/{slug}",
-    })));
+    }), { revision: "synthetic-revision" }));
   }, 20_000);
 
   it.each([
@@ -279,6 +288,9 @@ describe("项目设置单页区块", () => {
     const { mockApi, updateConfig, saveCategories, validateFiles } = await renderSettings("/p/demo/settings/config");
     const domain = await screen.findByLabelText("域名") as HTMLInputElement;
     fireEvent.change(domain, { target: { value: "saved.example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await screen.findByText("配置已保存。");
+    updateConfig.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "产品与分类" }));
     fireEvent.change(screen.getByPlaceholderText("例如：户外灯具"), { target: { value: "自定义关注分类" } });
     fireEvent.change(screen.getByPlaceholderText("例如：outdoor-lights"), { target: { value: "demo-watched-category" } });
@@ -288,10 +300,10 @@ describe("项目设置单页区块", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await waitFor(() => expect(updateConfig).toHaveBeenCalledWith("demo", {
       categories: { watched: expect.arrayContaining([expect.objectContaining({ slug: "demo-watched-category" })]) },
-      domain: "saved.example.test",
-    }, { revision: "synthetic-revision", dirty_paths: expect.arrayContaining(["domain", "categories.watched"]), clear: [] }));
+    }, { revision: "synthetic-revision", dirty_paths: ["categories.watched"], clear: [] }));
     await waitFor(async () => expect((await mockApi.projects.get("demo")).config.categories.watched).toEqual(expect.arrayContaining([expect.objectContaining({ slug: "demo-watched-category" })])));
     await screen.findByText("配置已保存。");
+    await waitFor(() => expect((screen.getByRole("button", { name: "保存配置" }) as HTMLButtonElement).disabled).toBe(false));
 
     updateConfig.mockClear();
     fireEvent.change(screen.getByPlaceholderText("例如：户外灯具"), { target: { value: "未保存关注分类" } });
@@ -299,21 +311,21 @@ describe("项目设置单页区块", () => {
     fireEvent.change(screen.getByPlaceholderText("https://example.com/collections/lights"), { target: { value: "https://demo-store.example.test/collections/unsaved-watched-category" } });
     fireEvent.click(screen.getByRole("button", { name: "添加关注分类" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "基本与品牌" }));
-    fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "尚未保存的品牌草稿" } });
-
-    fireEvent.click(screen.getByRole("button", { name: "产品与分类" }));
     fireEvent.click(await screen.findByRole("button", { name: "保存并重新归类" }));
     await waitFor(() => expect(saveCategories).toHaveBeenCalledOnce());
+    await screen.findByText("分类配置已保存并重新归类。", {}, { timeout: 5000 });
     await waitFor(async () => expect((await mockApi.projects.get("demo")).config.categories.watched).toEqual(expect.arrayContaining([expect.objectContaining({ slug: "demo-watched-category" })])));
     expect((await mockApi.projects.get("demo")).config.categories.watched).not.toEqual(expect.arrayContaining([expect.objectContaining({ slug: "unsaved-watched-category" })]));
     expect(saveCategories).toHaveBeenCalledWith("demo", expect.objectContaining({
       watched: expect.arrayContaining([expect.objectContaining({ slug: "demo-watched-category" })]),
-    }));
+    }), { revision: "synthetic-revision" });
     expect(updateConfig).not.toHaveBeenCalled();
     expect(screen.getByText("未保存关注分类")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() => expect(updateConfig).toHaveBeenCalledWith("demo", expect.objectContaining({ categories: expect.any(Object) }), expect.objectContaining({ revision: "synthetic-category-revision" })));
+    await waitFor(() => expect((screen.getByRole("button", { name: "保存配置" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "基本与品牌" }));
-    expect((await screen.findByLabelText("一句话定位") as HTMLInputElement).value).toBe("尚未保存的品牌草稿");
+    expect((await screen.findByLabelText("域名") as HTMLInputElement).value).toBe("saved.example.test");
 
     fireEvent.click(screen.getByRole("button", { name: "本地文件" }));
     fireEvent.click(await screen.findByRole("button", { name: "一键校验全部" }));
@@ -385,16 +397,69 @@ describe("项目设置单页区块", () => {
   }, 20_000);
 
   it("旧草稿冲突时保留输入且提示刷新，不写入配置", async () => {
-    const { mockApi, updateConfig } = await renderSettings("/p/demo2/settings/config");
+    const { mockApi, updateConfig, queryClient } = await renderSettings("/p/demo2/settings/config");
     const original = (await mockApi.projects.get("demo2")).config.brand.tagline;
     updateConfig.mockRejectedValue({ code: "CONFIG_INVALID", message: "配置已在别处更新，请刷新后再保存。" });
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "未保存的虚构草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
-    expect(await screen.findByText(/配置已在别处更新，请刷新后再保存/)).toBeTruthy();
+    expect(await screen.findByText("配置保存失败，草稿已保留")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "载入最新配置" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重试" })).toBeTruthy();
     expect((screen.getByLabelText("一句话定位") as HTMLInputElement).value).toBe("未保存的虚构草稿");
     expect((await mockApi.projects.get("demo2")).config.brand.tagline).toBe(original);
     expect(updateConfig.mock.calls[0]?.[2]?.revision).toBe("synthetic-revision");
+    await queryClient.invalidateQueries({ queryKey: projectQueryKeys.detail("demo2") });
+    expect((screen.getByLabelText("一句话定位") as HTMLInputElement).value).toBe("未保存的虚构草稿");
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(updateConfig).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "载入最新配置" }));
+    await waitFor(() => expect((screen.getByLabelText("一句话定位") as HTMLInputElement).value).toBe(original ?? ""));
   }, 20_000);
+
+  it("分类后台刷新与 revision 冲突均保留草稿，显式载入后才采用最新规则", async () => {
+    const { mockApi, saveCategories, queryClient } = await renderSettings("/p/demo2/settings/categories");
+    const pattern = await screen.findByRole("textbox", { name: "分类 URL 规则 1" }) as HTMLInputElement;
+    fireEvent.change(pattern, { target: { value: "/draft/{slug}" } });
+    const current = await mockApi.categories.get("demo2");
+    vi.mocked(mockApi.categories.get).mockResolvedValue({ ...current, url_pattern: "/external/{slug}", revision: "external-revision" });
+    await queryClient.invalidateQueries({ queryKey: ["categories", "demo2"] });
+    expect(pattern.value).toBe("/draft/{slug}");
+    saveCategories.mockRejectedValue(new Error("配置已在别处更新"));
+    fireEvent.click(screen.getByRole("button", { name: "保存并重新归类" }));
+    expect(await screen.findByText("分类保存失败，草稿已保留")).toBeTruthy();
+    expect(pattern.value).toBe("/draft/{slug}");
+    expect(saveCategories.mock.calls[0]?.[2]).toEqual({ revision: "synthetic-revision" });
+    fireEvent.click(screen.getByRole("button", { name: "载入最新配置" }));
+    await waitFor(() => expect(pattern.value).toBe("/external/{slug}"));
+  });
+
+  it("离开设置页时可以继续编辑或保存并离开，保存失败则停留", async () => {
+    const { updateConfig } = await renderSettings("/p/demo/settings/config");
+    fireEvent.change(await screen.findByLabelText("域名"), { target: { value: "draft.example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "离开设置" }));
+    expect(await screen.findByRole("dialog", { name: "有未保存的修改" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+    expect(screen.getByTestId("location").textContent).toContain("settings/config");
+    updateConfig.mockRejectedValueOnce(new Error("revision conflict"));
+    fireEvent.click(screen.getByRole("button", { name: "离开设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存并离开" }));
+    await waitFor(() => expect(updateConfig).toHaveBeenCalledOnce());
+    await waitFor(() => expect((screen.getByRole("button", { name: "保存并离开" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByTestId("location").textContent).toContain("settings/config");
+    fireEvent.click(screen.getByRole("button", { name: "保存并离开" }));
+    expect(await screen.findByText("概览目标")).toBeTruthy();
+  });
+
+  it("分类草稿切组支持保存并离开，主配置不反向覆盖已保存规则", async () => {
+    const { mockApi, saveCategories, updateConfig } = await renderSettings("/p/demo2/settings/categories");
+    fireEvent.change(await screen.findByRole("textbox", { name: "分类 URL 规则 1" }), { target: { value: "/saved/{slug}" } });
+    fireEvent.click(screen.getByRole("button", { name: "基本与品牌" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存并离开" }));
+    expect(await screen.findByLabelText("域名", {}, { timeout: 5000 })).toBeTruthy();
+    expect(saveCategories).toHaveBeenCalledOnce();
+    expect(updateConfig).not.toHaveBeenCalled();
+    expect((await mockApi.projects.get("demo2")).config.categories.url_pattern).toContain("/saved/{slug}");
+  });
 
   it("空保存不写入；清空已有多行列表须带显式 clear", async () => {
     const { updateConfig } = await renderSettings("/p/demo2/settings/config");

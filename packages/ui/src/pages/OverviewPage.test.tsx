@@ -45,6 +45,15 @@ async function renderOverview(mockApi: ReturnType<typeof createMockApi>) {
 }
 
 describe("OverviewPage 布局和操作", () => {
+  it("超过最近五条的校验记录仍用于健康条", async () => {
+    const mockApi = createMockApi();
+    const history = Array.from({ length: 8 }, (_, index) => ({ run_id: `daily-${index}`, job: "daily" as const, status: "ok" as const,
+      started_at: "2026-12-08T08:00:00Z", finished_at: "2026-12-08T08:01:00Z" }));
+    mockApi.jobs.history = vi.fn(async (_id, limit) => [...history, { run_id: "older-validation", job: "validate" as const, status: "failed" as const,
+      started_at: "2026-12-07T08:00:00Z", finished_at: "2026-12-07T08:01:00Z", counts: { errors: 2, missing: 1, conflict_copy: 3 } }].slice(0, limit));
+    await renderOverview(mockApi);
+    expect(await screen.findByRole("button", { name: "校验异常6" })).toBeTruthy();
+  });
   it("无 Feed 自动采集已配置时不显示阻断提示或常驻横幅", async () => {
     const mockApi = createMockApi();
     const project = await mockApi.projects.get("demo");
@@ -138,7 +147,7 @@ describe("OverviewPage 布局和操作", () => {
     const job = screen.getByRole("region", { name: "最近抓取任务记录" });
     expect(job.querySelector(".is-failed a")?.getAttribute("href")).toBe("/p/demo/runs?run=demo-failed-run");
     expect(job.textContent).toContain("1 分 3 秒");
-    expect(mockApi.jobs.history).toHaveBeenCalledWith("demo", 5);
+    expect(mockApi.jobs.history).toHaveBeenCalledWith("demo", 500);
   });
 
   it("最近五条任务可展开查看，首屏只显示最新任务时间", async () => {

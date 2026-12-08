@@ -1,10 +1,10 @@
 import { useNavigate } from "react-router-dom";
 import type { InventorySummary, RunLog, SeoSummary } from "@siteindex/shared";
-import { SummaryLine, type SummaryLineItem } from "../../components";
 
 interface DataHealthBarProps {
   projectId: string;
   runs: readonly RunLog[] | undefined;
+  runsError?: boolean;
   inventory: InventorySummary | undefined;
   seo: SeoSummary | undefined;
 }
@@ -20,7 +20,7 @@ function numericKpi(seo: SeoSummary | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-export function DataHealthBar({ projectId, runs, inventory, seo }: DataHealthBarProps) {
+export function DataHealthBar({ projectId, runs, runsError, inventory, seo }: DataHealthBarProps) {
   const navigate = useNavigate();
   const daily = latestByJob(runs, "daily");
   const weekly = latestByJob(runs, "weekly");
@@ -34,9 +34,11 @@ export function DataHealthBar({ projectId, runs, inventory, seo }: DataHealthBar
   const feedValue = daily?.counts?.feed_items ?? daily?.counts?.written ?? inventory?.product_management?.total_rows ?? 0;
   const pagesValue = weekly?.counts?.pages ?? numericKpi(seo) ?? 0;
   const todayChanges = inventory?.today.length ?? 0;
-  const validateErrors = (validate?.counts?.error ?? 0) + (validate?.counts?.missing ?? 0);
+  const validateErrors = runsError ? "无法确认" : !runs ? "读取中…" : !validate ? "未校验"
+    : !validate.counts || validate.counts.errors == null ? "无法确认"
+      : validate.counts.errors + (validate.counts.missing ?? 0) + (validate.counts.conflict_copy ?? 0);
 
-  const items: SummaryLineItem[] = [
+  const items = [
     {
       id: "health-feed",
       label: droppedTotal > 0 ? `Feed 条目（丢弃 ${droppedTotal}）` : "Feed 条目",
@@ -67,5 +69,9 @@ export function DataHealthBar({ projectId, runs, inventory, seo }: DataHealthBar
     },
   ];
 
-  return <SummaryLine items={items} ariaLabel="项目数据健康状态" />;
+  return <div className="si-summary-line" role="group" aria-label="项目数据健康状态">
+    {items.map((item) => <button key={item.id} type="button" className="si-summary-line-item" aria-pressed={item.active} onClick={item.onToggle}>
+      <span>{item.label}</span><strong>{item.value.toLocaleString()}</strong>
+    </button>)}
+  </div>;
 }

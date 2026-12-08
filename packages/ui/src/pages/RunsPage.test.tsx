@@ -73,6 +73,33 @@ async function renderRunsPageWithLogState(status: "running" | "ok" | "failed") {
 }
 
 describe("RunsPage 媒体任务历史", () => {
+  it("上次运行保留最新失败，不被旧成功覆盖，读取失败不冒充尚未运行", async () => {
+    const { mockApi, queryClient } = await renderRunsPage([
+      { run_id: "latest", job: "daily", started_at: "2026-12-08T08:00:00Z", finished_at: "2026-12-08T08:01:00Z", status: "failed" },
+      { run_id: "older", job: "daily", started_at: "2026-12-07T08:00:00Z", finished_at: "2026-12-07T08:01:00Z", status: "ok" },
+    ]);
+    expect(await screen.findByText("上次运行：失败")).toBeTruthy();
+    mockApi.jobs.history = vi.fn().mockRejectedValue(new Error("history unavailable"));
+    await queryClient.invalidateQueries({ queryKey: ["job-history", "demo"] });
+    await waitFor(() => expect(screen.getAllByText("上次运行：无法读取").length).toBeGreaterThan(0));
+    expect(screen.queryByText("尚未运行")).toBeNull();
+  });
+
+  it("空闲后的轮询接管新任务，漏收完成事件后通过历史核实终态并继续接管", async () => {
+    const { mockApi, queryClient } = await renderRunsPage([]);
+    await screen.findByText("当前没有任务运行");
+    mockApi.jobs.running = vi.fn(async () => ({ runId: "scheduled", job: "daily" }));
+    expect(await screen.findByRole("button", { name: "停止" }, { timeout: 4000 })).toBeTruthy();
+    mockApi.jobs.running = vi.fn(async () => null);
+    mockApi.jobs.history = vi.fn(async () => [{ run_id: "scheduled", job: "daily" as const, started_at: "2026-12-08T08:00:00Z", finished_at: "2026-12-08T08:01:00Z", status: "failed" as const, errors: ["合成失败原因"] }]);
+    await queryClient.invalidateQueries({ queryKey: ["running-job", "demo"] });
+    expect(await screen.findByText("合成失败原因")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
+    mockApi.jobs.running = vi.fn(async () => ({ runId: "scheduled-next", job: "weekly" }));
+    await queryClient.invalidateQueries({ queryKey: ["running-job", "demo"] });
+    expect(await screen.findByRole("button", { name: "停止" })).toBeTruthy();
+    expect(document.querySelector(".si-run-state")?.textContent).toContain("每周同步");
+  });
   it("为每日计划行和计划任务状态提供稳定验收选择器", async () => {
     await renderRunsPage([]);
     fireEvent.click(await screen.findByRole("button", { name: "定时计划" }));

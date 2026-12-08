@@ -184,16 +184,36 @@ export function RunsPage() {
   const [forceRetryTarget, setForceRetryTarget] = useState<{ projectId: string; runId: string } | null>(null);
   const [forceRetryRun, setForceRetryRun] = useState<{ projectId: string; runId: string } | null>(null);
   const forceRetryRequestInFlight = useRef(false);
-  const initializedRun = useRef(false);
+  const finishedRunIds = useRef(new Set<string>());
 
   useEffect(() => { if (scheduleQuery.data) setDraft(cloneSchedule(scheduleQuery.data.config)); }, [scheduleQuery.data]);
   useEffect(() => { setForceRetryTarget(null); }, [id]);
   useEffect(() => {
-    if (initializedRun.current || !runningQuery.isSuccess) return;
-    initializedRun.current = true;
+    setActiveRun(null); setRunResult(null); setProgress(null); setLogs([]);
+    finishedRunIds.current.clear();
+  }, [id]);
+  useEffect(() => {
+    if (!runningQuery.isSuccess) return;
     const running = runningQuery.data;
-    if (running) setActiveRun({ runId: running.runId, job: running.job as JobName });
-  }, [runningQuery.data, runningQuery.isSuccess]);
+    if (running && !finishedRunIds.current.has(running.runId) && running.runId !== activeRun?.runId) {
+      setActiveRun({ runId: running.runId, job: running.job as JobName });
+      setProgress(null); setRunResult(null); setLogs([]);
+    }
+    // A missing running job is not a terminal result: verify its history first.
+    if (!activeRun || running?.runId === activeRun.runId) return;
+    let current = true;
+    void historyQuery.refetch().then(({ data }) => {
+      const run = data?.find((item) => item.run_id === activeRun.runId && item.finished_at);
+      if (!current || !run) return;
+      finishedRunIds.current.add(run.run_id);
+      setRunResult({ runId: run.run_id, job: run.job, status: run.status, exitCode: run.exit_code ?? 0, summary: runSummary(run) });
+      setActiveRun((value) => value?.runId === run.run_id ? null : value);
+      setProgress(null);
+      void invalidateProjectDataQueries(queryClient, id);
+      void invalidateProjectSummary(queryClient, id);
+    });
+    return () => { current = false; };
+  }, [runningQuery.data, runningQuery.dataUpdatedAt, runningQuery.isSuccess, activeRun, id, queryClient]);
   useEffect(() => {
     if (!activeRun) return;
     const stopProgress = api.jobs.onProgress((event) => {
@@ -203,6 +223,7 @@ export function RunsPage() {
     });
     const stopFinished = api.jobs.onFinished((result) => {
       if (result.runId !== activeRun.runId) return;
+      finishedRunIds.current.add(result.runId);
       setRunResult(result);
       setActiveRun(null);
       setProgress(null);
@@ -226,7 +247,11 @@ export function RunsPage() {
   }, [activeRun, forceRetryRun, id, queryClient, toast]);
 
   const history = historyQuery.data ?? [];
-  const lastByJob = useMemo(() => new Map(history.map((run) => [run.job, run])), [history]);
+  const lastByJob = useMemo(() => {
+    const latest = new Map<JobName, RunLog>();
+    for (const run of history) if (!latest.has(run.job)) latest.set(run.job, run);
+    return latest;
+  }, [history]);
   const forceRetryTargetRun = forceRetryTarget?.projectId === id
     ? history.find((run) => run.run_id === forceRetryTarget.runId && canForceRetry(run))
     : undefined;
@@ -405,7 +430,7 @@ export function RunsPage() {
           const last = lastByJob.get(job);
           return <div key={job} className="si-run-job-card">
             <span className="si-run-job-heading"><strong>{title}</strong><span className="si-run-job-help"><Icon size={16} aria-hidden="true" /><InfoTooltip label={`${title}说明`} content={description} /></span></span>
-            <small>{last ? `上次运行：${statusLabel(last.status)}` : "尚未运行"}</small>
+            <small>{historyQuery.isError ? "上次运行：无法读取" : last ? `上次运行：${statusLabel(last.status)}` : historyQuery.isLoading ? "正在读取上次运行…" : "尚未运行"}</small>
           </div>;
         })}</div>
         <div className={`si-run-state${activeRun || startingJob ? " is-running" : runResult?.status === "failed" ? " is-failed" : ""}`} aria-live="polite">

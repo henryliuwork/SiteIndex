@@ -87,7 +87,8 @@ describe("SEO 行抽屉只读场景", () => {
     expect(screen.getByRole("status").textContent).toContain("正在加载");
     const page = await mockApi.seo.getPage("demo", url);
     finish({ data: null, metadata: { sources: [], collected_at: null, missing_fields: [], quality: "partial", anomalies: [] } });
-    expect(await screen.findByText("没有这张页面的问题数据。")).toBeTruthy();
+    expect(await screen.findByText("SEO 数据不可用或不完整")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重试" })).toBeTruthy();
     expect(page).toBeTruthy();
   });
 
@@ -97,5 +98,28 @@ describe("SEO 行抽屉只读场景", () => {
     fireEvent.click(screen.getByRole("button", { name: "问题" }));
     expect(await screen.findByText("查询失败。")).toBeTruthy();
     expect(screen.getByRole("button", { name: /重试/ })).toBeTruthy();
+  });
+
+  it.each(["complete", "partial", "unreliable", "missing-source", "missing-fields", "anomaly"])("%s 按质量判定空结果", async (quality) => {
+    const mock = createMockApi();
+    const pages = await mock.seo.listPages("demo", { page: 1, pageSize: 1 });
+    const brief = await mock.seo.pageBrief!("demo", pages.rows[0]!.url);
+    const pageBrief = vi.fn(async (): Promise<ScenarioQueryResult<SeoPageBrief>> => ({ ...brief, data: { ...brief.data!, issues: [] }, metadata: {
+      ...brief.metadata, quality: quality === "partial" || quality === "unreliable" ? quality : "complete" as const,
+      sources: quality === "missing-source" ? [] : brief.metadata.sources,
+      missing_fields: quality === "missing-fields" ? ["seo_issues"] : [],
+      anomalies: quality === "anomaly" ? [{ code: "SOURCE_MISSING", severity: "warning" as const, message: "问题来源尚未就绪" }] : [],
+    } }));
+    await renderSections({ pageBrief });
+    fireEvent.click(screen.getByRole("button", { name: "问题" }));
+    if (quality === "complete") {
+      expect(await screen.findByText("这张页面没有 SEO 问题。")).toBeTruthy();
+      return;
+    }
+    expect(await screen.findByText("SEO 数据不可用或不完整")).toBeTruthy();
+    expect(screen.queryByText("这张页面没有 SEO 问题。")).toBeNull();
+    if (quality === "anomaly") expect(screen.getByText(/问题来源尚未就绪/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(pageBrief).toHaveBeenCalledTimes(2));
   });
 });
