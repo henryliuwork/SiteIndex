@@ -1003,6 +1003,8 @@ describe("createCoreService initial namespaces", () => {
     ];
     await writeJsonl(path.join(projectPath, PATHS.blogIndex), blogs.map((row) => ({ ...row })), { primaryKey: ["url"] });
     await writeJsonl(path.join(projectPath, PATHS.seoPages), [
+      // Explicitly sampled without Schema; an absent SEO row is unconfirmed.
+      { url: blogs[0]!.url, schema_types: [] },
       { url: blogs[1]!.url, schema_types: ["Article"] },
       { url: blogs[2]!.url, schema_types: ["FAQPage"] },
       { url: blogs[3]!.url, schema_types: ["https://schema.org/BlogPosting"] },

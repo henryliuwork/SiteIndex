@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { access, mkdir, readFile, readdir, rename, stat } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, realpath, rename, stat } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import Ajv2020, { type AnySchema, type ErrorObject } from "ajv/dist/2020.js";
@@ -345,9 +345,17 @@ export async function validateProjectFiles(projectPath: string, options: Validat
           continue;
         }
         const copies = await findConflictCopies(path.dirname(absolute));
-        const conflict = copies.find((copy) => path.basename(copy).toLowerCase().startsWith(path.basename(absolute).toLowerCase()));
+        const basename = path.basename(absolute).toLowerCase();
+        const stem = path.basename(absolute, path.extname(absolute)).toLowerCase();
+        const conflicts = copies.filter((copy) => {
+          const name = path.basename(copy).toLowerCase();
+          return name.startsWith(basename) || (path.extname(copy).toLowerCase() === path.extname(absolute).toLowerCase()
+            && name.startsWith(stem) && /^[\s.(_-]/u.test(name.slice(stem.length)));
+        }).sort(compareKeys);
+        const conflict = conflicts[0];
         checks.push({ path: spec.path, kind: spec.kind, status: conflict ? "conflict_copy" : "ok",
-          ...(conflict ? { rule: "conflict_copy", message: "发现冲突副本：" + path.basename(conflict) } : {}),
+          ...(conflict ? { rule: "conflict_copy", message: "发现冲突副本：" + path.basename(conflict),
+            conflict_copy_path: path.relative(project, conflict).replaceAll("\\", "/") } : {}),
           records: data.count, size: info.size, modified_at: info.mtime.toISOString(), repair: conflict ? "delete_copy" : spec.repair ?? null });
       } catch (error) {
         const line = typeof error === "object" && error !== null && "line" in error ? Number(error.line) : undefined;
@@ -360,9 +368,23 @@ export async function validateProjectFiles(projectPath: string, options: Validat
     }
   }
   const skuPath = paths.skus;
+  if (selected && !validRows.has(skuPath)
+    && [paths.inventoryLatest, paths.skuMedia, paths.skuTags].some((relative) => validRows.has(relative))) {
+    try {
+      const rows = parseJsonl(await readDataText(path.join(project, skuPath), options.readOverrides), skuPath);
+      const schemaError = await validateRows("sku", rows);
+      if (schemaError) throw new Error(schemaError);
+      validRows.set(skuPath, rows);
+    } catch (error) {
+      for (const relative of [paths.inventoryLatest, paths.skuMedia, paths.skuTags].filter((name) => validRows.has(name))) {
+        firstRule(checks, relative, "ref", "无法读取 SKU 引用依赖：" + (error instanceof Error ? error.message : String(error)), allSpecs);
+      }
+    }
+  }
   const skuRows = validRows.get(skuPath) ?? [];
   const skus = new Set(skuRows.map((row) => String(row.sku ?? "")));
   for (const relative of [paths.inventoryLatest, paths.skuMedia, paths.skuTags]) {
+    if (selected && !validRows.has(skuPath)) continue;
     const bad = (validRows.get(relative) ?? []).filter((row) => row.sku && !skus.has(String(row.sku)));
     if (bad.length) firstRule(checks, relative, "ref", bad.length + " 个 SKU 不存在，例如 " + String(bad[0]!.sku), allSpecs);
   }
@@ -466,7 +488,7 @@ export async function validateProjectFiles(projectPath: string, options: Validat
     },
     files: checks,
   };
-  if (options.writeReport !== false) {
+  if (!selected && options.writeReport !== false) {
     await atomicWrite(path.join(project, paths.validation), JSON.stringify(report, null, 2) + "\n");
   }
   return report;
@@ -526,7 +548,7 @@ async function autofix(projectPath: string, relative: string, absolute: string, 
   const contents = await readFile(absolute, "utf8");
   await atomicWrite(absolute, contents.replace(/\r\n?/g, "\n").replace(/\n*$/, "\n"));
 }
-async function restoreArchive(projectPath: string, relative: string, absolute: string, paths: ProjectPaths): Promise<void> {
+async function restoreArchive(projectPath: string, relative: string, absolute: string, paths: ProjectPaths): Promise<string | undefined> {
   const archiveRoot = path.join(projectPath, paths.archiveDir);
   const months = await readdir(archiveRoot, { withFileTypes: true }).catch(() => []);
   const candidates: { month: string; file: string }[] = [];
@@ -552,28 +574,36 @@ async function restoreArchive(projectPath: string, relative: string, absolute: s
     if (error.code === "ENOENT") return undefined;
     throw error;
   });
+  let quarantinePath: string | undefined;
   if (current !== undefined) {
     const backup = path.join(archiveRoot, "quarantine", new Date().toISOString().slice(0, 10), path.basename(absolute) + "." + randomUUID());
     await atomicWrite(backup, current);
+    quarantinePath = path.relative(projectPath, backup).replaceAll("\\", "/");
   }
   await mkdir(path.dirname(absolute), { recursive: true });
   await atomicWrite(absolute, restored);
+  return quarantinePath;
 }
 
-export async function repairProjectFile(projectPath: string, relativePath: string, action: RepairAction, options: RepairOptions): Promise<void> {
+export async function repairProjectFile(projectPath: string, relativePath: string, action: RepairAction, options: RepairOptions): Promise<{ quarantine_path: string } | void> {
   const project = path.resolve(projectPath);
   const layout = await resolveProjectLayout(project);
   const paths = pathsFor(layout);
   const target = insideProject(project, relativePath);
   if (action === "delete_copy") {
     if (!isConflictCopy(path.basename(target.absolute))) throw new Error("指定文件不是已识别的冲突副本：" + relativePath);
+    const realRelative = path.relative(await realpath(project), await realpath(target.absolute));
+    if (realRelative.startsWith("..") || path.isAbsolute(realRelative)) throw new Error("路径必须位于项目目录内：" + relativePath);
     const archive = path.join(project, paths.archiveDir, "quarantine", new Date().toISOString().slice(0, 10), path.basename(target.absolute) + "." + randomUUID());
     await mkdir(path.dirname(archive), { recursive: true });
     await rename(target.absolute, archive);
-    return;
+    return { quarantine_path: path.relative(project, archive).replaceAll("\\", "/") };
   }
   if (action === "autofix") { await autofix(project, target.relative, target.absolute, paths); return; }
-  if (action === "restore_archive") { await restoreArchive(project, target.relative, target.absolute, paths); return; }
+  if (action === "restore_archive") {
+    const quarantinePath = await restoreArchive(project, target.relative, target.absolute, paths);
+    return quarantinePath ? { quarantine_path: quarantinePath } : undefined;
+  }
   if (action.startsWith("regenerate:")) {
     const task = action.slice("regenerate:".length);
     const parts = task.split(".", 2);
