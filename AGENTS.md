@@ -28,6 +28,7 @@ SiteIndex 是一个本地桌面软件（Windows 为主，兼容 macOS，下载�
 - **缺陷修复范围（v0.7.x 起）**：只修三类——本版本新引入的回归、数据错误或丢失、阻断安装与启动；且须先由 lead 归类并打 `v07-fix`。其余一律进 backlog，不得顺手修复；每个缺陷最多修 2 轮，修复 PR ≤ 200 行。详见 v0.7 手册 §5
 
 ## UI/UX 硬性规则
+- **产品页价格/库存/来源规范（v0.10.3）**：父 SKU 优先聚合子 SKU 有效正价（`price > 0`），同价显示单价、异价显示区间；子 SKU 仅用自身有效正价，无有效正价统一显示 `—`，禁止 `0` / `0.00`。页面发现首图按 JSON-LD → OG/Twitter → `product_details.gallery` 回退，所有候选均经 `sanitizeProductImageUrl` 过滤；库存从 JSON-LD availability 与 HTML 信号提取并持续更新，不得硬编码 `unknown`。独立「来源」列显示 `Feed` / `页面发现`，保留工具栏内联「商品来源」筛选；「库存状态」只显示有货/缺货/已下架/预售，`unknown` 在产品页按缺货展示，来源与库存解耦。详见 `docs/DATA_SPEC.md` §5.2/§5.16 与 `docs/DESIGN.md` §3.5。
 - 字体只用 `tokens.css` 中的 `--font-sans` / `--font-mono`，页面不得自行写 `font-family`。字体栈为 Geist（英文数字）→ Microsoft YaHei UI / PingFang SC（中文，系统字体）→ 随包 Source Han Sans SC（兜底，必须随 UI 打包，不依赖联网）。界面字重只用 400 与 600，不使用 500。
 - 正文字号使用字号 token；正文为 13px，任何文字不得小于 11px。页面不得新增裸字号、裸色值或裸 px 间距；新样式先使用或扩展语义 token。
 - 控件统一使用 `--control-height`（32px）或 `--control-height-compact`（28px）。输入框与同行按钮组合使用共享 `InputWithAction`，页面不得自行拼 flex 组合。

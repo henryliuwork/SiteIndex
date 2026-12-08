@@ -559,6 +559,8 @@ export type LedgerName = "keywords" | "sku_media" | "sku_tags" | "edm_campaigns"
 export interface ProductView {
   handle: string;
   product_id: string;
+  /** 商品来源：feed 表示进入 feed 同步；page 表示仅通过 sitemap/页面抓取发现 */
+  source?: "feed" | "page";
   title: string;
   url: Url;
   category: string;
