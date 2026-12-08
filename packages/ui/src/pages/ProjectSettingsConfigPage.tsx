@@ -344,7 +344,8 @@ export function ProjectSettingsConfigPage() {
       discardConfig(); setSaveError(null);
       queryClient.setQueryData(projectQueryKeys.detail(id), latest);
       await queryClient.invalidateQueries({ queryKey: ["categories", id] });
-    } catch (error) { setSaveError(error); }
+      toast.success("已载入最新配置。");
+    } catch (error) { setSaveError(error); toast.error(apiErrorMessage(error, "载入最新配置失败。")); }
   };
   const configDirty = Boolean(draft && loadedConfig.current && (
     JSON.stringify(draft) !== JSON.stringify(loadedConfig.current)

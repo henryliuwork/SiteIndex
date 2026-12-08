@@ -198,7 +198,8 @@ export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved,
       revision.current = latest.revision;
       const { revision: _revision, ...config } = latest;
       baseline.current = cloneConfig(config); setDraft(cloneConfig(config)); setSaveError(null);
-    } catch (error) { setSaveError(error); }
+      toast.success("已载入最新分类配置。");
+    } catch (error) { setSaveError(error); toast.error(apiErrorMessage(error, "载入最新分类配置失败。")); }
   };
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => {
