@@ -159,17 +159,26 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 - `category`：按 `categories.mode` 计算；manual 模式按规则顺序匹配第一个命中；未命中为 `uncategorized`
 - `image_url`：feed `image_link`（**抓取首图**）
 - `product_type_raw`、`description`（≤300 字纯文本）、`highlights`（≤8 条）、`attributes`（color/size/material/pattern/gender/age_group/condition/shipping_weight）、`custom_labels`（custom_label_0..4）为可选增强字段
+- **价格有效性（v0.10.3）**：Magento 等平台的 configurable 父 SKU 在 feed/页面中常无真实价格（`price <= 0` 或缺失）。构建产品视图与父 SKU 聚合行时仅纳入有效正价（`price > 0`），完整聚合与展示规则见 §5.16；不得将占位零价当作真实售价。
 
 ### 5.2 `catalog/product_details.jsonl`（★handle · 每周 · 产品页）
 `handle`★ `short_description` `highlights` `specs` `faqs` `warranty_note` `rating` `review_count` `breadcrumbs` `gallery` `related_handles` `badges` `shipping_note` `last_crawled`✓
 - `short_description`：优先提取产品页短描述容器（≤300 字），其次 JSON-LD `Product.description`，最后回退 `meta_description`
 - `highlights`（核心卖点 bullets ≤8 条）、`specs`（规格参数字典 ≤20 项，按键名 `compareKeys` 排序）、`faqs`（页面问答 ≤10 条）、`warranty_note` 为可选增强字段
 
+**页面发现商品数据完整度（v0.10.3，`source: "page"`）**：
+
+- 首图按 JSON-LD `Product.image` → `og:image` / `twitter:image` → 页面商品图集（`product_details.gallery`）顺序回退；每一级的所有候选 URL 均须经 `sanitizeProductImageUrl` 占位图过滤器过滤，无有效图时才进入下一级，禁止占位图阻断回退。
+- 库存须从页面 JSON-LD `offer.availability`（`InStock` / `OutOfStock` / `PreOrder` 等）及页面 HTML 库存信号提取，写入库存数据并在后续抓取中持续更新，不得硬编码为 `unknown`。确实无可识别信号时才保留 `unknown`。
+- `ProductView.source` 标记商品来源：`"feed"` 表示进入 feed 同步，`"page"` 表示仅通过 sitemap/页面抓取发现；来源与库存状态解耦，不得以来源推断库存。
+
 ### 5.3 `catalog/categories.json`（★slug · 每周）
 数组：`slug`★ `name`✓ `url`✓(未匹配为 `""`) `parent` `source`✓ `title` `meta_description` `intro_excerpt` `price_min` `price_max` `top_handles` `product_count` `sku_count` `in_stock_count` `intro_text_words` `last_seen`✓
 
 ### 5.4 `inventory/latest.jsonl`（★sku · 每日）
 `sku`★ `stock_status`✓(`in_stock`/`out_of_stock`/`preorder`/`unknown`) `qty` `since`✓ `checked_at`✓
+
+页面发现商品同样依据 §5.2 的页面信号更新库存；产品页将 `unknown` 按「缺货」展示仅是界面规则，不得据此改写底层真实库存状态或商品来源。
 
 ### 5.5 `inventory/events/YYYY-MM.jsonl`（★date+sku+type · 每日追加）
 `date`★ `sku`★ `type`★(`stock_change`/`price_change`/`new_sku`/`removed_sku`/`restored_sku`/`feed_anomaly`) `from` `to` `category`✓ `title`✓
@@ -238,6 +247,14 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 
 **图片规则**（按 `edm.image_priority`，默认 feed → manual）：取产品第一个 active 变体的 feed `image_url`；为空则取任一变体的手动首图；都没有为 `none`。
 **库存聚合**：任一变体有货即 `in_stock`，否则 `preorder` > `out_of_stock` > `unknown`。
+
+**商品来源（v0.10.3）**：`ProductView.source?: "feed" | "page"` 为可选视图字段；`feed` 表示进入 feed 同步，`page` 表示仅通过 sitemap/页面抓取发现。可选以兼容既有调用方，与 `stock_status` 及图片选择来源 `image_source` 分别表达，不得混用。页面发现商品的首图和库存数据须满足 §5.2 的完整度规范。
+
+**父子 SKU 价格聚合（v0.10.3）**：产品视图和父 SKU 聚合行只使用有效正价（`price > 0`），不纳入缺失值、零价或负价。
+
+- 父 SKU 行优先聚合其子 SKU 中所有有效正价；所有有效子价一致时 `price_min === price_max`，界面展示单价；存在差异时分别取最小值与最大值，展示 `price_min–price_max` 区间。父 SKU 自身的占位零价不得拉低子价区间。
+- 没有有效子价时，仅父 SKU 自身的有效正价可作回退；无任何有效正价（含独立父 SKU 自身 `price <= 0` 或缺失）时，`price_min = null, price_max = null`，界面展示 `—`，严禁展示 `0` 或 `0.00`。
+- 子 SKU 行仅自身 `price > 0` 时展示价格，否则展示 `—`；不以父价或兄弟 SKU 的价格代填。独立 SKU 同样只展示自身有效正价，无有效正价时两端为 `null` 并展示 `—`。
 
 ### 5.17 `views/sku_stock.jsonl`（★sku · 每日 · 生成）
 `sku`★ `title` `variant_title` `category` `price` `stock_status` `since` `days_in_status` `online_rate_7d` `online_rate_30d` `history_30d` `changes_30d` `last_change` `last_change_at`
