@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { CoreService } from "@siteindex/core";
-import { EXIT, PATHS, type CliJsonOutput, type CreateProjectInput, type ProductGroupFamily, type ProductView, type ScenarioQueryResult, type SeoIssue, type SiteConfig, type ScheduleConfig, type SkillInfo, type SkuImageRow, type ValidationReport } from "@siteindex/shared";
+import { readCsv, writeCsv, type CoreService } from "@siteindex/core";
+import { CSV_HEADERS, EXIT, PATHS, type CliJsonOutput, type CreateProjectInput, type InventoryLatest, type ProductGroupFamily, type ProductView, type ScenarioQueryResult, type SeoIssue, type SiteConfig, type ScheduleConfig, type SkillInfo, type SkuImageRow, type ValidationReport } from "@siteindex/shared";
 import { main, type CliIO } from "../src";
 
 const projectFixture = fileURLToPath(new URL("../../../fixtures/expected/project/", import.meta.url));
@@ -494,14 +494,38 @@ describe("siteindex CLI", () => {
 
   it("renders EDM golden files and includes out-of-stock products only when allowed", async () => {
     await copyFixtureProject();
+    // A4 requires fresh per-SKU evidence; leave the historical golden fixtures unchanged.
+    const inventoryPath = path.join(projectPath, PATHS.inventoryLatest);
+    const checkedAt = new Date().toISOString();
+    const inventory = (await readFile(inventoryPath, "utf8")).trim().split("\n")
+      .map((line) => ({ ...JSON.parse(line) as InventoryLatest, checked_at: checkedAt }));
+    await writeFile(inventoryPath, inventory.map((row) => JSON.stringify(row)).join("\n") + "\n");
+
+    // The frozen six-column media ledger predates the supported headers; normalize only this copy.
+    const mediaPath = path.join(projectPath, PATHS.skuMedia);
+    await writeCsv(mediaPath, await readCsv(mediaPath), CSV_HEADERS.skuMediaV2, ["sku", "image_role"]);
+
+    // A2 changes only these valid manual images and their sources in the legacy golden output.
+    let goldenEmail = await readFile(expectedEmail, "utf8");
+    const goldenProducts = JSON.parse(await readFile(expectedProducts, "utf8")) as Pick<ProductView, "handle" | "image_url" | "image_source">[];
+    for (const [handle, imageUrl] of [
+      ["feeder-0", "https://mcusercontent.com/abc123/images/kybf000.jpg"],
+      ["feeder-2", "https://mcusercontent.com/abc123/images/kybf002.jpg"],
+    ] as const) {
+      const product = goldenProducts.find((row) => row.handle === handle)!;
+      goldenEmail = goldenEmail.replace(product.image_url!, imageUrl);
+      product.image_url = imageUrl;
+      product.image_source = "manual";
+    }
     const t = collect(mockService().service);
     const args = ["edm", "render", projectPath, "edm/2026-10-20-halloween", "--json"];
     expect(await main(args, t.io)).toBe(EXIT.OK);
     const defaultIncluded = parseEnvelope<{ included: number }>(t.stdout[0]!).data?.included ?? 0;
+    expect(defaultIncluded).toBe(3);
     expect(await readFile(path.join(projectPath, "edm", "2026-10-20-halloween", "email.html"), "utf8"))
-      .toBe(await readFile(expectedEmail, "utf8"));
+      .toBe(goldenEmail);
     expect(await readFile(path.join(projectPath, "edm", "2026-10-20-halloween", "products.json"), "utf8"))
-      .toBe(await readFile(expectedProducts, "utf8"));
+      .toBe(JSON.stringify(goldenProducts, null, 2) + "\n");
 
     expect(await main(["edm", "render", projectPath, "edm/2026-10-20-halloween", "--allow-oos", "--json"], t.io)).toBe(EXIT.OK);
     const output = parseEnvelope<{ included: number }>(t.stdout.at(-1)!);
