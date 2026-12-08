@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { CSV_HEADERS, pathsFor, type ProjectLayout } from "@siteindex/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCoreService } from "../src/service";
 
 const TEMP_DIRS: string[] = [];
@@ -94,6 +94,9 @@ async function populate(
     writeJsonl(projectPath, paths.skuStockView, (options.stock ?? options.skus.map(({ sku: skuId }) => ({ sku: skuId, stock_status: "in_stock" as const }))).map((row) => ({
       sku: row.sku, title: `Synthetic ${row.sku}`, stock_status: row.stock_status, price: 20,
     }))),
+    writeJsonl(projectPath, paths.inventoryLatest, (options.stock ?? options.skus.map((row) => ({ sku: row.sku, stock_status: "in_stock" }))).map((row) => ({
+      ...row, checked_at: COLLECTED_AT,
+    }))),
     writeJsonl(projectPath, paths.edmCampaigns, options.campaigns ?? options.skus.flatMap((row) => {
       const date = options.lastFeatured?.[row.sku];
       return date ? [{
@@ -128,7 +131,10 @@ function service(projectPath: string) {
   });
 }
 
+beforeEach(() => { vi.spyOn(Date, "now").mockReturnValue(Date.parse(COLLECTED_AT)); });
+
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(TEMP_DIRS.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
 
@@ -164,7 +170,7 @@ describe("EDM scenario queries", () => {
 
     const tagged = await edm.candidates("synthetic", { tag: " BLUE ", stock: "any", limit: 1 });
     expect(tagged.data).toMatchObject({ total: 2, rows: [{ sku: "DEMO-A" }] });
-    const excluded = await edm.candidates("synthetic", { category: "shoes", include_excluded: true });
+    const excluded = await edm.candidates("synthetic", { category: "shoes", include_excluded: true, stock: "any" });
     expect(excluded.data?.rows.map((row) => row.sku)).toEqual(["DEMO-C"]);
   });
 

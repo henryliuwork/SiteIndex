@@ -5,6 +5,7 @@ import { isIP } from "node:net";
 import {
   CSV_HEADERS,
   type InventoryLatest,
+  type ProductDetails,
   type MediaPrepareSkuResult,
   type SiteConfig,
   type SkuRecord,
@@ -13,7 +14,8 @@ import { compareKeys } from "../io/compare";
 import { atomicWrite } from "../io/atomic-write";
 import { readCsv, writeCsv, type CsvRow } from "../io/csv";
 import { groupSkuIds } from "../inventory/sku-grouping";
-import { sanitizeProductImageUrl } from "../products/image-url";
+import { productSourceImage, sanitizeProductImageUrl } from "../products/image-url";
+import { normalizeEdmImageUrl } from "../edm/sku-index";
 import { capWasmMemory } from "./wasm-memory";
 
 const MAX_SOURCE_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -34,6 +36,7 @@ export interface MediaJobOptions {
   mediaLedgerPath: string;
   config: SiteConfig;
   skus: readonly SkuRecord[];
+  productDetails?: readonly Pick<ProductDetails, "handle" | "gallery">[];
   latest: readonly InventoryLatest[];
   mediaLedger: readonly CsvRow[];
   requestedSkus: readonly string[];
@@ -701,7 +704,7 @@ function makeSlug(sku: string, sourceHash: string): string {
 }
 
 function ledgerHasUrl(rows: readonly CsvRow[], sku: string): boolean {
-  return rows.some((row) => row.sku === sku && row.image_role === "main" && typeof row.image_url === "string" && row.image_url.trim().length > 0);
+  return rows.some((row) => row.sku === sku && row.image_role === "main" && normalizeEdmImageUrl(row.image_url));
 }
 
 async function upsertMediaLedger(
@@ -932,7 +935,9 @@ export async function runMediaJob(options: MediaJobOptions): Promise<MediaJobOut
   const notStarted: string[] = [...requestedSkus];
   const errors: string[] = [];
   const counts = { uploaded: 0, reused: 0, recorded: 0, skipped_has_url: 0, failed: 0, unknown: 0, not_started: 0 };
-  const activeSkus = options.skus.filter((row) => row.status === "active");
+  const galleries = new Map((options.productDetails ?? []).map((row) => [row.handle, row.gallery]));
+  const activeSkus = options.skus.filter((row) => row.status === "active").map((row) => ({ ...row,
+    image_url: productSourceImage(row.image_url, galleries.get(row.handle)) }));
   const activeBySku = new Map(activeSkus.map((row) => [row.sku, row]));
   const latestBySku = new Map(options.latest.map((row) => [row.sku, row.stock_status]));
   const parentToChildren = new Map<string, readonly string[]>();

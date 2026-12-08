@@ -79,7 +79,9 @@ it.each(["in_stock", "out_of_stock"] as const)("treats placeholders as missing a
   const candidates = await api.edm.candidates("fixture", { parent_only: true, stock: "any" });
   expect(candidates.data?.rows.find((row) => row.sku === "P")).toMatchObject({ stock_status: status, image_url: realImage, image_source: "feed" });
   const gaps = await api.edm.mediaGaps("fixture", { stock: "any" });
-  expect(gaps.data?.rows.map((row) => [row.sku, row.reason])).toEqual([["P", "missing"], ["P-01", "missing"], ["SOLO", "missing"]]);
+  expect(gaps.data?.rows.map((row) => [row.sku, row.reason])).toEqual([["SOLO", "missing"]]);
+  const variantGaps = await api.edm.mediaGaps("fixture", { stock: "any", parent_only: false });
+  expect(variantGaps.data?.rows.map((row) => [row.sku, row.reason])).toEqual([["P", "missing"], ["P-01", "missing"], ["SOLO", "missing"]]);
 });
 
 it("selects the real child image for media and rejects a standalone placeholder before processing", async () => {

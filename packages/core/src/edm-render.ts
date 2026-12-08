@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { pathsFor, type ProductView, type SiteConfig, type SiteIndexError } from "@siteindex/shared";
+import { pathsFor, type ProductView, type SiteConfig, type SiteIndexError, type SkuRecord } from "@siteindex/shared";
+import { isValidPrice } from "./products/price";
+import { normalizeEdmImageUrl } from "./edm/sku-index";
+import { readEdmCandidates } from "./edm/scenario-queries";
 import { atomicWrite } from "./io/atomic-write";
 import { readJsonl } from "./io/jsonl";
 import { resolveProjectLayout } from "./io/project-layout";
@@ -124,7 +127,7 @@ function withUtm(url: string, site: EdmSite, campaignId: string, content?: strin
 }
 
 function money(value: number | null | undefined, currency: string): string {
-  if (value === null || value === undefined) return "";
+  if (!isValidPrice(value) || Number(value.toFixed(2)) === 0) return "";
   const fixed = value.toFixed(2);
   const [whole, fraction] = fixed.split(".");
   const grouped = whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -134,7 +137,7 @@ function money(value: number | null | undefined, currency: string): string {
 function productCard(product: RenderProduct, site: EdmSite, campaignId: string, color: string): string {
   let price = money(product.price_min, product.currency);
   if (product.price_max && product.price_min !== null && product.price_max > product.price_min) price = `From ${price}`;
-  const was = product.on_sale && product.compare_at_max
+  const was = product.on_sale && isValidPrice(product.price_min) && isValidPrice(product.compare_at_max) && product.compare_at_max > product.price_min
     ? `<span style="color:#9a9a9a;text-decoration:line-through;font-weight:400;margin-left:6px">${money(product.compare_at_max, product.currency)}</span>`
     : "";
   const link = withUtm(product.url, site, campaignId, product.handle);
@@ -252,9 +255,30 @@ export async function renderEdm(
   if (!productViews.length) {
     throw edmError("PROJECT_UNREADABLE", `产品视图为空，先运行 views：${path.join(project, paths.productsView)}`);
   }
-  const byHandle = new Map(productViews.map((product) => [product.handle, product]));
+  const byHandle = new Map<string, ProductView>();
+  const readinessById = new Map<string, string[]>();
+  const catalog = await readJsonl(path.join(project, paths.skus)) as unknown as SkuRecord[];
+  if (!catalog.length) throw edmError("PROJECT_UNREADABLE", "缺少商品目录，无法核实 EDM 价格与库存。");
+  {
+    const result = await readEdmCandidates(project, { stock: "any", include_excluded: true });
+    if (!result.data) throw edmError("PROJECT_UNREADABLE", "EDM 商品数据不可用，无法生成邮件。");
+    for (const candidate of result.data.rows) {
+      const ids = (candidate as typeof candidate & { skus: string[] }).skus;
+      const members = catalog.filter((row) => row.sku === candidate.sku || ids.includes(row.sku));
+      const source = members.map((row) => productViews.find((view) => view.skus.includes(row.sku))).find(Boolean);
+      if (!source) continue;
+      const normalized: ProductView = { ...source, product_id: candidate.sku, skus: ids,
+        price_min: candidate.price_min ?? null, price_max: candidate.price_max ?? null,
+        compare_at_max: candidate.compare_at_price, currency: candidate.currency ?? source.currency,
+        image_url: candidate.image_url, image_source: candidate.image_source,
+        stock_status: candidate.stock_status };
+      readinessById.set(candidate.sku, candidate.readiness_issues ?? ["missing_readiness"]);
+      for (const member of members) byHandle.set(member.handle, normalized);
+    }
+  }
   const warnings: string[] = [];
   const picks: RenderProduct[] = [];
+  const seen = new Set<string>();
   for (const item of content.products) {
     const product = byHandle.get(item.handle);
     if (!product) {
@@ -265,10 +289,18 @@ export async function renderEdm(
       warnings.push(`${item.handle}: 当前 ${product.stock_status}，已跳过（确需保留加 --allow-oos）`);
       continue;
     }
+    if (seen.has(product.product_id)) continue;
+    const issues = readinessById.get(product.product_id) ?? [];
+    if (!isValidPrice(product.price_min) || issues.some((issue) => issue !== "unavailable_stock" || !options.allowOos)) {
+      warnings.push(`${item.handle}: 商品数据待补全，已跳过`);
+      continue;
+    }
+    product.image_url = normalizeEdmImageUrl(product.image_url);
     if (!product.image_url) {
       warnings.push(`${item.handle}: 无图片`);
       continue;
     }
+    seen.add(product.product_id);
     picks.push({ ...product, blurb: item.blurb ?? null });
   }
 

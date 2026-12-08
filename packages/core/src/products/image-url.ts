@@ -9,3 +9,8 @@ export function sanitizeProductImageUrl(value: string | null | undefined): strin
     return url.href;
   } catch { return null; }
 }
+
+export function productSourceImage(image: string | null | undefined, gallery: readonly string[] = [],
+  normalize: (value: string | null | undefined) => string | null = sanitizeProductImageUrl): string | null {
+  return [image, ...gallery].map((url) => normalize(sanitizeProductImageUrl(url))).find((url) => url !== null) ?? null;
+}

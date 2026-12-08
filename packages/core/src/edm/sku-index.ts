@@ -4,6 +4,7 @@ import type {
   EdmSkuIndexExportResult,
   ProjectLayout,
   ProductView,
+  ProductDetails,
   SkuRecord,
   SkuStockView,
   StockStatus,
@@ -11,10 +12,12 @@ import type {
 import { pathsFor } from "@siteindex/shared";
 import type { CsvRow } from "../io/csv";
 import { compareKeys } from "../io/compare";
-import { groupProductRows } from "../products/parent-view";
+import { groupExplicitProductRows, groupProductRows } from "../products/parent-view";
 import type { SiteIndexError } from "@siteindex/shared";
 import { currencyMinorDigits } from "./currency";
-import { sanitizeProductImageUrl } from "../products/image-url";
+import { isValidPrice } from "../products/price";
+import { edmFamilies } from "./families";
+import { productSourceImage, sanitizeProductImageUrl } from "../products/image-url";
 
 const GENERATED_MARKER = "<!-- siteindex:generated:edm-sku-index:v1 -->";
 const TABLE_HEADER = "| SKU | 标题 | 短描述 | URL | 图片 URL | 原价 | 折扣价 | 库存 |";
@@ -23,6 +26,7 @@ const TRACKING_QUERY = /^(utm_|gclid$|gbraid$|wbraid$|srsltid$|fbclid$|mc_|_ga$)
 
 export interface EdmSkuIndexInput {
   products: readonly ProductView[];
+  productDetails?: readonly Pick<ProductDetails, "handle" | "gallery">[];
   skus: readonly SkuRecord[];
   stock: readonly SkuStockView[];
   skuMedia: readonly CsvRow[];
@@ -109,6 +113,21 @@ export function normalizeEdmImageUrl(value: unknown): string | null {
   return supportedImageUrl(value).url;
 }
 
+/** Same family ordering at every EDM exit: parent first, then deterministic child fallback. */
+export function resolveEdmImages(ids: readonly string[], skus: ReadonlyMap<string, SkuRecord>,
+  media: ReadonlyMap<string, CsvRow>, details: readonly Pick<ProductDetails, "handle" | "gallery">[] = [],
+  stock: ReadonlyMap<string, { stock_status: StockStatus }> = new Map()) {
+  ids = [ids[0]!, ...ids.slice(1).sort((a, b) => Number(stock.get(b)?.stock_status === "in_stock")
+    - Number(stock.get(a)?.stock_status === "in_stock") || compareKeys(a, b))];
+  const galleries = new Map(details.map((row) => [row.handle, row.gallery]));
+  const feed = ids.map((id) => { const sku = skus.get(id);
+    return productSourceImage(sku?.image_url, galleries.get(sku?.handle ?? ""), normalizeEdmImageUrl);
+  }).find((url) => url !== null) ?? null;
+  const manual = ids.map((id) => normalizeEdmImageUrl(media.get(id)?.image_url)).find((url) => url !== null) ?? null;
+  return { feed_image_url: feed, manual_image_url: manual, image_url: manual ?? feed,
+    image_source: manual ? "manual" as const : feed ? "feed" as const : "none" as const };
+}
+
 function markdownCell(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
   return String(value)
@@ -149,7 +168,7 @@ function decimalParts(value: number): { coefficient: bigint; scale: number } | n
 }
 
 function moneyMinorUnits(value: number | null, digits: number, percentage: number): string {
-  if (value === null) return "";
+  if (!isValidPrice(value)) return "";
   const decimal = decimalParts(value);
   if (!decimal) return "";
   const scale = 10n ** BigInt(decimal.scale);
@@ -157,6 +176,7 @@ function moneyMinorUnits(value: number | null, digits: number, percentage: numbe
   const denominator = 100n * scale;
   const numerator = decimal.coefficient * BigInt(percentage) * unit;
   const minorUnits = (numerator + denominator / 2n) / denominator;
+  if (minorUnits === 0n) return "";
   if (digits === 0) return String(minorUnits);
   const whole = minorUnits / unit;
   const fraction = String(minorUnits % unit).padStart(digits, "0");
@@ -185,10 +205,10 @@ function exportRows(input: EdmSkuIndexInput): ExportRow[] {
   const activeSkus = input.skus.filter((sku) => sku.status === "active");
   const activeBySku = new Map(activeSkus.map((sku) => [sku.sku, sku]));
   const stockBySku = new Map(input.stock.map((row) => [row.sku, row]));
-  const mediaBySku = latestLedgerRows(input.skuMedia.filter((row) => row.image_role === "main"), "sku");
-  const products = input.grouping?.enabled
-    ? groupProductRows(input.products, activeSkus, input.stock, input.grouping.rule, true)
-    : input.products.map((row) => ({ ...row, row_kind: "single" as const }));
+  const families = edmFamilies(activeSkus, input.grouping);
+  const familyStock = input.stock.map((row) => ({ ...row, parent_sku:
+    families.find((group) => group.children.includes(row.sku))?.parent ?? row.parent_sku }));
+  const products = groupExplicitProductRows(input.products, activeSkus, familyStock, true);
   const rows: ExportRow[] = [];
   const seen = new Set<string>();
 
@@ -196,15 +216,11 @@ function exportRows(input: EdmSkuIndexInput): ExportRow[] {
     if (product.status !== "active" || product.exclude_edm === 1) continue;
     if (product.row_kind === "parent") {
       const children = product.skus.filter((sku) => activeBySku.has(sku)).sort(compareKeys);
-      const feedParent = input.grouping?.rule.type === "regex"
-        && (input.grouping.rule.parent_source === "feed" || input.grouping.rule.parent_source === "auto")
-        ? activeBySku.get(product.product_id) : undefined;
-      const parentHasImage = feedParent && (supportedImageUrl(mediaBySku.get(feedParent.sku)?.image_url).url
-        || supportedImageUrl(feedParent.image_url).url);
-      const available = feedParent ? children.filter((sku) => supportedImageUrl(mediaBySku.get(sku)?.image_url).url
-        || supportedImageUrl(activeBySku.get(sku)?.image_url).url) : children;
-      const representative = parentHasImage ? feedParent.sku
-        : available.find((sku) => stockBySku.get(sku)?.stock_status === "in_stock") ?? available[0] ?? children[0];
+      const feedParent = activeBySku.get(product.product_id);
+      const priced = children.filter((sku) => sku !== product.product_id && isValidPrice(activeBySku.get(sku)?.price));
+      if (!priced.length && isValidPrice(feedParent?.price)) priced.push(feedParent!.sku);
+      const representative = priced.find((sku) => stockBySku.get(sku)?.stock_status === "in_stock")
+        ?? priced[0] ?? children[0];
       if (!representative || seen.has(product.product_id)) continue;
       const representativeRecord = activeBySku.get(representative);
       if (!representativeRecord) continue;
@@ -213,7 +229,7 @@ function exportRows(input: EdmSkuIndexInput): ExportRow[] {
         sku: product.product_id,
         product,
         representativeSku: representative,
-        originalPrice: feedParent?.price ?? representativeRecord.price,
+        originalPrice: isValidPrice(representativeRecord.price) ? representativeRecord.price : null,
         currency: feedParent?.currency ?? representativeRecord.currency,
         stockStatus: product.stock_status,
       });
@@ -228,7 +244,7 @@ function exportRows(input: EdmSkuIndexInput): ExportRow[] {
         sku,
         product,
         representativeSku: sku,
-        originalPrice: record.price,
+        originalPrice: isValidPrice(record.price) ? record.price : null,
         currency: record.currency,
         stockStatus: stockBySku.get(sku)?.stock_status ?? "unknown",
       });
@@ -242,6 +258,7 @@ export function renderEdmSkuIndex(input: EdmSkuIndexInput): RenderedEdmSkuIndex 
   const mediaBySku = latestLedgerRows(input.skuMedia.filter((row) => row.image_role === "main"), "sku");
   const tagsBySku = latestLedgerRows(input.skuTags, "sku");
   const activeBySku = new Map(input.skus.filter((sku) => sku.status === "active").map((sku) => [sku.sku, sku]));
+  const stockBySku = new Map(input.stock.map((row) => [row.sku, row]));
   const rows = exportRows(input);
   const tiers = configuredDiscountTiers(input.discountTiers);
   const siteCurrency = typeof input.siteCurrency === "string" ? input.siteCurrency.toUpperCase() : "";
@@ -251,14 +268,15 @@ export function renderEdmSkuIndex(input: EdmSkuIndexInput): RenderedEdmSkuIndex 
   }
   let missingImageCount = 0;
   const table = rows.map(({ sku, product, representativeSku, originalPrice, currency, stockStatus }) => {
-    const representative = activeBySku.get(representativeSku);
     const skuDigits = currencyMinorDigits(currency);
     if (skuDigits === null || currency.toUpperCase() !== siteCurrency || skuDigits !== siteDigits) {
       throw safeError("EDM_CURRENCY_INVALID", "商品币种与项目币种不一致或暂不支持，无法渲染 EDM 清单。");
     }
-    const manualImage = supportedImageUrl(mediaBySku.get(representativeSku)?.image_url);
-    const feedImage = supportedImageUrl(representative?.image_url);
-    const image = manualImage.url ? manualImage : feedImage;
+    const imageSkus = [...new Set([sku, ...product.skus.filter((id) => id !== sku).sort(compareKeys)])];
+    const images = resolveEdmImages(imageSkus, activeBySku, mediaBySku, input.productDetails, stockBySku);
+    const image = { url: images.image_url };
+    const needsReview = imageSkus.some((id) => supportedImageUrl(mediaBySku.get(id)?.image_url).needsReview
+      || supportedImageUrl(activeBySku.get(id)?.image_url).needsReview);
     const tag = tagsBySku.get(sku) ?? tagsBySku.get(representativeSku);
     const tier = selectedTier(tagsBySku.get(sku)?.discount_tier, tiers);
     if (!image.url) missingImageCount += 1;
@@ -268,7 +286,7 @@ export function renderEdmSkuIndex(input: EdmSkuIndexInput): RenderedEdmSkuIndex 
       product.title,
       typeof tag?.email_blurb === "string" ? tag.email_blurb : "",
       url.url ?? (url.needsReview ? "链接待确认（原链接含未识别参数）" : ""),
-      image.url ?? (manualImage.needsReview || feedImage.needsReview ? "待补图（原图片链接含未识别参数）" : "待补图"),
+      image.url ?? (needsReview ? "待补图（原图片链接含未识别参数）" : "待补图"),
       moneyMinorUnits(originalPrice, skuDigits, 100),
       tier === null ? "" : moneyMinorUnits(originalPrice, skuDigits, 100 - tier),
       stockStatus,

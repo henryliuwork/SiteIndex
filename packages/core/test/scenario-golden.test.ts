@@ -61,6 +61,7 @@ async function syntheticProject(): Promise<string> {
   await Promise.all([
     writeRows(project, p.skus, skus),
     writeRows(project, p.skuStockView, stock),
+    writeRows(project, p.inventoryLatest, stock.map((row) => ({ sku: row.sku, stock_status: row.stock_status, checked_at: finishedAt }))),
     writeRows(project, path.join(p.eventsDir, "2026-11.jsonl"), [{
       date: "2026-11-18", sku: "DEMOFAMILY-01", type: "price_change", from: 18, to: 20,
       category: "Synthetic", title: "Synthetic price change",
@@ -102,13 +103,29 @@ it("matches all nine read-only scenario query golden envelopes byte for byte", a
     api.seo.pageBrief!("fixture", target),
     api.seo.issueCandidates!("fixture", target),
     api.seo.internalLinkContext!("fixture", target),
-    api.edm.candidates!("fixture", { stock: "any", limit: 2 }),
+    api.edm.candidates!("fixture", { stock: "any", parent_only: false, limit: 2 }),
     api.edm.mediaGaps!("fixture", { stock: "any" }),
     api.edm.campaignSafety!("fixture", { campaign_date: "2026-11-20", skus: ["DEMOSINGLE"] }),
   ]);
   const names = ["products.skuBrief", "products.changes", "products.groupFamily", "seo.pageBrief",
     "seo.issueCandidates", "seo.internalLinkContext", "edm.candidates", "edm.mediaGaps", "edm.campaignSafety"];
-  const actual = results.map((result, index) => JSON.stringify(canonical({ method: names[index], result }))).join("\n") + "\n";
+  // v0.10.4 adds readiness facts and a source. Keep the immutable v0.7 golden projection,
+  // while asserting the new envelope separately and testing family/readiness semantics in v0104.
+  const candidateResult = results[6] as Awaited<ReturnType<typeof api.edm.candidates>>;
+  expect(candidateResult.data!.rows[0]).toMatchObject({ price_min: 20, price_max: 20,
+    representative_sku: "DEMOFAMILY-01", stock_checked_at: finishedAt, edm_ready: true, readiness_issues: [], skus: ["DEMOFAMILY-01"] });
+  const projected = results.map((result, index) => {
+    if (index < 6) return result;
+    expect(result.metadata.sources.some((source) => source.kind === "inventory.latest")).toBe(true);
+    const metadata = { ...result.metadata, sources: result.metadata.sources.filter((source) => source.kind !== "inventory.latest") };
+    if (index !== 6) return { ...result, metadata };
+    const data = candidateResult.data!;
+    return { data: { ...data, rows: data.rows.map(({ price_min, price_max, representative_sku, stock_checked_at, edm_ready, readiness_issues, ...row }) => {
+      const { skus, ...legacy } = row as typeof row & { skus: string[] };
+      return legacy;
+    }) }, metadata };
+  });
+  const actual = projected.map((result, index) => JSON.stringify(canonical({ method: names[index], result }))).join("\n") + "\n";
   expect(actual).toBe(await readFile(fixture, "utf8"));
 });
 
@@ -164,7 +181,7 @@ it("caps EDM rows to the requested limit while retaining the full synthetic tota
   const edm = createCoreService({ resolveProject: () => project, deviceId: "synthetic-device",
     cacheDir: path.join(path.dirname(project), "cache") }).edm;
   const [candidates, gaps] = await Promise.all([
-    edm.candidates!("fixture", { limit: 200 }), edm.mediaGaps!("fixture", { limit: 200 }),
+    edm.candidates!("fixture", { stock: "any", limit: 200 }), edm.mediaGaps!("fixture", { limit: 200 }),
   ]);
   expect(candidates.data?.total).toBe(10_000);
   expect(candidates.data?.rows).toHaveLength(200);
@@ -219,7 +236,7 @@ benchmark("records nine query times for 10,000 synthetic SKUs and 50,000 synthet
     ["seo.pageBrief", () => api.seo.pageBrief!("fixture", target)],
     ["seo.issueCandidates", () => api.seo.issueCandidates!("fixture", target)],
     ["seo.internalLinkContext", () => api.seo.internalLinkContext!("fixture", target)],
-    ["edm.candidates", () => api.edm.candidates!("fixture", { limit: 200 })],
+    ["edm.candidates", () => api.edm.candidates!("fixture", { stock: "any", limit: 200 })],
     ["edm.mediaGaps", () => api.edm.mediaGaps!("fixture", { limit: 200 })],
     ["edm.campaignSafety", () => api.edm.campaignSafety!("fixture", { campaign_date: "2026-11-20", skus: ["DEMO00000"] })],
   ];
