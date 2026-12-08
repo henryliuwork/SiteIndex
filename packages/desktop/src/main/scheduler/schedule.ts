@@ -58,6 +58,8 @@ export interface SystemScheduler {
 
 export interface ScheduleVerification {
   state: "ok" | "unregistered" | "path_mismatch" | "orphaned" | "error";
+  mode: "resident" | "system_task";
+  repairable: boolean;
   message?: string;
   error_detail?: ErrorDetail;
 }
@@ -609,16 +611,17 @@ export function createSystemScheduler(options: {
   }
 
   async function verify(project: ScheduleProjectDefinition): Promise<ScheduleVerification> {
-    const verificationError = (message: string): ScheduleVerification => ({ state: "error", message,
+    let mode: ScheduleVerification["mode"] = "system_task";
+    const verificationError = (message: string, repairable = true): ScheduleVerification => ({ state: "error", mode, repairable, message,
       error_detail: scheduleErrorDetail("schedule.verify", new Error(message)) });
     try {
+      if (platform === "win32" && (await getRuntimeStatus()).mode === "resident") mode = "resident";
       if (!(await stat(project.projectPath)).isDirectory()) {
-        return { state: "orphaned", message: "项目目录不存在，计划任务可能仍指向旧路径。" };
+        return { state: "orphaned", mode, repairable: false, message: "项目目录不存在，计划任务可能仍指向旧路径。" };
       }
       if (platform === "win32") {
-        const runtimeStatus = await getRuntimeStatus();
-        if (runtimeStatus.mode === "resident") {
-          return { state: "ok", message: "当前为软件驻留调度，无系统任务。" };
+        if (mode === "resident") {
+          return { state: "ok", mode, repairable: false, message: "当前为软件驻留调度，无系统任务。" };
         }
         const userId = (await runCommand("whoami.exe", [])).trim();
         let currentSid: Promise<string | null> | null = null;
@@ -636,6 +639,8 @@ export function createSystemScheduler(options: {
                   ["schtasks.exe", "/Query", "/TN", name, "/XML"]);
                 return {
                   state: "error",
+                  mode,
+                  repairable: false,
                   message: `读取计划任务失败：${errorDetail.cause ?? "命令失败"}`,
                   error_detail: errorDetail,
                 };
@@ -643,7 +648,7 @@ export function createSystemScheduler(options: {
             }
           }
           if (!foundXml) {
-            if (expected) return { state: "unregistered", message: `${job} 任务：期望存在系统计划任务，实际缺失。` };
+            if (expected) return { state: "unregistered", mode, repairable: true, message: `${job} 任务：期望存在系统计划任务，实际缺失。` };
             continue;
           }
           if (!expected) return verificationError(`禁用的 ${job} 计划任务仍然存在。`);
@@ -651,6 +656,8 @@ export function createSystemScheduler(options: {
           if (!actualPath || !sameWindowsPath(actualPath, project.projectPath)) {
             return {
               state: "path_mismatch",
+              mode,
+              repairable: true,
               message: `${job} 任务项目路径不一致：期望 ${project.projectPath}，实际 ${actualPath ?? "<缺失>"}。`,
             };
           }
@@ -678,7 +685,7 @@ export function createSystemScheduler(options: {
             return verificationError(`${job} 任务配置不一致：${details}。`);
           }
         }
-        return { state: "ok" };
+        return { state: "ok", mode, repairable: false };
       }
       if (platform === "darwin") {
         for (const job of SCHEDULED_JOBS) {
@@ -689,14 +696,14 @@ export function createSystemScheduler(options: {
             content = await readFile(filePath, "utf8");
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-              if (expected) return { state: "unregistered", message: `缺少 ${job} launchd 任务。` };
+              if (expected) return { state: "unregistered", mode, repairable: true, message: `缺少 ${job} launchd 任务。` };
               continue;
             }
             throw error;
           }
           if (!expected) return verificationError(`禁用的 ${job} launchd 任务仍然存在。`);
           if (!content.includes(`<string>${escapePlist(project.projectPath)}</string>`)) {
-            return { state: "path_mismatch", message: `${job} launchd 任务使用的项目路径与当前路径不一致。` };
+            return { state: "path_mismatch", mode, repairable: true, message: `${job} launchd 任务使用的项目路径与当前路径不一致。` };
           }
           const expectedContent = buildLaunchAgentPlist({
             projectId: project.projectId,
@@ -709,12 +716,12 @@ export function createSystemScheduler(options: {
             return verificationError(`${job} launchd 任务未加载或触发配置不一致。`);
           }
         }
-        return { state: "ok" };
+        return { state: "ok", mode, repairable: false };
       }
-      return verificationError("当前平台不支持计划任务核验。");
+      return verificationError("当前平台不支持计划任务核验。", false);
     } catch (error) {
       const errorDetail = scheduleErrorDetail("schedule.verify", error);
-      return { state: "error", message: errorDetail.cause ?? "计划任务核验失败。",
+      return { state: "error", mode, repairable: false, message: errorDetail.cause ?? "计划任务核验失败。",
         error_detail: errorDetail };
     }
   }

@@ -355,7 +355,7 @@ describe("system schedule definitions", () => {
       isThisDevice: true,
     };
 
-    await expect(scheduler.verify(project)).resolves.toEqual({ state: "ok" });
+    await expect(scheduler.verify(project)).resolves.toEqual({ state: "ok", mode: "system_task", repairable: false });
     const dailyName = windowsTaskName(project.projectId, "daily");
     xmlByName.set(
       dailyName,
@@ -363,15 +363,17 @@ describe("system schedule definitions", () => {
     );
     await expect(scheduler.verify(project)).resolves.toMatchObject({
       state: "path_mismatch",
+      mode: "system_task", repairable: true,
       message: expect.stringContaining(`期望 ${projectPath}，实际 ${path.join(tmpdir(), "old-project")}`),
     });
     xmlByName.set(dailyName, buildWindowsTaskXml({ ...definitions[0]!, schedule: { ...config.daily, time: "03:00" } }));
     await expect(scheduler.verify(project)).resolves.toMatchObject({
       state: "error",
+      mode: "system_task", repairable: true,
       message: expect.stringContaining("Trigger.Time：期望 02:00，实际 03:00"),
     });
     xmlByName.delete(dailyName);
-    await expect(scheduler.verify(project)).resolves.toMatchObject({ state: "unregistered" });
+    await expect(scheduler.verify(project)).resolves.toMatchObject({ state: "unregistered", mode: "system_task", repairable: true });
   });
 
   it("preserves verify state:error while exposing redacted command diagnostics", async () => {
@@ -386,7 +388,7 @@ describe("system schedule definitions", () => {
         } });
       const result = await scheduler.verify({ projectId: "synthetic-project", projectPath: directory,
         config, isThisDevice: true });
-      expect(result).toMatchObject({ state: "error", error_detail: {
+      expect(result).toMatchObject({ state: "error", mode: "system_task", repairable: false, error_detail: {
         code: "SCHEDULE_COMMAND_FAILED", operation: "schedule.verify", exitCode: 5,
         command: ["schtasks.exe", "/Query", "/TN", "[redacted]", "/XML"],
       } });
@@ -428,7 +430,7 @@ describe("system schedule definitions", () => {
     try {
       await expect(
         scheduler.verify({ projectId: "sample-store", projectPath, config: verificationConfig, isThisDevice: true }),
-      ).resolves.toEqual({ state: "ok" });
+      ).resolves.toEqual({ state: "ok", mode: "system_task", repairable: false });
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -455,7 +457,7 @@ describe("system schedule definitions", () => {
     try {
       await expect(
         scheduler.verify({ projectId: "sample-store", projectPath, config, isThisDevice: true }),
-      ).resolves.toEqual({ state: "ok", message: "当前为软件驻留调度，无系统任务。" });
+      ).resolves.toEqual({ state: "ok", mode: "resident", repairable: false, message: "当前为软件驻留调度，无系统任务。" });
       expect(runCommand).not.toHaveBeenCalled();
     } finally {
       await rm(directory, { recursive: true, force: true });
@@ -466,6 +468,7 @@ describe("system schedule definitions", () => {
     const projectPath = path.join(homeDirectory, "sample-store");
     await mkdir(projectPath);
     const commands: { file: string; args: string[] }[] = [];
+    let loaded = true;
     const scheduler = createSystemScheduler({
       platform: "darwin",
       executablePath: macDefinition.executablePath,
@@ -473,6 +476,8 @@ describe("system schedule definitions", () => {
       uid: 501,
       runCommand: async (file, args) => {
         commands.push({ file, args });
+        if (args[0] === "bootstrap") loaded = true;
+        if (args[0] === "print" && !loaded) throw new Error("not loaded");
         return "loaded";
       },
     });
@@ -491,6 +496,25 @@ describe("system schedule definitions", () => {
       expect(state).toEqual({ mode: "system", authorization_required: false });
       expect(commands.some(({ file, args }) => file === "launchctl" && args[0] === "bootstrap")).toBe(true);
       await expect(access(path.join(homeDirectory, "Library", "LaunchAgents"))).resolves.toBeUndefined();
+      const project = { projectId: "sample-store", projectPath, config: macConfig, isThisDevice: true };
+      const agentPath = path.join(homeDirectory, "Library", "LaunchAgents", `${launchAgentLabel(project.projectId, "daily")}.plist`);
+      const content = await readFile(agentPath, "utf8");
+      await expect(scheduler.verify(project)).resolves.toEqual({ state: "ok", mode: "system_task", repairable: false });
+      loaded = false;
+      await expect(scheduler.verify(project)).resolves.toMatchObject({ state: "error", mode: "system_task", repairable: true });
+      await scheduler.reconcile([project], false);
+      await expect(scheduler.verify(project)).resolves.toMatchObject({ state: "ok", repairable: false });
+      for (const [state, replacement] of [
+        ["path_mismatch", content.replace(projectPath, path.join(homeDirectory, "old-project"))],
+        ["error", content.replace("<integer>2</integer>", "<integer>3</integer>")],
+        ["unregistered", null],
+      ] as const) {
+        if (replacement === null) await rm(agentPath);
+        else await writeFile(agentPath, replacement, "utf8");
+        await expect(scheduler.verify(project)).resolves.toMatchObject({ state, mode: "system_task", repairable: true });
+        await scheduler.reconcile([project], false);
+        await expect(scheduler.verify(project)).resolves.toMatchObject({ state: "ok", mode: "system_task", repairable: false });
+      }
       await scheduler.reconcile([], false);
       expect(commands.some(({ file, args }) => file === "launchctl" && args[0] === "bootout")).toBe(true);
     } finally {

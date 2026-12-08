@@ -84,9 +84,13 @@ export function matchesMediaRecoveryRequest(
   );
 }
 
-export function shouldNotify(settings: AppSettings, result: JobResult, oosRate: number | null): boolean {
+export function shouldNotify(settings: AppSettings, result: JobResult, oosRate: number | null, notifyOnFailure?: boolean): boolean {
   if (result.status === "skipped") return false;
-  if (result.status === "failed" && settings.notify.on_failure) return true;
+  const failed = result.status === "failed" || (result.status === "partial" && (
+    (result.errors?.length ?? 0) > 0 || result.steps?.some((step) => step.status === "failed") ||
+    result.media_results?.some((step) => step.status === "failed")
+  ));
+  if (failed) return settings.notify.on_failure && notifyOnFailure !== false;
   if ((result.status === "ok" || result.status === "partial") && settings.notify.on_success) return true;
   const threshold = settings.notify.oos_threshold;
   return (
