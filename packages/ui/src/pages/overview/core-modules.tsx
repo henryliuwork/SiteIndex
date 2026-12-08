@@ -27,13 +27,6 @@ function reminderModuleOf(ruleId: string): Exclude<ReminderModuleKey, "all"> {
   return "products";
 }
 
-function reminderTargetPath(id: string, mod: Exclude<ReminderModuleKey, "all">): string {
-  const base = `/p/${encodeURIComponent(id)}`;
-  if (mod === "edm") return `${base}/edm`;
-  if (mod === "runs") return `${base}/runs`;
-  return `${base}/products`;
-}
-
 const reminderModuleLabels: Record<Exclude<ReminderModuleKey, "all">, string> = {
   products: "产品",
   edm: "EDM",
@@ -41,7 +34,7 @@ const reminderModuleLabels: Record<Exclude<ReminderModuleKey, "all">, string> = 
 };
 
 export function TodoModule({ id, available, query }: { id: string; available: boolean; query: ModuleQuery<ProjectTodosResult> }) {
-  const to = `/p/${encodeURIComponent(id)}/seo?tab=todos`;
+  const to = `/p/${encodeURIComponent(id)}/todos?status=active`;
   const [moduleFilter, setModuleFilter] = useState<ReminderModuleKey>("all");
   const [updatingKey, setUpdatingKey] = useState<string | null>(null);
   const result = query.data;
@@ -75,7 +68,7 @@ export function TodoModule({ id, available, query }: { id: string; available: bo
             : <>
               <div className="si-overview-module-metrics">
                 <Metric label="非 SEO 提醒" value={String(nonSeoUnfinished.length)} tone={nonSeoUnfinished.length ? "danger" : undefined} />
-                <Metric label="SEO 待办" value={String(seoUnfinishedCount)} to={to} tone={seoUnfinishedCount ? "danger" : undefined} />
+                <Metric label="SEO 待办" value={String(seoUnfinishedCount)} to={`/p/${encodeURIComponent(id)}/seo?tab=todos`} tone={seoUnfinishedCount ? "danger" : undefined} />
               </div>
               {isPartial && <p className="si-overview-module-hint">部分数据源尚未同步，当前仅展示已扫描来源的提醒。</p>}
               {nonSeoUnfinished.length > 0 && <div className="si-overview-reminder-filters">
@@ -96,7 +89,7 @@ export function TodoModule({ id, available, query }: { id: string; available: bo
                 return <li key={item.finding.dedupe_key}>
                   <div className="si-overview-reminder-copy">
                     <Chip tone={item.finding.severity === "high" ? "danger" : item.finding.severity === "mid" ? "warn" : "neutral"}>{reminderModuleLabels[mod]}</Chip>
-                    <Link to={reminderTargetPath(id, mod)} title={item.finding.title}>{item.finding.title}</Link>
+                    <Link to={`${to}&${new URLSearchParams({ todo: item.finding.dedupe_key, subject: item.finding.subject.key })}`} title={item.finding.title}>{item.finding.title}</Link>
                   </div>
                   {canUpdate && <Button size="small" variant="quiet" disabled={updatingKey === item.finding.dedupe_key} onClick={() => void markDone(item)}>已处理</Button>}
                 </li>;

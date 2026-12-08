@@ -45,6 +45,17 @@ async function renderOverview(mockApi: ReturnType<typeof createMockApi>) {
 }
 
 describe("OverviewPage 布局和操作", () => {
+  it("系统提醒标题直达 active 待办，单项携带稳定待办 key", async () => {
+    await renderOverview(createMockApi());
+    const module = await screen.findByRole("region", { name: "系统提醒" });
+    await waitFor(() => expect(module.querySelector(".si-overview-reminder-copy a")).toBeTruthy());
+    expect(module.querySelector("h2 a")?.getAttribute("href")).toBe("/p/demo/todos?status=active");
+    const link = module.querySelector(".si-overview-reminder-copy a")!;
+    const url = new URL(link.getAttribute("href")!, "https://example.test");
+    expect(url.pathname).toBe("/p/demo/todos");
+    expect(url.searchParams.get("todo")).toBeTruthy();
+    expect(url.searchParams.get("subject")).toBeTruthy();
+  });
   it("超过最近五条的校验记录仍用于健康条", async () => {
     const mockApi = createMockApi();
     const history = Array.from({ length: 8 }, (_, index) => ({ run_id: `daily-${index}`, job: "daily" as const, status: "ok" as const,

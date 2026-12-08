@@ -5,6 +5,10 @@ import type { BlogPost } from "@siteindex/shared";
 import { api } from "../../api";
 import { ApiErrorNotice, Button, Chip } from "../../components";
 
+export function articleSchemaLabel(post: BlogPost): string {
+  return post.has_article_schema === true ? "有文章 Schema" : post.has_article_schema === false ? "缺少文章 Schema" : "文章 Schema 未确认";
+}
+
 const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"] as const;
 
 function parseDateParts(value: string | null | undefined): { year: number; month: number; day: number; iso: string } | null {
@@ -173,14 +177,15 @@ export function ContentCalendarView({
           ) : (
             <ul className="si-content-calendar-items">
               {visiblePosts.map((post) => (
-                <li key={post.slug} className="si-content-calendar-item">
+                <li key={post.url} className="si-content-calendar-item">
                   <button type="button" className="si-content-calendar-item-main" onClick={() => onSelectPost(post)}>
                     <span className="si-content-calendar-item-date">{post.published_at || "未标注日期"}</span>
                     <strong className="si-content-calendar-item-title">{post.title}</strong>
                     <span className="si-content-calendar-item-meta">
                       <span>{post.word_count != null ? `${post.word_count} 字` : "字数未统计"}</span>
                       <span>内链 {post.links_internal.length} / {post.links_in ?? 0}</span>
-                      <Chip tone={post.has_faq ? "ok" : "danger"}>{post.has_faq ? "Schema 完整" : "缺 Schema"}</Chip>
+                      <Chip tone={post.has_article_schema === true ? "ok" : post.has_article_schema === false ? "danger" : "neutral"}>{articleSchemaLabel(post)}</Chip>
+                      <span>FAQ {post.has_faq ? "有" : "无"}</span>
                     </span>
                   </button>
                   <Button

@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { JobProgress, JobResult } from "@siteindex/shared";
 import { resetTestApiOverrides, setTestApiOverrides } from "../../api";
 import { createMockApi } from "../../mock";
-import { ContentPage } from "../ContentPage";
+import { ContentPage, blogColumns } from "../ContentPage";
 import { ToastProvider } from "../../components";
 
 function SettingsRouteMarker() {
@@ -192,12 +192,65 @@ describe("ContentPage 博客重新抓取", () => {
 });
 
 describe("ContentPage DataTable 列契约", () => {
-  it("Schema 排序按 has_faq 的真实值改变顺序", async () => {
+  it.each([
+    [true, false, "有文章 Schema"], [false, true, "缺少文章 Schema"],
+    [true, true, "有文章 Schema"], [false, false, "缺少文章 Schema"],
+    [undefined, true, "文章 Schema 未确认"],
+  ] as const)("文章 Schema=%s / FAQ=%s 独立显示", async (article, faq, label) => {
+    const api = createMockApi();
+    const post = { ...(await api.content.listBlog("demo", { page: 1, pageSize: 1 })).rows[0]!, has_article_schema: article, has_faq: faq };
+    const columns = blogColumns([post]);
+    for (const id of ["schema", "has_faq"]) {
+      const cell = columns.find((column) => column.id === id)!.cell;
+      if (typeof cell !== "function") throw new Error("Missing cell renderer");
+      render(<div data-testid={id}>{cell({ row: { original: post } } as never)}</div>);
+    }
+    expect(screen.getByTestId("schema").textContent).toBe(label);
+    expect(screen.getByTestId("has_faq").textContent).toBe(faq ? "有" : "无");
+  });
+
+  it("日历、导出及详情使用文章 Schema，刷新详情按 URL 派生且产品带定位参数", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(500);
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) { this.callback([{ target, contentRect: { width: 1200, height: 500 } } as ResizeObserverEntry], this as unknown as ResizeObserver); }
+      unobserve() {} disconnect() {}
+    });
+    const api = createMockApi();
+    const post = { ...(await api.content.listBlog("demo", { page: 1, pageSize: 1 })).rows[0]!, title: "合成文章", has_article_schema: true, has_faq: false, links_products: ["SKU-001"], linked_out_of_stock: ["SKU-002"] };
+    api.content.listBlog = vi.fn(async () => ({ rows: [post], total: 1 }));
+    setTestApiOverrides({ api, apiErrorMessage: (_error, fallback) => fallback });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let csv = "";
+    vi.stubGlobal("Blob", class { constructor(parts: string[]) { csv = parts.join(""); } });
+    URL.createObjectURL = vi.fn(() => "blob:test"); URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    render(<QueryClientProvider client={client}><ToastProvider><MemoryRouter initialEntries={["/p/demo/content"]}><Routes><Route path="/p/:id/content" element={<ContentPage />} /></Routes></MemoryRouter></ToastProvider></QueryClientProvider>);
+    expect(await screen.findByText("有文章 Schema")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "导出 CSV" }));
+    await waitFor(() => expect(csv).toContain('"有文章 Schema","无"'));
+    fireEvent.click(screen.getByRole("button", { name: "内容日历" }));
+    expect(await screen.findByText("有文章 Schema")).toBeTruthy();
+    fireEvent.click(screen.getByText("合成文章"));
+    const drawer = await screen.findByRole("dialog");
+    expect(await within(drawer).findByText("有文章 Schema")).toBeTruthy();
+    expect(within(drawer).getByRole("link", { name: "SKU-002" }).getAttribute("href")).toBe("/p/demo/products?q=SKU-002&sku=SKU-002");
+    client.setQueryData(["content", "blogs-calendar", "demo"], { rows: [{ ...post, title: "刷新后的文章", has_article_schema: false }], total: 1 });
+    expect(await within(drawer).findByText("缺少文章 Schema")).toBeTruthy();
+    expect(within(drawer).getByRole("heading", { name: "刷新后的文章" })).toBeTruthy();
+    client.setQueryData(["content", "blogs-calendar", "demo"], { rows: [], total: 0 });
+    expect(await within(drawer).findByText("文章已不在最新索引中")).toBeTruthy();
+    expect(within(drawer).queryByText("刷新后的文章")).toBeNull();
+  });
+
+  it("文章 Schema 排序按 has_article_schema 排序，与 FAQ 分离", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     const mockApi = createMockApi();
     const source = await mockApi.content.listBlog("demo", { page: 1, pageSize: 0 });
-    const noSchema = { ...source.rows[7]!, url: "https://demo-store.example.test/z-sort-case", slug: "z-sort-case", title: "无 Schema 虚构文章", has_faq: false, published_at: "2026-11-20" };
-    const hasSchema = { ...source.rows[0]!, url: "https://demo-store.example.test/a-sort-case", slug: "a-sort-case", title: "有 Schema 虚构文章", has_faq: true, published_at: "2026-11-01" };
+    const noSchema = { ...source.rows[7]!, url: "https://demo-store.example.test/z-sort-case", slug: "z-sort-case", title: "无 Schema 虚构文章", has_article_schema: false, has_faq: true, published_at: "2026-11-20" };
+    const hasSchema = { ...source.rows[0]!, url: "https://demo-store.example.test/a-sort-case", slug: "a-sort-case", title: "有 Schema 虚构文章", has_article_schema: true, has_faq: false, published_at: "2026-11-01" };
     const rows = [hasSchema, noSchema];
     const listBlog = vi.fn(async (_id, query) => {
       const field = query.sort?.field ?? "published_at";
@@ -217,8 +270,8 @@ describe("ContentPage DataTable 列契约", () => {
     </ToastProvider></QueryClientProvider>);
 
     const table = await screen.findByRole("region", { name: "content.blog 数据表" });
-    fireEvent.click(within(table).getByRole("button", { name: "Schema" }));
-    await waitFor(() => expect(listBlog).toHaveBeenCalledWith("demo", expect.objectContaining({ sort: { field: "has_faq", dir: "asc" } })));
+    fireEvent.click(within(table).getByRole("button", { name: "文章 Schema" }));
+    await waitFor(() => expect(listBlog).toHaveBeenCalledWith("demo", expect.objectContaining({ sort: { field: "has_article_schema", dir: "asc" } })));
     const sortedResult = await (listBlog.mock.results.at(-1)?.value as Promise<Awaited<ReturnType<typeof mockApi.content.listBlog>>> | undefined);
     expect(sortedResult?.rows.map((row) => row.url)).toEqual([noSchema.url, hasSchema.url]);
   });

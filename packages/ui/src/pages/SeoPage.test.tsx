@@ -12,16 +12,17 @@ vi.mock("../components/table", () => ({
   TableToolbar: ({ left, right, className }: { left?: React.ReactNode; right?: React.ReactNode; className?: string }) => (
     <div className={className}>{left}{right}</div>
   ),
-  DataTable: ({ rows, columns, tableId, selectable, onSelectionChange, toolbar }: {
+  DataTable: ({ rows, columns, tableId, selectable, onSelectionChange, toolbar, onRowClick }: {
     rows: Array<Record<string, unknown>>;
     columns: Array<{ id?: string; accessorKey?: string; cell?: (context: never) => React.ReactNode }>;
     tableId: string;
     selectable?: boolean;
     onSelectionChange?: (rows: Array<Record<string, unknown>>) => void;
     toolbar?: React.ReactNode;
+    onRowClick?: (row: Record<string, unknown>) => void;
   }) => <div aria-label={`${tableId} 数据表`} role="table">
     {toolbar}
-    {rows.slice(0, 1).map((row, rowIndex) => <div role="row" key={`${tableId}-${rowIndex}`}>
+    {rows.slice(0, 1).map((row, rowIndex) => <div role="row" key={`${tableId}-${rowIndex}`} onClick={(event) => { if (!(event.target as HTMLElement).closest("input, button, a")) onRowClick?.(row); }}>
       {selectable && <input type="checkbox" aria-label={`选择第 ${rowIndex + 1} 行`} onChange={() => onSelectionChange?.([row])} />}
       {columns.map((column, columnIndex) => <div role="cell" key={column.id ?? column.accessorKey ?? columnIndex}>
         {column.cell ? column.cell({ row: { original: row, index: rowIndex } } as never) : String(row[column.accessorKey ?? ""] ?? "")}
@@ -330,7 +331,7 @@ describe("SeoPage 问题处理", () => {
     const count = Number(bulkButton.textContent?.match(/（(\d+) 条）/)?.[1]);
     expect(count).toBeGreaterThan(0);
     fireEvent.click(bulkButton);
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(`中的 ${count} 条`));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining(`中的 ${count} 条`)));
     await waitFor(() => expect(setIssueStatus).toHaveBeenCalledWith("demo", expect.objectContaining({ status: "fixed", targets: expect.any(Array) })));
     expect((setIssueStatus.mock.calls[0]?.[1] as { targets: unknown[] }).targets).toHaveLength(count);
     expect(await screen.findByText(`已更新 ${count} 条`)).toBeTruthy();
@@ -391,6 +392,60 @@ describe("SeoPage 问题处理", () => {
 });
 
 describe("SeoPage 单页面表", () => {
+  it("页头批量与导出复用页面筛选并覆盖分页外结果", async () => {
+    const api = createMockApi();
+    const source = await api.seo.listPageRows!("demo", { page: 1, pageSize: 50 });
+    const first = source.rows[0]!;
+    const extra = { ...first, url: "https://example.test/beyond-page", open_issue_targets: [{ url: "https://example.test/beyond-page", rule: "desc_missing" as const }] };
+    api.seo.listPageRows = vi.fn(async (_id, query) => ({ ...source, total: 51, rows: query.pageSize === 0 ? [first, extra] : [first] }));
+    api.seo.setIssueStatus = vi.fn(async (_id, input) => ({ updated: input.targets.length }));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    let csv = "";
+    vi.stubGlobal("Blob", class { constructor(parts: string[]) { csv = parts.join(""); } });
+    URL.createObjectURL = vi.fn(() => "blob:test"); URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await renderSeoPage(api, "/p/demo/seo?q=match&page_type=product&severity=high&summary=new", true);
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /批量处理当前筛选结果/ }));
+    await waitFor(() => expect(api.seo.setIssueStatus).toHaveBeenCalledWith("demo", { status: "fixed", targets: [...first.open_issue_targets, ...extra.open_issue_targets] }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("2 条"));
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+    await waitFor(() => expect(csv).toContain(extra.url));
+    expect(api.seo.listPageRows).toHaveBeenLastCalledWith("demo", expect.objectContaining({ page: 1, pageSize: 0, scope: "filtered", search: "match", filters: expect.objectContaining({ page_type: "product", severity: "high", summary: "new" }) }));
+  });
+
+  it("勾选默认 filtered，显式 page_all 后确认数与写入目标一致", async () => {
+    const api = createMockApi();
+    const source = await api.seo.listPageRows!("demo", { page: 1, pageSize: 50 });
+    const sample = source.rows[0]!;
+    const target = { url: sample.url, rule: "desc_missing" as const };
+    api.seo.listPageRows = vi.fn(async (_id, query) => ({ ...source, rows: [{ ...sample, open_issue_targets: query.scope === "page_all" ? [...sample.open_issue_targets, target] : sample.open_issue_targets }] }));
+    api.seo.setIssueStatus = vi.fn(async (_id, input) => ({ updated: input.targets.length }));
+    await renderSeoPage(api, "/p/demo/seo?severity=high", true);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "选择第 1 行" }));
+    fireEvent.click(screen.getByRole("button", { name: "标记所选页面的待处理问题" }));
+    expect(await screen.findByRole("button", { name: "确认处理 1 条" })).toBeTruthy();
+    expect(api.seo.listPageRows).toHaveBeenLastCalledWith("demo", expect.objectContaining({ scope: "filtered", pageSize: 0 }));
+    fireEvent.click(screen.getByRole("combobox", { name: "批量处理范围" }));
+    fireEvent.click(await screen.findByRole("option", { name: "该页全部待处理问题" }));
+    const submit = await screen.findByRole("button", { name: "确认处理 2 条" });
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.seo.setIssueStatus).toHaveBeenCalledWith("demo", { status: "fixed", targets: [...sample.open_issue_targets, target] }));
+  });
+
+  it("未抓取 URL 保留未知收录状态并可打开问题详情", async () => {
+    const api = createMockApi();
+    const source = await api.seo.listPageRows!("demo", { page: 1, pageSize: 50 });
+    const sample = { ...source.rows[0]!, url: "https://example.test/uncrawled", unindexed: true, title: null, google_indexed: null };
+    api.seo.listPageRows = vi.fn(async () => ({ ...source, rows: [sample] }));
+    await renderSeoPage(api, "/p/demo/seo", true);
+    expect(await screen.findByText("未抓取")).toBeTruthy();
+    expect(screen.getByText("未检查")).toBeTruthy();
+    fireEvent.click(screen.getByRole("row"));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /问题/ })).toBeTruthy();
+  });
   it.each(["new", "unindexed"] as const)("从概览恢复 %s 页面摘要筛选", async (summary) => {
     const mockApi = createMockApi();
     const listPageRows = vi.spyOn(mockApi.seo, "listPageRows");
@@ -419,13 +474,13 @@ describe("SeoPage 单页面表", () => {
     const mockApi = createMockApi();
     const setIssueStatus = vi.fn(async (_id: string, input: { targets: unknown[] }) => ({ updated: input.targets.length }));
     mockApi.seo.setIssueStatus = setIssueStatus;
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     await renderSeoPage(mockApi, "/p/demo/seo", true);
     expect(await screen.findByRole("table", { name: "seo.pageRows 数据表" })).toBeTruthy();
     fireEvent.click(screen.getByRole("checkbox", { name: "选择第 1 行" }));
-    expect(screen.getByText(/已选 1 页 · 待处理问题 1 条/)).toBeTruthy();
+    expect(screen.getByText(/已选 1 页 · 筛选命中问题 1 条/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "标记所选页面的待处理问题" }));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("所选 1 个页面的 1 条待处理问题"));
+    expect(await screen.findByText("将所选 1 个页面的 1 条待处理问题标记为已处理。")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "确认处理 1 条" }));
     await waitFor(() => expect(setIssueStatus).toHaveBeenCalledWith("demo", expect.objectContaining({
       status: "fixed", targets: [expect.objectContaining({ rule: "http_4xx" })],
     })));

@@ -14,7 +14,7 @@ import { projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerList, DrawerSection, DrawerState, EmptyState, FilterBar, InfoTooltip, KpiCard, LengthBadge, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, formatDateTime, useToast } from "../components";
 import { SeoFilterChip, SeoMultiFilter, SeoSingleFilter } from "./seo/filters";
 import { SeoScenarioSections } from "./seo/drawer/scenario-sections";
-import { SeoPageTable } from "./seo/page-table";
+import { SeoPageTable, queryFromUrl } from "./seo/page-table";
 import { SeoTodosPanel } from "./seo/seo-todos-panel";
 import { searchTextFromSearchParams, seoRouteFiltersFromSearchParams, updateSeoSearchParams, type SeoSearchParamPatch, type SeoView } from "./seo/query-params";
 
@@ -173,6 +173,10 @@ function SeoDetail({
 export function SeoPage() {
   const { id = "demo" } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [tableQuery, setTableQuery] = useState(() => queryFromUrl(searchParams));
+  useEffect(() => { setTableQuery((current) => ({ ...current, ...queryFromUrl(searchParams) })); }, [searchParams]);
+  const allPageRowsQuery = useQuery({ queryKey: ["seo", "pageRows", id, tableQuery, "all"],
+    queryFn: () => api.seo.listPageRows!(id, { ...tableQuery, page: 1, pageSize: 0, scope: "filtered" }), enabled: Boolean(api.seo.listPageRows) });
   const hasTodosApi = typeof api.todos?.list === "function";
   const seoTab: "pages" | "todos" = hasTodosApi && searchParams.get("tab") === "todos" ? "todos" : "pages";
   const setSeoTab = (next: "pages" | "todos") => {
@@ -249,7 +253,7 @@ export function SeoPage() {
     return [...counts.values()].sort((left, right) => right.count - left.count || left.label.localeCompare(right.label, "zh-CN"));
   }, [issueList?.rows, summary?.issue_counts]);
   const selectedRules = issueQuery.filters?.rules ?? [];
-  const filteredIssueCount = issueList?.total ?? 0;
+  const filteredIssueCount = api.seo.listPageRows ? allPageRowsQuery.data?.rows.reduce((count, row) => count + row.open_issue_targets.length, 0) ?? 0 : issueList?.total ?? 0;
   const setIssueStatus = api.seo.setIssueStatus;
   const setRuleIgnored = api.seo.setRuleIgnored;
   const canSelectIssues = Boolean(setIssueStatus && issueQuery.filters?.status === "open");
@@ -361,12 +365,14 @@ export function SeoPage() {
   };
 
   const handleBulkResolve = async () => {
-    if (!setIssueStatus || issueQuery.filters?.status !== "open" || filteredIssueCount === 0) return;
-    if (!window.confirm(`将当前筛选结果中的 ${filteredIssueCount} 条待处理 SEO 问题标记为已处理？\n影响范围：当前筛选命中的所有页面。`)) return;
+    if (!setIssueStatus) return;
     try {
-      const result = await api.seo.listIssues(id, { ...issueQuery, page: 1, pageSize: 0 });
+      const targets = api.seo.listPageRows
+        ? (await api.seo.listPageRows(id, { ...tableQuery, page: 1, pageSize: 0, scope: "filtered" })).rows.flatMap((row) => row.open_issue_targets)
+        : (await api.seo.listIssues(id, { ...issueQuery, page: 1, pageSize: 0 })).rows.map(({ url, rule }) => ({ url, rule }));
+      if (!targets.length || !window.confirm(`将当前筛选结果中的 ${targets.length} 条待处理 SEO 问题标记为已处理？\n影响范围：当前筛选命中的所有页面。`)) return;
       const updated = await setIssueStatus(id, {
-        targets: result.rows.map(({ url, rule }) => ({ url, rule })),
+        targets,
         status: "fixed",
       });
       await refreshIssueData();
@@ -483,6 +489,15 @@ export function SeoPage() {
   };
   const exportIssues = async () => {
     try {
+      if (api.seo.listPageRows) {
+        const result = await api.seo.listPageRows(id, { ...tableQuery, page: 1, pageSize: 0, scope: "filtered" });
+        const lines = [["页面", "标题", "抓取状态", "筛选命中待处理问题"].map(csvCell).join(","), ...result.rows.map((row) => [row.url, row.unindexed ? "" : row.title ?? "", row.unindexed ? "未抓取" : "抓取状态未确认", row.open_issue_targets.map((target) => issueLabels[target.rule] ?? target.rule).join("；")].map(csvCell).join(","))];
+        const url = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }));
+        const anchor = document.createElement("a"); anchor.href = url; anchor.download = id + "-seo-pages.csv"; anchor.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 0);
+        toast.success("当前筛选页面已导出。");
+        return;
+      }
       const result = await api.seo.listIssues(id, { ...issueQuery, page: 1, pageSize: 0 });
       const lines = [["级别", "页面", "问题", "说明", "状态", "首次发现", "最近发现", "处理时间"].join(",")];
       result.rows.forEach((issue) => lines.push([
@@ -511,7 +526,7 @@ export function SeoPage() {
       </>}
       overflow={[
         { label: runKind === "crawl" ? "正在重新抓取…" : "重新抓取 SEO 数据", onSelect: () => void recrawl(), disabled: busy, icon: <RefreshCw size={14} /> },
-        ...(setIssueStatus && issueQuery.filters?.status === "open" ? [{ label: `批量处理当前筛选结果（${filteredIssueCount} 条）`, onSelect: () => void handleBulkResolve(), disabled: busy || filteredIssueCount === 0 }] : []),
+        ...(setIssueStatus && (api.seo.listPageRows || issueQuery.filters?.status === "open") && seoTab === "pages" ? [{ label: `批量处理当前筛选结果（${filteredIssueCount} 条）`, onSelect: () => void handleBulkResolve(), disabled: busy || (Boolean(api.seo.listPageRows) && (allPageRowsQuery.isFetching || allPageRowsQuery.isError)) || filteredIssueCount === 0 }] : []),
       ]}
     />}>
     <div className={`si-page si-seo-page${api.seo.listPageRows ? " has-page-table" : ""}`}>
@@ -530,7 +545,7 @@ export function SeoPage() {
         {summary?.crawled_at && <p className="si-seo-data-date">SEO 抓取数据截至 {formatDateTime(summary.crawled_at)}</p>}
       </>}
       {progressText && <Notice className="si-seo-progress" tone="info">{progressText}{progressPct != null && ` · ${progressPct}%`}</Notice>}
-      {api.seo.listPageRows ? <SeoPageTable id={id} summary={summary} onOpen={showPageDetail} leading={hasTodosApi ? <Segmented value={seoTab} options={[{ value: "pages", label: "页面与问题" }, { value: "todos", label: "SEO 待办" }]} onChange={setSeoTab} ariaLabel="SEO优化板块" /> : undefined} /> : <>
+      {api.seo.listPageRows ? <SeoPageTable query={tableQuery} setQuery={setTableQuery} id={id} summary={summary} onOpen={showPageDetail} leading={hasTodosApi ? <Segmented value={seoTab} options={[{ value: "pages", label: "页面与问题" }, { value: "todos", label: "SEO 待办" }]} onChange={setSeoTab} ariaLabel="SEO优化板块" /> : undefined} /> : <>
       <div className="si-seo-view-switch">
         <Segmented value={view} options={views} onChange={changeView} ariaLabel="SEO 视图" />
       </div>

@@ -43,7 +43,7 @@ function makeTableRows(files: FileCheck[]): FileTableRow[] {
   files.forEach((file) => groups.set(groupFor(file), [...(groups.get(groupFor(file)) ?? []), file]));
   return [...groups].flatMap(([label, rows]) => [
     { rowType: "group" as const, rowId: "group:" + label, label },
-    ...rows.map((file) => ({ rowType: "file" as const, rowId: "file:" + file.path, file })),
+    ...rows.map((file, index) => ({ rowType: "file" as const, rowId: `file:${file.path}:${file.rule ?? ""}:${file.line ?? ""}:${index}`, file })),
   ]);
 }
 
@@ -75,19 +75,20 @@ export function ProjectSettingsFilesPage({ embedded = false }: { embedded?: bool
   const [checkingPath, setCheckingPath] = useState<string | null>(null);
   const [validatingAll, setValidatingAll] = useState(false);
   const [repairingPath, setRepairingPath] = useState<string | null>(null);
+  const [localReports, setLocalReports] = useState<Record<string, ValidationReport>>({});
+  const [lastLocalCheck, setLastLocalCheck] = useState<{ path: string; checked_at: string } | null>(null);
   const report = reportQuery.data;
-  const files = report?.files ?? [];
+  const files = useMemo(() => [...(report?.files ?? []).filter((file) => !localReports[file.path]), ...Object.values(localReports).flatMap((local) => local.files)], [report, localReports]);
   const rows = useMemo(() => makeTableRows(files), [files]);
 
   const saveReport = (next: ValidationReport, path?: string) => {
-    if (!path) { queryClient.setQueryData(["files", id], next); return; }
-    queryClient.setQueryData<ValidationReport | null>(["files", id], (current) => {
-      if (!current) return next;
-      const byPath = new Map(current.files.map((file) => [file.path, file]));
-      next.files.forEach((file) => byPath.set(file.path, file));
-      const merged = [...byPath.values()];
-      return { ...current, checked_at: next.checked_at, trigger: next.trigger, files: merged, summary: summarize(merged) };
-    });
+    if (!path) {
+      queryClient.setQueryData(["files", id], next);
+      setLocalReports({}); setLastLocalCheck(null);
+      return;
+    }
+    setLocalReports((current) => ({ ...current, [path]: next }));
+    setLastLocalCheck({ path, checked_at: next.checked_at });
   };
 
   const validateAll = async () => {
@@ -120,6 +121,7 @@ export function ProjectSettingsFilesPage({ embedded = false }: { embedded?: bool
   const repairFile = async (file: FileCheck) => {
     const action = file.repair;
     if (!action) return;
+    if (action === "delete_copy" && !file.conflict_copy_path) { toast.error("未返回冲突副本路径，无法安全删除。"); return; }
     if (action === "delete_copy") { setPendingRepair(file); return; }
     await runRepair(file, action);
   };
@@ -127,15 +129,16 @@ export function ProjectSettingsFilesPage({ embedded = false }: { embedded?: bool
   const runRepair = async (file: FileCheck, action: RepairAction) => {
     setRepairingPath(file.path);
     try {
-      const repaired = await api.files.repair(id, file.path, action);
+      const target = action === "delete_copy" ? file.conflict_copy_path : file.path;
+      if (!target) throw new Error("未返回冲突副本路径，无法安全删除。");
+      const repaired = await api.files.repair(id, target, action);
       if (selected?.path === file.path) setSelected(action === "delete_copy" ? null : repaired);
-      queryClient.setQueryData<ValidationReport | null>(["files", id], (current) => {
-        if (!current) return null;
-        const nextFiles = action === "delete_copy" ? current.files.filter((item) => item.path !== file.path) : current.files.map((item) => item.path === file.path ? repaired : item);
-        return { ...current, checked_at: new Date().toISOString(), trigger: "manual", files: nextFiles, summary: summarize(nextFiles) };
-      });
       setPendingRepair(null);
-      toast.success(action === "delete_copy" ? `已将「${file.path}」移入回收站。` : `已完成「${file.path}」${repairLabel(action)}。`);
+      toast.success(action === "delete_copy"
+        ? repaired.quarantine_path ? `已将「${target}」移至项目隔离目录：${repaired.quarantine_path}` : `已处理「${target}」，接口未返回隔离目录位置。`
+        : `已完成「${file.path}」${repairLabel(action)}。`);
+      const checked = await api.files.validate(id, file.path);
+      saveReport(checked, file.path);
     } catch (error) {
       toast.error("修复失败：" + apiErrorMessage(error, "请稍后重试"));
     } finally { setRepairingPath(null); }
@@ -163,15 +166,15 @@ export function ProjectSettingsFilesPage({ embedded = false }: { embedded?: bool
   if (projectQuery.isLoading) return embedded ? <section id="files" className="si-files-embedded" aria-labelledby="files-heading"><h2 id="files-heading">本地文件校验</h2><div className="si-query-loading" role="status">正在加载项目信息…</div></section> : <div className="si-page-loading" role="status">正在加载项目信息…</div>;
   if (projectQuery.isError || !projectQuery.data) return embedded ? <section id="files" className="si-files-embedded" aria-labelledby="files-heading"><h2 id="files-heading">本地文件校验</h2><ApiErrorNotice label="项目信息加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} /></section> : <ApiErrorNotice page label="项目本地文件页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
   const project = projectQuery.data.summary;
-  const summary = report?.summary ?? { total: 0, ok: 0, error: 0, missing: 0, conflict_copy: 0 };
+  const summary = summarize(files);
   const sectionActions = <><Button onClick={() => void openProjectFolder()}>打开项目文件夹</Button><Button variant="primary" disabled={validatingAll} onClick={() => void validateAll()}>{validatingAll ? "校验中…" : "一键校验全部"}</Button></>;
   const filesContent = <>
     {reportQuery.isLoading ? <div className="si-query-loading" role="status">正在读取本地文件校验报告…</div> : reportQuery.isError ? <ApiErrorNotice label="本地文件校验报告加载失败。" error={reportQuery.error} onRetry={() => void reportQuery.refetch()} /> : <>
-      <section className="si-files-summary" aria-label="文件校验统计"><div><span>文件</span><strong>{summary.total}</strong></div><div><span>正常</span><strong className="is-ok">{summary.ok}</strong></div><div><span>错误</span><strong className="is-error">{summary.error}</strong></div><div><span>缺失</span><strong className="is-warn">{summary.missing}</strong></div><div><span>冲突副本</span><strong className="is-warn">{summary.conflict_copy}</strong></div><small>{report ? `上次全部校验：${formatCheckedAt(report.checked_at, report.trigger)}` : "尚无校验记录"}</small><InfoTooltip label="文件修复方式说明" content="重新生成只重建可抓取文件；台账可从归档恢复，其他可修复项依校验报告执行自动修复。" /></section>
+      <section className="si-files-summary" aria-label="文件校验统计"><div><span>文件</span><strong>{summary.total}</strong></div><div><span>正常</span><strong className="is-ok">{summary.ok}</strong></div><div><span>错误</span><strong className="is-error">{summary.error}</strong></div><div><span>缺失</span><strong className="is-warn">{summary.missing}</strong></div><div><span>冲突副本</span><strong className="is-warn">{summary.conflict_copy}</strong></div><small>{report ? `上次全部校验：${formatCheckedAt(report.checked_at, report.trigger)}` : "尚无全量校验记录"}</small>{lastLocalCheck && <small>单文件校验：{lastLocalCheck.path} · {formatDateTime(lastLocalCheck.checked_at)}</small>}<InfoTooltip label="文件修复方式说明" content="重新生成只重建可抓取文件；台账可从归档恢复，其他可修复项依校验报告执行自动修复。" /></section>
       <section className="si-files-table-card"><DataTable<FileTableRow> tableId="settings.files" scopeId={id} rows={rows} total={rows.length} columns={columns} query={tableQuery} onQueryChange={setTableQuery} onRowClick={(row) => { if (row.rowType === "file") setSelected(row.file); }} getRowId={(row) => row.rowId} height={610} rowHeight={48} showPagination={false} emptyTitle="还没有本地文件记录" emptyDescription="点击「一键校验全部」读取项目中的文件与数据状态。" /></section>
     </>}
     <DetailPanel open={Boolean(selected)} onClose={() => setSelected(null)} title={selected?.path ?? "文件详情"}>{selected && <dl className="si-detail-list"><div><dt>类型</dt><dd>{kindLabels[selected.kind]}</dd></div><div><dt>记录数</dt><dd>{selected.records == null ? "—" : selected.records.toLocaleString("zh-CN")}</dd></div><div><dt>大小</dt><dd>{formatSize(selected.size)}</dd></div><div><dt>最近修改</dt><dd>{formatDateTime(selected.modified_at)}</dd></div><div><dt>状态</dt><dd><Chip tone={statusTones[selected.status]}>{statusLabels[selected.status]}</Chip></dd></div>{selected.rule && <div><dt>校验规则</dt><dd>{selected.rule}</dd></div>}{selected.message && <div><dt>原因</dt><dd>{selected.message}</dd></div>}{selected.line != null && <div><dt>行号</dt><dd>{selected.line.toLocaleString("zh-CN")}</dd></div>}{selected.repair && <div><dt>可用操作</dt><dd>{repairLabel(selected.repair)}</dd></div>}</dl>}</DetailPanel>
-    <ConfirmDialog open={Boolean(pendingRepair)} onOpenChange={(open) => { if (!open) setPendingRepair(null); }} title="删除冲突副本？" description={`「${pendingRepair?.path ?? ""}」将移入系统回收站，可以恢复。`} confirmLabel={repairingPath ? "处理中…" : "移入回收站"} onConfirm={() => pendingRepair?.repair ? runRepair(pendingRepair, pendingRepair.repair) : undefined} />
+    <ConfirmDialog open={Boolean(pendingRepair)} onOpenChange={(open) => { if (!open) setPendingRepair(null); }} title="删除冲突副本？" description={`仅处理冲突副本「${pendingRepair?.conflict_copy_path ?? "路径未返回"}」，保留原文件。副本将移至项目内隔离目录，完成后显示实际位置。`} confirmLabel={repairingPath ? "处理中…" : "移至项目隔离目录"} onConfirm={() => pendingRepair?.repair ? runRepair(pendingRepair, pendingRepair.repair) : undefined} />
   </>;
 
   if (embedded) return <section id="files" className="si-files-embedded" aria-labelledby="files-heading">
