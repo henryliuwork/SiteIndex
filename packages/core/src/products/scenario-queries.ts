@@ -96,7 +96,7 @@ function isSkuRecord(row: JsonRecord): row is JsonRecord & SkuRecord {
     && (!Object.hasOwn(row, "gtin") || isNullableString(row.gtin))
     && (!Object.hasOwn(row, "mpn") || isNullableString(row.mpn))
     && (!Object.hasOwn(row, "brand") || isNullableString(row.brand))
-    && (!Object.hasOwn(row, "removed_reason") || row.removed_reason === "feed_absent_404" || row.removed_reason === "feed_absent_aged");
+    && (!Object.hasOwn(row, "removed_reason") || row.removed_reason === "feed_absent_404" || row.removed_reason === "feed_absent_aged" || row.removed_reason === "superseded_by_feed");
 }
 
 function isSkuStockView(row: JsonRecord): row is JsonRecord & SkuStockView {
