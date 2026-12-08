@@ -21,6 +21,7 @@ import {
   type SiteIndexError,
 } from "@siteindex/shared";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { WordPressCredential } from "../shared/wordpress-credential-types.js";
 import {
@@ -633,15 +634,19 @@ export function createJobManager(options: JobManagerOptions) {
         });
       }
     }
-    options.emitFinished(result);
     if (!entry.cancelled) {
       try {
         const settings = await options.getSettings();
-        if (shouldNotify(settings, result, entry.oosRate)) options.notify(result, settings, entry.oosRate);
+        const site: unknown = JSON.parse(await readFile(path.join(entry.projectPath, entry.projectPaths.site), "utf8"));
+        const schedule = isRecord(site) && isRecord(site.schedule) ? site.schedule : undefined;
+        const scheduleOptions = schedule && isRecord(schedule.options) ? schedule.options : undefined;
+        const notifyOnFailure = scheduleOptions?.notify_on_failure === false ? false : undefined;
+        if (shouldNotify(settings, result, entry.oosRate, notifyOnFailure)) options.notify(result, settings, entry.oosRate);
       } catch {
         // 通知配置不可用时不改变 Job 的执行结果。
       }
     }
+    options.emitFinished(result);
     entry.resolveDone(result);
     removeEntry(entry);
   }

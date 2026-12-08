@@ -52,13 +52,14 @@ export function createScheduleHandlers(context: IpcContext): IpcHandlerImplement
           typeof options === "object" &&
           "repair" in options &&
           options.repair === true &&
-          verification.state !== "ok"
+          verification.repairable
         ) {
           let status: ScheduleRuntimeStatus;
           try {
             status = await context.reconcileSchedules(true);
           } catch (error) {
             return {
+              ...verification,
               state: "error" as const,
               message: "计划任务修复失败，请查看诊断信息。",
               repaired: false,
@@ -67,7 +68,9 @@ export function createScheduleHandlers(context: IpcContext): IpcHandlerImplement
           }
           if (status.authorization_required) {
             return {
+              ...verification,
               state: "error" as const,
+              mode: status.mode === "resident" ? "resident" as const : "system_task" as const,
               message: "计划任务需要管理员授权，授权后请重新核验。",
               repaired: false,
               error_detail: scheduleErrorDetail("schedule.verify.repair",

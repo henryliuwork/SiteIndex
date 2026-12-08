@@ -33,6 +33,29 @@ describe("job notification policy", () => {
     expect(shouldNotify(settings, result("weekly", "ok"), 0.9)).toBe(false);
     expect(shouldNotify(settings, result("daily", "skipped"), 1)).toBe(false);
   });
+
+  it.each([
+    { errors: ["同步失败"] },
+    { steps: [{ key: "weekly", status: "failed" as const }] },
+    { media_results: [{ sku: "synthetic-sku", status: "failed" as const }] },
+  ])("treats partial results with failure evidence as failures: %j", (failure) => {
+    const partial = { ...result("daily", "partial"), ...failure };
+    expect(shouldNotify(settings, partial, null, true)).toBe(true);
+    expect(shouldNotify(settings, partial, 1, false)).toBe(false);
+    const disabled = { ...settings, notify: { ...settings.notify, on_failure: false, on_success: true } };
+    expect(shouldNotify(disabled, partial, 1, true)).toBe(false);
+  });
+
+  it("honors explicit project opt-out and inherits application policy for old projects", () => {
+    const failed = result("daily", "failed");
+    expect(shouldNotify(settings, failed, null, false)).toBe(false);
+    expect(shouldNotify(settings, failed, null, true)).toBe(true);
+    expect(shouldNotify(settings, failed, null)).toBe(true);
+    expect(shouldNotify(settings, result("daily", "partial"), null, true)).toBe(false);
+    expect(shouldNotify(settings, { ...result("daily", "partial"), errors: [],
+      steps: [{ key: "weekly", status: "skipped" }] }, null, true)).toBe(false);
+    expect(shouldNotify(settings, result("daily", "ok"), 1, false)).toBe(true);
+  });
 });
 
 describe("media Job result protocol", () => {

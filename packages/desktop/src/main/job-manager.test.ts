@@ -255,6 +255,37 @@ afterEach(async () => {
 });
 
 describe("desktop job manager", () => {
+  it.each([
+    ["legacy", false, "failed", true, 0],
+    ["workspace", false, "partial", true, 0],
+    ["legacy", true, "partial", true, 1],
+    ["workspace", true, "partial", true, 1],
+    ["legacy", undefined, "failed", true, 1],
+    ["workspace", true, "partial", false, 0],
+  ] as const)("applies project notification policy (%s, %s, %s, app=%s)", async (layout, notifyOnFailure, status, appAllowsFailure, expected) => {
+    const projectPath = await projectDirectory(layout);
+    const child = new FakeUtilityProcess();
+    const notify = vi.fn();
+    const manager = createJobManager({
+      workerPath: "job-worker.js",
+      getSettings: async () => ({ ...settings(), notify: { ...settings().notify, on_failure: appAllowsFailure } }),
+      resolveProject: async () => projectPath,
+      fork: () => { queueMicrotask(() => child.ready()); return child; },
+      emitProgress: vi.fn(), emitFinished: vi.fn(), notify,
+    });
+    const done = manager.runAndWait({ projectPath, job: "daily" }, "schedule");
+    await vi.waitFor(() => expect(child.messages).toHaveLength(1));
+    // Read the saved preference at completion, including edits made while the worker was running.
+    await writeFile(path.join(projectPath, pathsFor(layout).site), JSON.stringify({ timezone: "UTC",
+      schedule: { options: { notify_on_failure: notifyOnFailure } } }), "utf8");
+    const result: JobResult = { runId: "2026-10-23-daily", job: "daily", status,
+      exitCode: 1, summary: "部分步骤失败。", steps: [{ key: "sync", status: "failed" }] };
+    child.emit("message", { type: "finished", result, oosRate: 1 });
+    child.emit("message", { type: "finished", result, oosRate: 1 });
+    await expect(done).resolves.toMatchObject({ status });
+    expect(notify).toHaveBeenCalledTimes(expected);
+  });
+
   it("rejects known-cloud jobs before Desktop bookkeeping or utility startup", async () => {
     const projectPath = await projectDirectory();
     const beforeEntries = await readdir(projectPath);

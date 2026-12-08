@@ -32,33 +32,57 @@ function context(verification: ReturnType<typeof vi.fn>, authorizationRequired =
 }
 
 describe("schedule.verify IPC", () => {
-  it("repairs a mismatched schedule and verifies it again", async () => {
+  it.each(["unregistered", "path_mismatch", "error"] as const)("repairs %s and verifies it again", async (state) => {
     const verify = vi
       .fn()
-      .mockResolvedValueOnce({ state: "unregistered" as const, message: "missing" })
-      .mockResolvedValueOnce({ state: "ok" as const });
+      .mockResolvedValueOnce({ state, mode: "system_task", repairable: true, message: "needs repair" })
+      .mockResolvedValueOnce({ state: "ok", mode: "system_task", repairable: false });
     const { value, reconcileSchedules } = context(verify);
     const handler = createScheduleHandlers(value)["schedule.verify"];
 
-    await expect(handler?.("synthetic-project", { repair: true })).resolves.toEqual({ state: "ok", repaired: true });
+    await expect(handler?.("synthetic-project", { repair: true })).resolves.toEqual({
+      state: "ok", mode: "system_task", repairable: false, repaired: true,
+    });
     expect(reconcileSchedules).toHaveBeenCalledOnce();
     expect(reconcileSchedules).toHaveBeenCalledWith(true);
     expect(verify).toHaveBeenCalledTimes(2);
   });
 
   it("reports when repair needs administrator authorization", async () => {
-    const verify = vi.fn(async () => ({ state: "path_mismatch" as const }));
+    const verify = vi.fn(async () => ({ state: "path_mismatch" as const, mode: "system_task", repairable: true }));
     const { value, reconcileSchedules } = context(verify, true);
 
     await expect(
       createScheduleHandlers(value)["schedule.verify"]?.("synthetic-project", { repair: true }),
     ).resolves.toMatchObject({
       state: "error",
+      mode: "system_task",
+      repairable: true,
       repaired: false,
       message: expect.stringContaining("管理员授权"),
     });
     expect(reconcileSchedules).toHaveBeenCalledOnce();
     expect(verify).toHaveBeenCalledOnce();
+  });
+
+  it("preserves repair metadata when registration throws", async () => {
+    const { value, reconcileSchedules } = context(vi.fn(async () => ({
+      state: "error", mode: "system_task", repairable: true,
+    })));
+    reconcileSchedules.mockRejectedValueOnce(new Error("registration failed"));
+    await expect(createScheduleHandlers(value)["schedule.verify"]?.("synthetic-project", { repair: true }))
+      .resolves.toMatchObject({ state: "error", mode: "system_task", repairable: true, repaired: false });
+  });
+
+  it.each([
+    { state: "ok", mode: "resident", repairable: false },
+    { state: "error", mode: "system_task", repairable: false },
+    { state: "orphaned", mode: "system_task", repairable: false },
+  ])("does not repair an ineligible verification: %j", async (verification) => {
+    const { value, reconcileSchedules } = context(vi.fn(async () => verification));
+    await expect(createScheduleHandlers(value)["schedule.verify"]?.("synthetic-project", { repair: true }))
+      .resolves.toMatchObject({ ...verification, repaired: false });
+    expect(reconcileSchedules).not.toHaveBeenCalled();
   });
 
   it("waits for background registration before returning verification to the project center", async () => {
