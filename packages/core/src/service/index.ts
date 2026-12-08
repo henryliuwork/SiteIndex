@@ -126,6 +126,7 @@ import { buildSeoIssueCounts, buildSeoRuleSettings } from "../seo/rules";
 import { listSeoPageRows } from "../seo/page-table";
 import { readProductChanges, readProductGroupFamily, readProductSkuBrief } from "../products/scenario-queries";
 import { readSeoInternalLinkContext, readSeoIssueCandidates, readSeoPageBrief } from "../seo/scenario-queries";
+import { edmFamilies } from "../edm/families";
 import { readEdmCampaignSafety, readEdmCandidates, readEdmMediaGaps } from "../edm/scenario-queries";
 import { readTodoManualHistory, readTodoManualStates, reconcileTodoManualStates, updateTodoManualState } from "../todos/manual-store";
 import { generateTodoRuleFindings, type TodoRuleEdmCandidate, type TodoRuleSnapshot } from "../todos/rule-generation";
@@ -136,7 +137,7 @@ import { launchChromium, type BrowserLauncher } from "../browser/automation";
 import { runDesign } from "../jobs/design";
 import { runIndexCheck } from "../jobs/index-check";
 import { runMediaJob, type WordPressCredential } from "../jobs/media";
-import { configuredDiscountTiers, latestLedgerRows, renderEdmSkuIndex, selectedTier } from "../edm/sku-index";
+import { configuredDiscountTiers, latestLedgerRows, renderEdmSkuIndex, selectedTier, resolveEdmImages } from "../edm/sku-index";
 import {
   buildContextBriefMarkdown,
   buildReadmeAutoContent,
@@ -1246,7 +1247,7 @@ function parentImageRow(
   manualBySku: ReadonlyMap<string, string | null>,
   priority: readonly ("feed" | "manual")[],
 ): SkuImageRow | null {
-  const imageSkus = skuById.has(parent) ? [parent, ...children] : children;
+  const imageSkus = [parent, ...children];
   const representative = imageSkus.flatMap((sku) => {
     const record = skuById.get(sku);
     return record ? [record] : [];
@@ -2183,6 +2184,7 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
             skus: snapshot.skus,
             latest: snapshot.latest,
             mediaLedger: snapshot.skuMedia,
+            productDetails: snapshot.productDetails,
             requestedSkus: requestedMediaSkus(req),
             credential: ctx.wordpressCredential,
             date: requestedDate,
@@ -2969,6 +2971,7 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
           const snapshot = await load(projectPath);
           const rendered = renderEdmSkuIndex({
             products: snapshot.products,
+            productDetails: snapshot.productDetails,
             skus: snapshot.skus,
             stock: snapshot.skuStock,
             skuMedia: snapshot.skuMedia,
@@ -3034,28 +3037,24 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       const latestBySku = new Map(snapshot.latest.map((row) => [row.sku, row]));
       const manualBySku = new Map(snapshot.skuMedia.filter((row) => row.image_role === "main")
         .map((row) => [String(row.sku ?? ""), typeof row.image_url === "string" ? row.image_url : null]));
-      const priority: readonly ("feed" | "manual")[] = snapshot.config.edm?.image_priority ?? ["feed", "manual"];
-      const groupingConfig = snapshot.config.sku_grouping;
-      const parentOnly = Boolean(query.filters?.parent_only && groupingConfig?.enabled);
-      const childrenByParent = new Map<string, string[]>();
+      const families = edmFamilies(activeSkus, snapshot.config.sku_grouping);
+      const parentOnly = query.filters?.parent_only !== false;
+      const childrenByParent = new Map(families.map((group) => [group.parent, group.children]));
+      const media = latestLedgerRows(snapshot.skuMedia.filter((row) => row.image_role === "main"), "sku");
       let sourceRows: SkuImageRow[];
-      if (parentOnly && groupingConfig) {
-        const grouping = groupSkuIds(activeSkus.map((sku) => sku.sku), groupingConfig.rule);
-        for (const group of grouping.groups) childrenByParent.set(group.parent, group.children);
-        const feedParents = groupingConfig.rule.type === "regex"
-          && (groupingConfig.rule.parent_source === "feed" || groupingConfig.rule.parent_source === "auto");
-        const parents = grouping.groups.flatMap(({ parent, children }) => {
-          const row = parentImageRow(parent, children, skuById, latestBySku, manualBySku, priority);
+      const imageRow = (sku: SkuRecord) => imageRowForSku(sku, latestBySku, manualBySku, ["manual", "feed"]);
+      if (parentOnly) {
+        const grouped = new Set(families.flatMap((group) => [group.parent, ...group.children]));
+        sourceRows = [...families.flatMap(({ parent, children }) => {
+          const row = parentImageRow(parent, children, skuById, latestBySku, manualBySku, ["manual", "feed"]);
           return row ? [row] : [];
-        });
-        const groupedChildren = new Set([...childrenByParent.values()].flat());
-        const groupedParents = new Set(feedParents ? grouping.groups.filter((group) => skuById.has(group.parent)).map((group) => group.parent) : []);
-        const singles = activeSkus.filter((sku) => !groupedChildren.has(sku.sku) && !groupedParents.has(sku.sku))
-          .map((sku) => imageRowForSku(sku, latestBySku, manualBySku, priority));
-        sourceRows = [...parents, ...singles].sort((left, right) => compareKeys(left.sku, right.sku));
-      } else {
-        sourceRows = activeSkus.map((sku) => imageRowForSku(sku, latestBySku, manualBySku, priority));
-      }
+        }), ...activeSkus.filter((sku) => !grouped.has(sku.sku)).map(imageRow)];
+      } else sourceRows = activeSkus.map(imageRow);
+      sourceRows = sourceRows.map((row) => {
+        const ids = [row.sku, ...(parentOnly ? childrenByParent.get(row.sku) ?? [] : [])];
+        const images = resolveEdmImages(ids, skuById, media, snapshot.productDetails, latestBySku);
+        return { ...row, feed_image_url: images.feed_image_url, manual_image_url: images.manual_image_url, used: images.image_source };
+      }).sort((a, b) => compareKeys(a.sku, b.sku));
       const galleries = new Map(snapshot.productDetails.map((detail) => [detail.handle, detail.gallery]));
       const tagsBySku = latestLedgerRows(snapshot.skuTags, "sku");
       const tiers = configuredDiscountTiers(snapshot.config.edm?.discount_tiers);
@@ -3083,17 +3082,8 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         const snapshot = await load(projectPath);
         const record = snapshot.skus.find((row) => row.sku === sku);
         const activeSkus = snapshot.skus.filter((row) => row.status === "active");
-        let parentGroup: { parent: string; children: string[] } | undefined;
-        if (!record && snapshot.config.sku_grouping?.enabled) {
-          try {
-            parentGroup = groupSkuIds(activeSkus.map((row) => row.sku), snapshot.config.sku_grouping.rule)
-              .groups.find((group) => group.parent === sku);
-          } catch (error) {
-            if (error instanceof SkuGroupingRuleError) throw siteError(error.code, error.message, error.detail);
-            throw error;
-          }
-        }
-        const targetSkus = parentGroup?.children ?? (record ? [record.sku] : []);
+        const parentGroup = edmFamilies(activeSkus, snapshot.config.sku_grouping).find((group) => group.parent === sku);
+        const targetSkus = record || parentGroup ? [sku] : [];
         if (targetSkus.length === 0) throw siteError("UNKNOWN", "找不到指定 SKU。", sku);
         let normalizedUrl: string | null = null;
         if (imageUrl !== null) {
@@ -3122,7 +3112,7 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         const after = await load(projectPath);
         const afterManual = new Map(after.skuMedia.filter((row) => row.image_role === "main")
           .map((row) => [String(row.sku ?? ""), typeof row.image_url === "string" ? row.image_url : null]));
-        const afterPriority: readonly ("feed" | "manual")[] = after.config.edm?.image_priority ?? ["feed", "manual"];
+        const afterPriority: readonly ("feed" | "manual")[] = ["manual", "feed"];
         if (parentGroup) {
           const afterSkuById = new Map(after.skus.filter((row) => row.status === "active").map((row) => [row.sku, row]));
           const afterLatestBySku = new Map(after.latest.map((row) => [row.sku, row]));

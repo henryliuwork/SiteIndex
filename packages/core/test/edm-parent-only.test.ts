@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 describe("EDM parent-only image rows", () => {
-  it("aggregates parent images, keeps collision SKUs single and applies parent edits to every child", async () => {
+  it("aggregates parent images, keeps collision SKUs single and keeps parent edits independent from children", async () => {
     const projectPath = await makeProject();
     const fixture = JSON.parse(await readFile(path.resolve(process.cwd(), "fixtures/inputs/v030-edm-parent-only.json"), "utf8")) as {
       rule: { type: "regex"; value: string };
@@ -79,7 +79,7 @@ describe("EDM parent-only image rows", () => {
     expect(parentRows.rows[0]).toMatchObject({
       sku: "DEMO001A", title: "Demo Parent A - Child 01", variant_title: null, stock_status: "in_stock",
       feed_image_url: "https://images.example.test/feed-a01.jpg",
-      manual_image_url: "https://images.example.test/manual-a02.jpg", used: "feed",
+      manual_image_url: "https://images.example.test/manual-a02.jpg", used: "manual",
     });
     expect((await api.edm.listImages("fixture", {
       page: 1, pageSize: 10, search: "DEMO001A02", filters: { parent_only: true },
@@ -87,13 +87,14 @@ describe("EDM parent-only image rows", () => {
     expect((await api.edm.listImages("fixture", {
       page: 1, pageSize: 10, filters: { parent_only: true, view: "in_stock" },
     })).rows.map((row) => row.sku)).toEqual(["DEMO001A", "DEMO003C01"]);
-    expect((await api.edm.listImages("fixture", { page: 1, pageSize: 0 })).total).toBe(fixture.rows.length);
+    expect((await api.edm.listImages("fixture", { page: 1, pageSize: 0, filters: { parent_only: false } })).total).toBe(fixture.rows.length);
 
     const updated = await api.edm.setManualImage("fixture", "DEMO001A", "https://images.example.test/parent.jpg");
     expect(updated).toMatchObject({ sku: "DEMO001A", manual_image_url: "https://images.example.test/parent.jpg" });
     const ledger = await readCsv(path.join(projectPath, PATHS.skuMedia));
     expect(ledger.filter((row) => ["DEMO001A01", "DEMO001A02"].includes(String(row.sku))).map((row) => row.image_url))
-      .toEqual(["https://images.example.test/parent.jpg", "https://images.example.test/parent.jpg"]);
+      .toEqual(["https://images.example.test/manual-a02.jpg"]);
+    expect(ledger.find((row) => row.sku === "DEMO001A")?.image_url).toBe("https://images.example.test/parent.jpg");
 
     site.sku_grouping.rule.parent_source = "feed";
     await writeFile(sitePath, JSON.stringify(site));

@@ -109,12 +109,12 @@ describe("EDM SKU index rendering", () => {
     const lines = result.content.split("\n").filter((line) => line.startsWith("| DEMO-GROUP |"));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("https://images.example.test/parent.jpg");
-    expect(lines[0]).toContain("| 77.00 |");
+    expect(lines[0]).toContain("| 20.00 |");
     const fallback = renderEdmSkuIndex({ ...input, skus: [...input.skus, parent], stock: [...input.stock, stock],
       grouping: { enabled: true, rule: { type: "regex", value: "^(DEMO-GROUP)\\d+$", parent_source: "feed" } },
     });
     const fallbackLine = fallback.content.split("\n").find((line) => line.startsWith("| DEMO-GROUP |"));
-    expect(fallbackLine).toContain("| 77.00 |");
+    expect(fallbackLine).toContain("| 20.00 |");
   });
 
   it("uses each canonical row's configured tier and never inherits a child tier for its parent", async () => {

@@ -17,6 +17,8 @@ import type {
   ScenarioSource,
   SkuGroupingRule,
   SkuRecord,
+  InventoryLatest,
+  ProductDetails,
   StockStatus,
 } from "@siteindex/shared";
 import { CSV_HEADERS, JOB_NAMES } from "@siteindex/shared";
@@ -24,9 +26,10 @@ import { parseCsv, type CsvRow } from "../io/csv";
 import { compareKeys } from "../io/compare";
 import { parseJsonl, type JsonRecord } from "../io/jsonl";
 import { pathsForProject } from "../io/project-layout";
-import { groupSkuIds } from "../inventory/sku-grouping";
+import { edmFamilies } from "./families";
+import { isValidPrice } from "../products/price";
 import { sanitizeProductImageUrl } from "../products/image-url";
-import { normalizeEdmImageSourceUrl, normalizeEdmImageUrl } from "./sku-index";
+import { normalizeEdmImageSourceUrl, normalizeEdmImageUrl, resolveEdmImages } from "./sku-index";
 
 type SourceState = "ok" | "missing" | "invalid" | "unreadable";
 
@@ -40,7 +43,6 @@ interface SourceRows<T> {
 interface SiteEdmSettings {
   currency: string;
   cooldownDays: number;
-  imagePriority: readonly ("feed" | "manual")[];
   discountTiers: readonly number[] | null;
   grouping: { enabled: boolean; rule: SkuGroupingRule } | null;
 }
@@ -51,6 +53,8 @@ interface SiteSource extends Omit<SourceRows<SiteEdmSettings>, "rows"> {
 
 interface EdmSources {
   skus: SourceRows<SkuRecord>;
+  latest: SourceRows<InventoryLatest>;
+  details: SourceRows<ProductDetails>;
   stock: SourceRows<StockRow>;
   media: SourceRows<CsvRow>;
   tags: SourceRows<CsvRow>;
@@ -59,11 +63,11 @@ interface EdmSources {
   runs: SourceRows<DailyRunRow>;
 }
 
-interface StockRow { sku: string; stock_status: StockStatus }
+interface StockRow { sku: string; stock_status: StockStatus; parent_sku?: string | null }
 interface DailyRunRow { job: string; status: string; started_at: string; finished_at: string | null }
 
 interface CandidateRow {
-  candidate: EdmCandidate;
+  candidate: EdmCandidate & { skus: string[] };
   discountTierRaw: string | null;
   currencyMismatch: boolean;
   feedImageUrl: string | null;
@@ -217,7 +221,7 @@ async function readSiteSource(projectPath: string, relativePath: string): Promis
     if (!object(rawEdm)) throw new Error("invalid EDM config");
     const cooldownDays = rawEdm.cooldown_days === undefined ? 21 : rawEdm.cooldown_days;
     if (typeof cooldownDays !== "number" || !Number.isInteger(cooldownDays) || cooldownDays < 0) throw new Error("invalid cooldown");
-    const imagePriority: unknown = rawEdm.image_priority === undefined ? ["feed", "manual"] : rawEdm.image_priority;
+    const imagePriority: unknown = rawEdm.image_priority === undefined ? ["manual", "feed"] : rawEdm.image_priority;
     if (!Array.isArray(imagePriority) || imagePriority.length !== 2
       || !imagePriority.includes("feed") || !imagePriority.includes("manual")) throw new Error("invalid image priority");
     let discountTiers: number[] | null = null;
@@ -240,10 +244,9 @@ async function readSiteSource(projectPath: string, relativePath: string): Promis
           ...(typeof rawRule.case_insensitive === "boolean" ? { case_insensitive: rawRule.case_insensitive } : {}) }
         : { type: rawRule.type, value: rawRule.value } };
     }
-    const priority: ("feed" | "manual")[] = imagePriority[0] === "feed" ? ["feed", "manual"] : ["manual", "feed"];
     return {
       field, source, state: "ok",
-      rows: { currency: value.currency.toUpperCase(), cooldownDays, imagePriority: priority, discountTiers, grouping },
+      rows: { currency: value.currency.toUpperCase(), cooldownDays, discountTiers, grouping },
     };
   } catch {
     return { field, source, state: "invalid", rows: null };
@@ -252,7 +255,7 @@ async function readSiteSource(projectPath: string, relativePath: string): Promis
 
 async function readEdmSources(projectPath: string): Promise<EdmSources> {
   const paths = await pathsForProject(projectPath);
-  const [skus, stock, media, tags, campaigns, site, runs] = await Promise.all([
+  const [skus, stock, media, tags, campaigns, site, runs, latest, details] = await Promise.all([
     readJsonlSource(projectPath, paths.skus, "catalog.skus", "商品 SKU 目录", isSku),
     readJsonlSource(projectPath, paths.skuStockView, "views.sku_stock", "SKU 库存视图", isStock),
     readCsvSource(projectPath, paths.skuMedia, "ledgers.sku_media", "SKU 图片台账", [CSV_HEADERS.skuMedia, CSV_HEADERS.skuMediaV2]),
@@ -260,6 +263,11 @@ async function readEdmSources(projectPath: string): Promise<EdmSources> {
     readJsonlSource(projectPath, paths.edmCampaigns, "ledgers.edm_campaigns", "EDM 活动台账", isCampaign),
     readSiteSource(projectPath, paths.site),
     readJsonlSource(projectPath, paths.runs, "logs.runs", "Job 运行记录", isRun),
+    readJsonlSource<InventoryLatest>(projectPath, paths.inventoryLatest, "inventory.latest", "逐 SKU 库存核验",
+      (row): row is JsonRecord & InventoryLatest => typeof row.sku === "string" && timestamp(row.checked_at)
+        && typeof row.stock_status === "string" && STOCK_STATUS.has(row.stock_status as StockStatus)),
+    readJsonlSource<ProductDetails>(projectPath, paths.productDetails, "catalog.product_details", "商品图集",
+      (row): row is JsonRecord & ProductDetails => typeof row.handle === "string" && stringArray(row.gallery)),
   ]);
   if (media.state === "ok" && media.rows && !media.rows.every(isMediaLedgerRow)) {
     media.state = "invalid";
@@ -269,11 +277,11 @@ async function readEdmSources(projectPath: string): Promise<EdmSources> {
     tags.state = "invalid";
     tags.rows = null;
   }
-  return { skus, stock, media, tags, campaigns, site, runs };
+  return { skus, stock, media, tags, campaigns, site, runs, latest, details };
 }
 
 function sourceRows(sources: EdmSources): { field: string; source: ScenarioSource; state: SourceState }[] {
-  return [sources.skus, sources.stock, sources.media, sources.tags, sources.campaigns, sources.site, sources.runs]
+  return [sources.skus, sources.stock, sources.media, sources.tags, sources.campaigns, sources.site, sources.runs, sources.latest]
     .map(({ field, source, state }) => ({ field, source, state }));
 }
 
@@ -386,25 +394,31 @@ function candidateRows(sources: EdmSources, parentOnly: boolean, extras: Scenari
     return null;
   }
   if (parentOnly && sources.site.state !== "ok") return null;
-  if (parentOnly && sources.site.rows?.grouping?.enabled !== true) return baseCandidateRows(sources, featuredThrough);
 
   const base = baseCandidateRows(sources, featuredThrough);
-  if (!parentOnly || !sources.site.rows?.grouping?.enabled || !sources.site.rows.grouping) return base;
+  if (!parentOnly) return base;
   try {
-    const grouping = groupSkuIds(skus.map((row) => row.sku), sources.site.rows.grouping.rule);
+    const grouping = { groups: edmFamilies(skus, sources.site.rows?.grouping) };
     const bySku = new Map(base.map((row) => [row.candidate.sku, row]));
+    const records = new Map(skus.map((row) => [row.sku, row]));
+    const media = ledgerBySku(sources.media.rows, "sku");
+    const stock = new Map((sources.stock.rows ?? []).map((row) => [row.sku, row]));
     const children = new Set(grouping.groups.flatMap((group) => group.children));
-    const rule = sources.site.rows.grouping.rule;
-    const feedParents = rule.type === "regex" && (rule.parent_source === "feed" || rule.parent_source === "auto");
-    const parentIds = new Set(feedParents ? grouping.groups.filter((group) => bySku.has(group.parent)).map((group) => group.parent) : []);
+    const parentIds = new Set(grouping.groups.filter((group) => bySku.has(group.parent)).map((group) => group.parent));
     const parents = grouping.groups.flatMap((group) => {
       const childRows = group.children.flatMap((sku) => bySku.get(sku) ? [bySku.get(sku)!] : []);
-      const realParent = feedParents ? bySku.get(group.parent) : undefined;
-      const parent = aggregateParent(group.parent, realParent ? [realParent, ...childRows] : childRows, sources.site.rows!.imagePriority);
+      const realParent = bySku.get(group.parent);
+      const parent = aggregateParent(group.parent, childRows, ["manual", "feed"], realParent);
       if (!parent) return [];
-      return realParent ? [{ ...parent, candidate: { ...realParent.candidate,
-        stock_status: groupedStatus(childRows.map((row) => row.candidate.stock_status)),
-        image_url: parent.candidate.image_url, image_source: parent.candidate.image_source } }] : [parent];
+      const images = resolveEdmImages([group.parent, ...group.children], records, media, sources.details.rows ?? [], stock);
+      const issues = (parent.candidate.readiness_issues ?? []).filter((issue) => issue !== "missing_image");
+      if (!images.image_url) issues.push("missing_image");
+      return [{ ...parent, candidate: { ...parent.candidate, image_url: images.image_url,
+        image_source: images.image_source, edm_ready: issues.length === 0, readiness_issues: issues },
+        feedImageUrl: images.feed_image_url, manualImageUrl: images.manual_image_url,
+        manualSourceUrl: normalizeEdmImageSourceUrl(sanitizeProductImageUrl(media.get(group.parent)?.image_url)) ?? parent.manualSourceUrl,
+        manualImagePresent: Boolean(sanitizeProductImageUrl(media.get(group.parent)?.image_url)) || parent.manualImagePresent,
+      }];
     });
     const singles = base.filter((row) => !children.has(row.candidate.sku) && !parentIds.has(row.candidate.sku));
     return [...parents, ...singles].sort((left, right) => compareKeys(left.candidate.sku, right.candidate.sku));
@@ -429,25 +443,38 @@ function baseCandidateRows(sources: EdmSources, featuredThrough?: string): Candi
       if (featuredDate > (featuredByHandle.get(handle) ?? "")) featuredByHandle.set(handle, featuredDate);
     }
   }
-  const priority = sources.site.rows?.imagePriority ?? ["feed", "manual"];
+  const latest = new Map((sources.latest.rows ?? []).map((row) => [row.sku, row]));
+  const evidenceCounts = new Map<string, number>();
+  for (const row of sources.latest.rows ?? []) evidenceCounts.set(row.sku, (evidenceCounts.get(row.sku) ?? 0) + 1);
   return skus.filter((sku) => sku.status === "active").map((sku) => {
     const tag = tags.get(sku.sku);
     const mediaRow = media.get(sku.sku);
-    const feedRaw = sanitizeProductImageUrl(sku.image_url);
+    const images = resolveEdmImages([sku.sku], new Map([[sku.sku, sku]]), media, sources.details.rows ?? []);
+    const feedRaw = images.feed_image_url ?? sanitizeProductImageUrl(sku.image_url)
+      ?? (sources.details.rows ?? []).find((row) => row.handle === sku.handle)?.gallery.map(sanitizeProductImageUrl).find(Boolean) ?? null;
     const manualRaw = sanitizeProductImageUrl(mediaRow?.image_url);
-    const feedImage = normalizeEdmImageUrl(feedRaw);
-    const manualImage = normalizeEdmImageUrl(manualRaw);
-    const imageSource: EdmCandidate["image_source"] = priority.find((item) => item === "feed" ? Boolean(feedImage) : Boolean(manualImage)) ?? "none";
-    const selectedImage = imageSource === "feed" ? feedImage : imageSource === "manual" ? manualImage : null;
+    const feedImage = images.feed_image_url;
+    const manualImage = images.manual_image_url;
+    const imageSource = images.image_source;
+    const selectedImage = images.image_url;
+    const stock = stockFor(sku.sku, stockBySku);
+    const evidence = latest.get(sku.sku);
+    const checkedAt = evidence?.stock_status === stock
+      && evidenceCounts.get(sku.sku) === 1 ? evidence.checked_at : null;
+    const price = isValidPrice(sku.price) ? sku.price : null;
     return {
       candidate: {
         sku: sku.sku,
         title: sku.title,
         category: sku.category ? normalized(sku.category) : null,
         tags: parseTags(tag?.tags),
-        stock_status: stockFor(sku.sku, stockBySku),
-        price: sku.price,
-        compare_at_price: sku.compare_at_price,
+        skus: [sku.sku],
+        stock_status: stock,
+        stock_checked_at: checkedAt,
+        price, price_min: price, price_max: price,
+        representative_sku: price === null ? null : sku.sku,
+        ...readiness(price, stock, checkedAt, selectedImage),
+        compare_at_price: isValidPrice(sku.compare_at_price) ? sku.compare_at_price : null,
         currency: sku.currency.trim() ? sku.currency.toUpperCase() : null,
         image_url: selectedImage,
         image_source: imageSource,
@@ -468,11 +495,21 @@ function baseCandidateRows(sources: EdmSources, featuredThrough?: string): Candi
   }).sort((left, right) => compareKeys(left.candidate.sku, right.candidate.sku));
 }
 
-function aggregateParent(parentSku: string, children: readonly CandidateRow[], priority: readonly ("feed" | "manual")[]): CandidateRow | null {
+function aggregateParent(parentSku: string, children: readonly CandidateRow[], priority: readonly ("feed" | "manual")[], realParent?: CandidateRow): CandidateRow | null {
   if (!children.length) return null;
-  const rows = [...children].sort((left, right) => compareKeys(left.candidate.sku, right.candidate.sku));
+  const rows = [...(realParent ? [realParent] : []), ...[...children].sort((left, right) => Number(right.candidate.stock_status === "in_stock") - Number(left.candidate.stock_status === "in_stock") || compareKeys(left.candidate.sku, right.candidate.sku))];
   const candidates = rows.map((row) => row.candidate);
-  const stockStatus = groupedStatus(candidates.map((row) => row.stock_status));
+  const stockStatus = groupedStatus(children.map((row) => row.candidate.stock_status));
+  const pricedChildren = children.map((row) => row.candidate).filter((row) => isValidPrice(row.price));
+  const priced = pricedChildren.length ? pricedChildren : realParent && isValidPrice(realParent.candidate.price) ? [realParent.candidate] : [];
+  const prices = priced.map((row) => row.price!).sort((a, b) => a - b);
+  const priceMin = prices[0] ?? null;
+  const priceMax = prices.at(-1) ?? null;
+  // Admission must prove the advertised minimum on the same fresh, in-stock SKU.
+  const representative = priced.find((row) => row.price === priceMin && row.stock_status === "in_stock" && !stockStale(row.stock_checked_at))
+    ?? priced.find((row) => row.price === priceMin && row.stock_status === "in_stock") ?? priced.find((row) => row.price === priceMin);
+  const stockEvidence = representative ?? children.find((row) => row.candidate.stock_status === stockStatus)?.candidate;
+  const checkedAt = stockEvidence?.stock_checked_at ?? null;
   const feedUrl = rows.flatMap((row) => row.feedImageUrl ? [row.feedImageUrl] : []).at(0) ?? null;
   const manualUrl = rows.flatMap((row) => row.manualImageUrl ? [row.manualImageUrl] : []).at(0) ?? null;
   const selectedSource = priority.find((source) => source === "feed" ? Boolean(feedUrl) : Boolean(manualUrl)) ?? "none";
@@ -489,12 +526,16 @@ function aggregateParent(parentSku: string, children: readonly CandidateRow[], p
   return {
     candidate: {
       sku: parentSku,
-      title: candidates[0]!.title,
+      title: realParent?.candidate.title ?? candidates[0]!.title,
+      skus: children.map((row) => row.candidate.sku),
       category: commonCategory(categories),
       tags,
       stock_status: stockStatus,
-      price: candidates.flatMap((row) => row.price === null ? [] : [row.price]).sort((a, b) => a - b)[0] ?? null,
-      compare_at_price: candidates.flatMap((row) => row.compare_at_price === null ? [] : [row.compare_at_price]).sort((a, b) => a - b).at(-1) ?? null,
+      price: priceMin, price_min: priceMin, price_max: priceMax,
+      representative_sku: representative?.sku ?? null,
+      stock_checked_at: checkedAt,
+      ...readiness(priceMin, stockStatus === "in_stock" ? representative?.stock_status ?? stockStatus : stockStatus, checkedAt, selectedUrl),
+      compare_at_price: candidates.flatMap((row) => isValidPrice(row.compare_at_price) ? [row.compare_at_price] : []).sort((a, b) => a - b).at(-1) ?? null,
       currency: currencies.length === 1 ? currencies[0]! : null,
       image_url: selectedUrl,
       image_source: selectedSource,
@@ -514,9 +555,25 @@ function aggregateParent(parentSku: string, children: readonly CandidateRow[], p
   };
 }
 
+// Daily inventory cadence: same 36-hour grace period as the project stale-data rule.
+function stockStale(checkedAt: string | null | undefined): boolean {
+  const age = checkedAt ? Date.now() - Date.parse(checkedAt) : NaN;
+  return !Number.isFinite(age) || age < 0 || age > 36 * 60 * 60 * 1000;
+}
+
+function readiness(price: number | null, stock: StockStatus, checkedAt: string | null, image: string | null) {
+  const issues: string[] = [];
+  if (!isValidPrice(price)) issues.push("missing_valid_price");
+  if (stock === "unknown") issues.push("unknown_stock");
+  else if (stock !== "in_stock") issues.push("unavailable_stock");
+  if (stockStale(checkedAt)) issues.push("stale_stock");
+  if (!image) issues.push("missing_image");
+  return { edm_ready: issues.length === 0, readiness_issues: issues };
+}
+
 function filteredCandidates(rows: readonly CandidateRow[], query: EdmCandidatesQuery): CandidateRow[] {
   return rows.filter(({ candidate }) => {
-    if (query.stock !== "any" && candidate.stock_status !== "in_stock") return false;
+    if (query.stock !== "any" && candidate.edm_ready !== true) return false;
     if (query.category && candidate.category !== normalized(query.category)) return false;
     if (query.tag && !candidate.tags.includes(normalized(query.tag))) return false;
     if (!query.include_excluded && candidate.exclude_edm) return false;
@@ -555,7 +612,7 @@ function applyLimit<T>(rows: readonly T[], limit: number | undefined): T[] {
 export async function readEdmCandidates(projectPath: string, query: EdmCandidatesQuery): Promise<ScenarioQueryResult<EdmCandidatesData>> {
   const sources = await readEdmSources(projectPath);
   const extras = sourceAnomalies(sources);
-  const rows = candidateRows(sources, Boolean(query.parent_only), extras);
+  const rows = candidateRows(sources, query.parent_only !== false, extras);
   if (!rows) return { data: null, metadata: metadata(sources, extras) };
   const filtered = filteredCandidates(rows, query);
   const total = filtered.length;
@@ -569,7 +626,7 @@ export async function readEdmCandidates(projectPath: string, query: EdmCandidate
 export async function readEdmMediaGaps(projectPath: string, query: EdmMediaGapsQuery): Promise<ScenarioQueryResult<EdmMediaGapsData>> {
   const sources = await readEdmSources(projectPath);
   const extras = sourceAnomalies(sources);
-  const rows = candidateRows(sources, Boolean(query.parent_only), extras);
+  const rows = candidateRows(sources, query.parent_only !== false, extras);
   if (!rows) return { data: null, metadata: metadata(sources, extras) };
   const bySku = new Map(rows.map((row) => [row.candidate.sku, row]));
   const gaps = rows.filter((row) => row.candidate.image_url === null)

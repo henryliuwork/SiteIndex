@@ -2,6 +2,7 @@ import type { ProductView, SkuGroupingRule, SkuRecord, SkuStockView, StockStatus
 import { compareKeys } from "../io/compare";
 import { groupSkuIds } from "../inventory/sku-grouping";
 import { sanitizeProductImageUrl } from "./image-url";
+import { isValidPrice as positivePrice } from "./price";
 
 function cleanProductImages(row: ProductView): ProductView {
   const feedImage = sanitizeProductImageUrl(row.feed_image_url);
@@ -29,10 +30,6 @@ function commonValue(values: readonly string[]): string {
   const counts = new Map<string, number>();
   for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
   return [...counts].sort((left, right) => right[1] - left[1] || compareKeys(left[0], right[0]))[0]?.[0] ?? "";
-}
-
-function positivePrice(price: unknown): price is number {
-  return typeof price === "number" && Number.isFinite(price) && price > 0;
 }
 
 function subsetProductRow(

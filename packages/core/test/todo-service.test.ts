@@ -35,8 +35,8 @@ async function makeProject(): Promise<string> {
     { sku: "DEMO-IMAGE", product_id: "product-image", handle: "image", title: "Synthetic image gap", url: "https://example.test/products/image", category: "demo", categories: ["demo"], price: 12, compare_at_price: null, currency: "USD", image_url: null, status: "active", first_seen: today, last_seen: today },
   ]);
   await writeRows("inventoryLatest", [
-    { sku: "DEMO-UNKNOWN", date: today, stock_status: "unknown" },
-    { sku: "DEMO-IMAGE", date: today, stock_status: "in_stock" },
+    { sku: "DEMO-UNKNOWN", date: today, stock_status: "unknown", checked_at: now },
+    { sku: "DEMO-IMAGE", date: today, stock_status: "in_stock", checked_at: now },
   ]);
   await writeRows("skuStockView", [
     { sku: "DEMO-UNKNOWN", title: "Synthetic unknown", stock_status: "unknown", price: 10 },
