@@ -5,7 +5,7 @@ import { Link, useLocation, useParams, useSearchParams } from "react-router-dom"
 import type { CategoriesConfig, ConfigSaveOptions, FeedInspectResult, SiteConfig, SiteConfigPatch, SkuGroupingPreview, SkuGroupingRule, WatchedCategory } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectDataQueries, invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, InfoTooltip, PageFrame, ProjectHeader, ProjectTabPanel, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, Notice, InfoTooltip, PageFrame, ProjectHeader, ProjectTabPanel, useToast } from "../components";
 import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-settings-config/sku-grouping-preview";
 import { recommendedSkuGroupingPattern, simpleSkuGroupingKindOptions, simpleSkuGroupingRuleForSetting, simpleSkuGroupingSettingForRule, simpleSkuGroupingValueError, simpleSkuParentSourceOptions, skuGroupingExample, skuGroupingPresetForRule, skuGroupingPresetOptions, skuGroupingRuleForPreset, trailingNumberPattern, type SimpleSkuGroupingKind, type SimpleSkuGroupingSetting, type SkuGroupingPreset } from "./project-settings-config/sku-grouping-presets";
 import { configGroupForSection, configSectionGroups, configSectionsForGroup, isConfigSectionId, scrollToConfigSection, type ConfigGroupId, type ConfigSectionId } from "./project-settings-config/section-navigation";
@@ -16,6 +16,7 @@ import { ProjectSettingsFilesPage } from "./ProjectSettingsFilesPage";
 import { ReadmeEditorPanel } from "./ReadmePage";
 import { GscSettingsCard } from "./project-settings-config/gsc-settings-card";
 import "./project-settings-config/page.css";
+import { useSettingsNavigation, type SettingsEditor } from "./project-settings-config/unsaved-navigation";
 function TextField({ label, value, onChange, mono = false, placeholder, type = "text", hint }: {
   label: string; value: string; onChange: (value: string) => void; mono?: boolean; placeholder?: string; type?: string; hint?: ReactNode;
 }) {
@@ -162,6 +163,9 @@ export function ProjectSettingsConfigPage() {
   const [pendingScrollSection, setPendingScrollSection] = useState<ConfigSectionId | null>(null);
   const handledRequestedLocation = useRef<string | null>(null);
   const initializedProjectId = useRef<string | null>(null);
+  const [saveError, setSaveError] = useState<unknown>(null);
+  const [categoryDirty, setCategoryDirty] = useState(false);
+  const categoryEditor = useRef<SettingsEditor | null>(null);
   const loadedConfig = useRef<SiteConfig | null>(null);
   const loadedRevision = useRef<string | null>(null);
 
@@ -244,10 +248,12 @@ export function ProjectSettingsConfigPage() {
     if (!dirtyLineFields.has(field)) return;
     setDraft((current) => current ? withParsedLineDrafts(current, lineDrafts, new Set([field])) : current);
   };
-  const updateCategoryDraft = (categories: CategoriesConfig) => setDraft((current) => current ? {
-    ...current,
-    categories: { ...current.categories, ...categories, watched: current.categories.watched },
-  } : current);
+  const updateCategoryBaseline = (config: SiteConfig, revision?: string) => {
+    loadedConfig.current = { ...loadedConfig.current!, categories: config.categories };
+    loadedRevision.current = revision ?? null;
+    setDraft((current) => current ? { ...current, categories: { ...config.categories, watched: current.categories.watched } } : current);
+    setCategoryDirty(false);
+  };
   const toggleWatchedCategory = (category: Pick<WatchedCategory, "name" | "slug" | "url">) => {
     if (!draft) return;
     const watched = draft.categories.watched ?? [];
@@ -270,7 +276,8 @@ export function ProjectSettingsConfigPage() {
   };
 
   const save = async (next: SiteConfig = draft!) => {
-    if (!next || saving) return;
+    if (!next || saving) return false;
+    if (simpleSkuGroupingError) { toast.error(simpleSkuGroupingError); return false; }
     let config: SiteConfig;
     try {
       const overrides: unknown = JSON.parse(overrideText);
@@ -279,14 +286,14 @@ export function ProjectSettingsConfigPage() {
       config = { ...prepared, crawl: { ...prepared.crawl, overrides: overrides as SiteConfig["crawl"]["overrides"] } };
     } catch (error) {
       toast.error("保存失败：" + apiErrorMessage(error, "数据修正 JSON 格式无效"));
-      return;
+      return false;
     }
     let changes: ReturnType<typeof protectedConfigPatch>;
     try {
       changes = protectedConfigPatch(loadedConfig.current ?? config, config);
-    } catch (error) { toast.error(error instanceof Error ? error.message : apiErrorMessage(error, "配置变更无效。")); return; }
-    if (!changes.options.dirty_paths?.length) { toast.info("配置未更改。"); return; }
-    if (!loadedRevision.current && !isMockApi) { toast.error("当前版本无法安全保存配置，请更新软件后重试。"); return; }
+    } catch (error) { toast.error(error instanceof Error ? error.message : apiErrorMessage(error, "配置变更无效。")); return false; }
+    if (!changes.options.dirty_paths?.length) { toast.info("配置未更改。"); return true; }
+    if (!loadedRevision.current && !isMockApi) { toast.error("当前版本无法安全保存配置，请更新软件后重试。"); return false; }
     const previousCategories = loadedConfig.current?.categories ?? config.categories;
     const previousBlogRecognition = loadedConfig.current?.content;
     setSaving(true);
@@ -311,12 +318,46 @@ export function ProjectSettingsConfigPage() {
         invalidateInventoryForCategoryChange(queryClient, id, previousCategories, refreshed.config.categories),
       ]);
       toast.success("配置已保存。");
+      setSaveError(null);
+      return true;
     } catch (error) {
+      setSaveError(error);
       toast.error("保存失败：" + apiErrorMessage(error, "请稍后重试"));
+      return false;
     } finally {
       setSaving(false);
     }
   };
+
+  const discardConfig = () => {
+    const config = loadedConfig.current;
+    if (!config) return;
+    setDraft(config); setLineDrafts(lineDraftsFromConfig(config)); setDirtyLineFields(new Set());
+    setOverrideText(JSON.stringify(config.crawl.overrides ?? {}, null, 2));
+    setSimpleSkuGroupingDraft(null);
+    categoryEditor.current?.discard();
+  };
+  const reloadConfig = async () => {
+    try {
+      const latest = await api.projects.get(id);
+      loadedConfig.current = latest.config; loadedRevision.current = latest.config_revision ?? null;
+      discardConfig(); setSaveError(null);
+      queryClient.setQueryData(projectQueryKeys.detail(id), latest);
+      await queryClient.invalidateQueries({ queryKey: ["categories", id] });
+    } catch (error) { setSaveError(error); }
+  };
+  const configDirty = Boolean(draft && loadedConfig.current && (
+    JSON.stringify(draft) !== JSON.stringify(loadedConfig.current)
+    || JSON.stringify(lineDrafts) !== JSON.stringify(lineDraftsFromConfig(loadedConfig.current))
+    || overrideText !== JSON.stringify(loadedConfig.current.crawl.overrides ?? {}, null, 2)
+    || simpleSkuGroupingError));
+  const navigation = useSettingsNavigation(configDirty || categoryDirty, {
+    save: async () => {
+      if (categoryDirty && !await categoryEditor.current?.save()) return false;
+      return await save(draft && loadedConfig.current ? { ...draft, categories: { ...loadedConfig.current.categories, watched: draft.categories.watched } } : undefined);
+    },
+    discard: discardConfig,
+  });
 
   const inspectFeed = async () => {
     if (!draft || inspectingFeed) return;
@@ -367,9 +408,11 @@ export function ProjectSettingsConfigPage() {
   <PageFrame kind="project" scroll="content" header={<ProjectHeader project={project} activeTab="settings" hasTabPanel actions={<><DialogPrimitive.Trigger asChild><Button type="button">以 JSON 编辑</Button></DialogPrimitive.Trigger><Button variant="primary" disabled={saving || Boolean(simpleSkuGroupingError)} onClick={() => void save()}>{saving ? "保存中…" : "保存配置"}</Button></>} />}>
   <div className="si-page si-project-config-page">
     <ProjectTabPanel projectId={project.id} tab="settings">
+    {navigation.dialog}
+    {saveError != null && <Notice tone="warn" title="配置保存失败，草稿已保留" action={<><Button onClick={() => void reloadConfig()}>载入最新配置</Button><Button onClick={() => void save()}>重试</Button></>}>{apiErrorMessage(saveError, "配置可能已被外部修改，请载入最新配置后重新编辑，或重试保存。")}</Notice>}
     <div className="si-config-layout">
       <nav className="si-config-outline" aria-label="项目设置分组">
-        {configSectionGroups.map(({ id: groupId, label, sections }) => <button key={groupId} type="button" aria-controls={sections[0]![0]} aria-current={activeGroup === groupId ? "location" : undefined} className={activeGroup === groupId ? "active" : undefined} onClick={() => selectGroup(groupId)}>{label}</button>)}
+        {configSectionGroups.map(({ id: groupId, label, sections }) => <button key={groupId} type="button" aria-controls={sections[0]![0]} aria-current={activeGroup === groupId ? "location" : undefined} className={activeGroup === groupId ? "active" : undefined} onClick={() => navigation.request(() => selectGroup(groupId))}>{label}</button>)}
       </nav>
       <div className="si-config-sections">
         {activeGroup === "basic-brand" && <section id="group-basic-brand" className="si-config-group-section">
@@ -521,7 +564,7 @@ export function ProjectSettingsConfigPage() {
           </div>
         </ConfigCard>
 
-        <ProjectSettingsCategoriesPage embedded onConfigSaved={updateCategoryDraft} />
+        <ProjectSettingsCategoriesPage embedded onConfigSaved={updateCategoryBaseline} onDirtyChange={setCategoryDirty} editorRef={categoryEditor} />
         </section>}
 
         {activeGroup === "content-integrations" && <section id="group-content-integrations" className="si-config-group-section">

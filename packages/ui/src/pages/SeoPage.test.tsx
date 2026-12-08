@@ -465,6 +465,15 @@ describe("SeoPage 单页面表", () => {
 });
 
 describe("SeoPage 概览跳转筛选", () => {
+  it.each(["partial", "failed", "not_run"] as const)("SEO 待办扫描 %s 时展示原因和重试而非空表", async (status) => {
+    const mockApi = createMockApi();
+    const list = vi.spyOn(mockApi.todos!, "list").mockResolvedValue({ items: [], scan: { status, evaluated_at: null } });
+    await renderSeoPage(mockApi, "/p/demo/seo?tab=todos");
+    expect(await screen.findByText("SEO 待办数据不可用或不完整")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "seo.todos 数据表" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  });
   it("从 rule 和 status 参数恢复问题类型并在下拉中回显选中项", async () => {
     const mockApi = createMockApi();
     const listIssues = vi.spyOn(mockApi.seo, "listIssues");

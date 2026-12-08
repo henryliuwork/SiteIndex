@@ -4,7 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import type { ListQuery, ProjectTodo, Severity, TodoManualState, TodoManualStatus, UpdateTodoManualInput } from "@siteindex/shared";
 import { SEO_RULE_LABELS } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../../api";
-import { ApiErrorNotice, Chip, DataTable, EmptyState, FilterBar, SearchInput, Select, TableToolbar, formatDateTime, useToast } from "../../components";
+import { ApiErrorNotice, Button, Chip, DataTable, EmptyState, FilterBar, Notice, SearchInput, Select, TableToolbar, formatDateTime, useToast } from "../../components";
 import { TodoDetailDrawer } from "../project-todos/todo-detail-drawer";
 
 type SeoTodoFilters = { status?: "active" | TodoManualStatus };
@@ -118,6 +118,7 @@ export function SeoTodosPanel({ id }: { id: string }) {
   if (!hasListApi) return <EmptyState title="当前环境尚未接入待办数据">升级桌面端后即可在此查看 SEO 待办。</EmptyState>;
   if (todosQuery.isLoading && !todosQuery.data) return <div className="si-query-loading" role="status">正在加载 SEO 待办…</div>;
   if (todosQuery.isError) return <ApiErrorNotice label="SEO 待办加载失败。" error={todosQuery.error} onRetry={() => void todosQuery.refetch()} />;
+  if (todosQuery.data?.scan.status !== "complete") return <Notice tone="warn" title="SEO 待办数据不可用或不完整" action={<Button onClick={() => void todosQuery.refetch()}>重试</Button>}>{todosQuery.data?.scan.status === "failed" ? "扫描失败，无法确认待办结果。" : todosQuery.data?.scan.status === "partial" ? "扫描数据来源不完整，无法确认是否还有 SEO 问题。" : "尚未完成扫描，无法确认 SEO 待办。"}</Notice>;
 
   return <>
     <DataTable<ProjectTodo, SeoTodoFilters>
