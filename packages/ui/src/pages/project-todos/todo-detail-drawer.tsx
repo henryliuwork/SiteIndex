@@ -1,3 +1,4 @@
+import { Link, useParams } from "react-router-dom";
 import type { ReactNode } from "react";
 import type { PathKey, ProjectTodo, TodoManualHistoryEntry, TodoManualStatus } from "@siteindex/shared";
 import {
@@ -44,8 +45,23 @@ const pathLabels: Partial<Record<PathKey, string>> = {
   skuStockView: "SKU 库存视图",
 };
 
+
+export function todoSourcePath(id: string, kind: string, key: string): string | null {
+  const base = `/p/${encodeURIComponent(id)}`;
+  const value = encodeURIComponent(key);
+  if (["sku", "sku_group", "product", "skus", "productDetails", "inventoryLatest", "skuMedia", "skuTags", "productsView", "skuStockView"].includes(kind)) return `${base}/products?q=${value}&sku=${value}`;
+  if (["seo_page", "seo_issue", "page", "url", "seoPages", "seoIssues", "seoLinks"].includes(kind)) return `${base}/seo?q=${value}`;
+  if (["blog", "blog_post", "article", "blogIndex"].includes(kind)) return `${base}/content?q=${value}&article=${value}`;
+  if (kind === "job") return `${base}/runs?job=${value}`;
+  if (["run", "runs", "runLog"].includes(kind)) return `${base}/runs?run=${value}`;
+  if (["campaign", "edm", "edmCampaigns"].includes(kind)) return `${base}/edm?q=${value}`;
+  return null;
+}
+
 export interface TodoDetailDrawerProps {
   todo: ProjectTodo | null;
+  selectedKey?: string | null;
+  hasUnsavedChanges?: boolean;
   onClose: () => void;
   ruleName: string;
   draftStatus: TodoManualStatus;
@@ -73,6 +89,8 @@ export interface TodoDetailDrawerProps {
 
 export function TodoDetailDrawer({
   todo,
+  selectedKey,
+  hasUnsavedChanges,
   onClose,
   ruleName,
   draftStatus,
@@ -89,17 +107,25 @@ export function TodoDetailDrawer({
   showSources = true,
   history,
 }: TodoDetailDrawerProps) {
+  const { id = "demo" } = useParams();
+  const dirty = hasUnsavedChanges ?? Boolean(todo && (draftStatus !== todo.state.status || draftNote !== (todo.state.note ?? "")));
+  const sourceLink = (kind: string, key: string, label: ReactNode) => {
+    const to = todoSourcePath(id, kind, key);
+    return to ? <Link to={to} onClick={(event) => { if (dirty && !window.confirm("放弃未保存的修改并打开来源？")) event.preventDefault(); }}>{label}</Link> : label;
+  };
   const options = statusOptions ?? (Object.entries(statusLabels) as [TodoManualStatus, string][]).map(([value, label]) => ({ value, label }));
   const subjectText = todo ? (todo.finding.subject.label ?? todo.finding.subject.key) : "";
 
   return (
     <Drawer
-      open={Boolean(todo)}
+      open={Boolean(selectedKey ?? todo)}
+      hasUnsavedChanges={dirty}
       onOpenChange={(open) => { if (!open) onClose(); }}
       title={todo?.finding.title ?? "待办详情"}
       description={todo ? `${ruleName} · ${statusLabels[todo.state.status]}` : undefined}
       width="wide"
     >
+      {!todo && <DrawerState empty emptyTitle="待办已不在最新结果中" />}
       {todo && (
         <div className="si-todo-detail">
           <DrawerSection title="状态与备注">
@@ -107,7 +133,7 @@ export function TodoDetailDrawer({
               items={[
                 { label: "当前状态", value: <Chip tone={statusTones[todo.state.status]}>{statusLabels[todo.state.status]}</Chip> },
                 { label: "规则来源", value: ruleName },
-                { label: "对象", value: <>{subjectText} <span className="si-muted">({todo.finding.subject.kind})</span></> },
+                { label: "对象", value: <>{sourceLink(todo.finding.subject.kind, todo.finding.subject.key, subjectText)} <span className="si-muted">({todo.finding.subject.kind})</span></> },
                 { label: "首次发现", value: formatDateTime(todo.finding.first_seen_at) },
                 { label: "最近发现", value: formatDateTime(todo.finding.last_seen_at) },
                 { label: "备注", value: todo.state.note?.trim() || <span className="si-muted">尚无备注</span> },
@@ -173,7 +199,7 @@ export function TodoDetailDrawer({
                 ariaLabel="规则依据列表"
                 items={todo.finding.sources.map((source, index) => ({
                   key: `${source.path}-${source.record_key}-${index}`,
-                  primary: <strong>{pathLabels[source.path] ?? source.path}</strong>,
+                  primary: sourceLink(source.path, source.record_key, <strong>{pathLabels[source.path] ?? source.path}</strong>),
                   secondary: <><span>{source.path}</span> · <span>记录：{source.record_key}</span> · <small>数据采集于 {formatDateTime(source.collected_at)}</small></>,
                 }))}
               />

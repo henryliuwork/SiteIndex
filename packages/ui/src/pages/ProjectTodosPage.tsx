@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { SEO_RULE_LABELS, type ListQuery, type PathKey, type ProjectTodo, type SaveTodoRulesInput, type Severity, type TodoManualHistoryEntry, type TodoManualStatus, type TodoRuleConfigItem, type TodoRuleModule, type UpdateTodoManualInput } from "@siteindex/shared";
+import { SEO_RULE_LABELS, type ListQuery, type PathKey, type ProjectTodo, type ProjectTodosResult, type SaveTodoRulesInput, type Severity, type TodoManualHistoryEntry, type TodoManualStatus, type TodoRuleConfigItem, type TodoRuleModule, type UpdateTodoManualInput } from "@siteindex/shared";
 import { useParams, useSearchParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2, ClipboardList, Clock3, FileSearch, MinusCircle, Plus, Settings2, Trash2 } from "lucide-react";
 import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerFooter, DrawerSection, DrawerState, EmptyState, FilterBar, formatDateTime, InfoTooltip, Input, Notice, PageFrame, PageHeader, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, useToast } from "../components";
@@ -160,7 +160,8 @@ export function ProjectTodosPage() {
     filters: { status: searchParams.get("status") === "active" ? "active" : undefined },
   }));
   const openedTodoKey = useRef<string | null>(null);
-  const [selectedTodo, setSelectedTodo] = useState<ProjectTodo | null>(null);
+  const [selectedDedupeKey, setSelectedKey] = useState<string | null>(null);
+  const [draftBase, setDraftBase] = useState({ status: "open" as TodoManualStatus, note: "" });
   const [draftStatus, setDraftStatus] = useState<TodoManualStatus>("open");
   const [draftNote, setDraftNote] = useState("");
   const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
@@ -197,7 +198,7 @@ export function ProjectTodosPage() {
       setRulesDraft(saved);
       await queryClient.invalidateQueries({ queryKey: ["project-todos", id], exact: true });
       setRulesDrawerOpen(false);
-      toast.success("待办检测规则配置已保存。");
+      toast.success("待办规则配置已保存。");
     },
     onError: (error) => {
       toast.error(apiErrorMessage(error, "保存规则配置失败，请重试。"));
@@ -240,7 +241,19 @@ export function ProjectTodosPage() {
       .map(({ builtin: _builtin, ...rest }) => rest);
     saveRulesMutation.mutate({ disabled_builtin_ids, custom_rules });
   };
-  const selectedDedupeKey = selectedTodo?.finding.dedupe_key ?? null;
+  const selectedTodo = todosQuery.data?.items.find((item) => item.finding.dedupe_key === selectedDedupeKey) ?? null;
+  const hasUnsavedChanges = draftStatus !== draftBase.status || draftNote !== draftBase.note;
+  useEffect(() => {
+    if (!selectedTodo) return;
+    if (draftStatus === draftBase.status && selectedTodo.state.status !== draftBase.status) {
+      setDraftStatus(selectedTodo.state.status);
+      setDraftBase((current) => ({ ...current, status: selectedTodo.state.status }));
+    }
+    if (draftNote === draftBase.note && (selectedTodo.state.note ?? "") !== draftBase.note) {
+      setDraftNote(selectedTodo.state.note ?? "");
+      setDraftBase((current) => ({ ...current, note: selectedTodo.state.note ?? "" }));
+    }
+  }, [selectedTodo, draftStatus, draftNote, draftBase]);
   const historyQuery = useQuery({
     queryKey: ["project-todo-history", id, selectedDedupeKey],
     queryFn: () => todosApi!.history(id, selectedDedupeKey!),
@@ -250,7 +263,8 @@ export function ProjectTodosPage() {
   const updateMutation = useMutation({
     mutationFn: ({ input }: TodoUpdateSubmission) => todosApi!.update(id, input),
     onSuccess: async (state, submission) => {
-      setSelectedTodo((current) => current?.finding.dedupe_key === submission.dedupe_key ? { ...current, state } : current);
+      queryClient.setQueryData<ProjectTodosResult>(["project-todos", id], (current) => current ? { ...current, items: current.items.map((item) => item.finding.dedupe_key === submission.dedupe_key ? { ...item, state } : item) } : current);
+      setDraftBase((current) => submission.field === "status" ? { ...current, status: state.status } : { ...current, note: state.note ?? "" });
       if (submission.field === "status") setDraftStatus(state.status);
       else setDraftNote(state.note ?? "");
       await Promise.all([
@@ -277,7 +291,10 @@ export function ProjectTodosPage() {
   const pageOffset = Math.max(0, query.page - 1) * pageSize;
   const rows = sortedItems.slice(pageOffset, pageOffset + pageSize);
   const selectTodo = (item: ProjectTodo) => {
-    setSelectedTodo(item);
+    if (updateMutation.isPending || (selectedDedupeKey !== item.finding.dedupe_key && hasUnsavedChanges && !window.confirm("放弃未保存的修改并切换待办？"))) return;
+    if (selectedDedupeKey === item.finding.dedupe_key) return;
+    setSelectedKey(item.finding.dedupe_key);
+    setDraftBase({ status: item.state.status, note: item.state.note ?? "" });
     setDraftStatus(item.state.status);
     setDraftNote(item.state.note ?? "");
   };
@@ -376,7 +393,7 @@ export function ProjectTodosPage() {
     <ProjectTabPanel projectId={project.id} tab="todos"><div className="si-todo-loading" role="status">正在读取项目待办…</div></ProjectTabPanel>
   </div></PageFrame>;
 
-  if (todosQuery.isError || !todosQuery.data) return <PageFrame kind="project" scroll="content" header={pageHeader}><div className="si-page si-project-todos-page">
+  if (!todosQuery.data) return <PageFrame kind="project" scroll="content" header={pageHeader}><div className="si-page si-project-todos-page">
     <ProjectTabPanel projectId={project.id} tab="todos"><ApiErrorNotice page label="项目待办读取失败" error={todosQuery.error} detail="未将读取失败解释为“没有待办”。" onRetry={() => void todosQuery.refetch()} /></ProjectTabPanel>
   </div></PageFrame>;
 
@@ -393,6 +410,7 @@ export function ProjectTodosPage() {
   return <PageFrame kind="project" scroll="table" header={pageHeader}><div className="si-page si-project-todos-page">
     <ProjectTabPanel projectId={project.id} tab="todos">
     {isMockApi && <Notice tone="info" title="虚构演示数据">当前待办与来源记录均为本地合成样例，不对应真实项目检查结果。</Notice>}
+    {todosQuery.isError && <ApiErrorNotice label="待办刷新失败，保留当前草稿。" error={todosQuery.error} onRetry={() => void todosQuery.refetch()} />}
     {scanStatus?.tone && <Notice tone={scanStatus.tone} title={scanStatus.title}>{scanStatus.message}</Notice>}
 
     <DataTable<ProjectTodo, TodoQueryFilters>
@@ -449,7 +467,9 @@ export function ProjectTodosPage() {
 
     <TodoDetailDrawer
       todo={selectedTodo}
-      onClose={() => setSelectedTodo(null)}
+      selectedKey={selectedDedupeKey}
+      hasUnsavedChanges={hasUnsavedChanges}
+      onClose={() => { setSelectedKey(null); setDraftStatus("open"); setDraftNote(""); setDraftBase({ status: "open", note: "" }); }}
       ruleName={selectedTodo ? ruleDisplayName(selectedTodo.finding.rule_id, rulesById) : ""}
       draftStatus={draftStatus}
       onDraftStatusChange={setDraftStatus}
@@ -475,8 +495,8 @@ export function ProjectTodosPage() {
       onOpenChange={setRulesDrawerOpen}
       title={
         <>
-          <span>待办检测规则配置</span>
-          <InfoTooltip content="按软件板块管理检测规则。内置规则支持关闭但不可删除；可按需新建自定义规则。" label="待办检测规则配置说明" />
+          <span>待办规则配置</span>
+          <InfoTooltip content="内置规则自动检查；人工检查项仅用于跟踪，需人工核对，不会自动扫描或判定通过。" label="待办规则配置说明" />
         </>
       }
       width="wide"
@@ -495,7 +515,8 @@ export function ProjectTodosPage() {
       }
     >
       <div className="si-todo-rules-drawer">
-        <DrawerSection title="新建自定义规则" className="si-todo-rules-create">
+        <DrawerSection title="新建人工检查项" className="si-todo-rules-create">
+          <p>跟踪规则需人工核对，不会自动扫描或判定通过。</p>
           <div className="si-todo-rules-create-grid">
             <Input aria-label="规则名称" value={newRuleName} onChange={(event) => setNewRuleName(event.target.value)} placeholder="规则名称（例如：每周检查新品首图）" />
             <Select
@@ -540,7 +561,7 @@ export function ProjectTodosPage() {
                   </label>
                   <div className="si-todo-rule-meta">
                     <Chip tone={severityTones[rule.severity]}>{severityLabels[rule.severity]}</Chip>
-                    <Chip tone={rule.builtin ? "neutral" : "info"}>{rule.builtin ? "内置" : "自定义"}</Chip>
+                    <Chip tone={rule.builtin ? "neutral" : "info"}>{rule.builtin ? "内置" : "人工检查项"}</Chip>
                     {!rule.builtin && <Button size="small" variant="quiet" icon={<Trash2 size={14} />} aria-label={`删除规则 ${rule.name}`} onClick={() => removeCustomRule(rule.id)}>删除</Button>}
                   </div>
                 </li>)}

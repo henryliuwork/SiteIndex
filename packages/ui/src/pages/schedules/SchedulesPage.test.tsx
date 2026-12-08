@@ -67,6 +67,7 @@ async function renderSchedules(options: { failProjectList?: boolean; failSchedul
   });
   const verify = mockApi.schedule.verify;
   const verifySpy = verify ? vi.fn(verify) : undefined;
+  if (verifySpy && verify) verifySpy.mockImplementation(async (id, options) => ({ ...await verify(id, options), mode: "system_task", repairable: true }));
   if (verifySpy && options.failVerify) verifySpy.mockRejectedValue({ code: "UNKNOWN", message: "校验调用失败。" } satisfies SiteIndexError);
   if (verifySpy) mockApi.schedule.verify = verifySpy;
   const removeOrphan = mockApi.schedule.removeOrphan;
@@ -98,6 +99,41 @@ async function renderSchedules(options: { failProjectList?: boolean; failSchedul
 }
 
 describe("SchedulesPage", () => {
+  it.each(["resident", "system_task"] as const)("显示实际调度模式 %s", async (mode) => {
+    const { verifySpy } = await renderSchedules();
+    verifySpy!.mockResolvedValue({ state: "ok", mode, repairable: false });
+    const row = await screen.findByRole("row", { name: /Cedar Shop/ });
+    fireEvent.click(within(row).getByRole("button", { name: "校验" }));
+    expect(await within(row).findByText(mode === "resident" ? "驻留调度正常" : "系统任务已注册")).toBeTruthy();
+  });
+
+  it.each(["unregistered", "error", "path_mismatch"] as const)("%s 可修复时显示入口并在修复后重新校验", async (state) => {
+    const { verifySpy } = await renderSchedules();
+    let repaired = false;
+    verifySpy!.mockImplementation(async (_id, options) => {
+      if (options?.repair) { repaired = true; return { state: "ok", mode: "system_task", repaired: true }; }
+      return repaired ? { state: "ok", mode: "resident", repairable: false } : { state, mode: "system_task", repairable: true };
+    });
+    const row = await screen.findByRole("row", { name: /Cedar Shop/ });
+    fireEvent.click(within(row).getByRole("button", { name: "校验" }));
+    await screen.findByRole("button", { name: "修复" });
+    await waitFor(() => expect((screen.getByRole("button", { name: "修复" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "修复" }));
+    await waitFor(() => expect(verifySpy).toHaveBeenCalledTimes(3));
+    expect(await screen.findByText("驻留调度正常")).toBeTruthy();
+    expect(verifySpy).toHaveBeenNthCalledWith(2, "cedar", { repair: true });
+    expect(verifySpy).toHaveBeenNthCalledWith(3, "cedar");
+    expect(screen.queryByRole("button", { name: "修复" })).toBeNull();
+  });
+
+  it("旧桥接缺少 mode / repairable 不推断运行模式或允许修复", async () => {
+    const { verifySpy } = await renderSchedules();
+    verifySpy!.mockResolvedValue({ state: "ok" });
+    const row = await screen.findByRole("row", { name: /Cedar Shop/ });
+    fireEvent.click(within(row).getByRole("button", { name: "校验" }));
+    expect(await within(row).findByText("运行模式未确认")).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: "修复" })).toBeNull();
+  });
   it.each([
     ["项目", "Cedar Shop"], ["每日同步", "Maple Shop"], ["每周抓取", "Maple Shop"],
     ["系统计划任务", "Maple Shop"], ["最近一次运行", "Maple Shop"], ["下一次运行", "Maple Shop"],

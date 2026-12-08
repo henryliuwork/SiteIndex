@@ -3,9 +3,9 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import type { ColumnDef } from "@tanstack/react-table";
 import { useSearchParams } from "react-router-dom";
 import { SEO_RULE_LABELS } from "@siteindex/shared";
-import type { ListQuery, PageType, SeoPageTableFilters, SeoPageTableQuery, SeoPageTableRow, SeoSummary, Severity } from "@siteindex/shared";
+import type { PageType, SeoPageTableFilters, SeoPageTableQuery, SeoPageTableRow, SeoSummary, Severity } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../../api";
-import { ApiErrorNotice, Button, Chip, DataTable, FilterBar, InfoTooltip, SearchInput, SummaryLine, TableToolbar, formatDateTime, useToast } from "../../components";
+import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerFooter, DrawerSection, DrawerState, FilterBar, InfoTooltip, SearchInput, Select, SummaryLine, TableToolbar, formatDateTime, useToast } from "../../components";
 import { SeoFilterChip, SeoMultiFilter, SeoSingleFilter } from "./filters";
 import { searchTextFromSearchParams, seoRouteFiltersFromSearchParams, updateSeoSearchParams } from "./query-params";
 
@@ -35,7 +35,7 @@ export function seoPageTableColumns(rows: readonly Pick<SeoPageTableRow, "links_
     { id: "url", accessorKey: "url", header: "URL", meta: { width: 130, grow: 2, minWidth: 130, text: "single" }, enableHiding: false, cell: ({ row }) =>
       <code className="si-seo-url" title={row.original.url}>{path(row.original.url)}</code>, enableSorting: true },
     { id: "title", accessorKey: "title", header: "标题", meta: { width: 150, grow: 2, minWidth: 150, text: "single" }, enableHiding: false, cell: ({ row }) =>
-      <span className="si-seo-page-title">{row.original.title || "无 Title"}</span>, enableSorting: true },
+      <span className="si-seo-page-title">{row.original.unindexed ? <Chip tone="neutral">未抓取</Chip> : row.original.title || "无 Title"}</span>, enableSorting: true },
     { id: "page_type", accessorKey: "page_type", header: "类型", meta: { width: 80, grow: 0, minWidth: 80, text: "single" }, cell: ({ row }) => pageTypeLabels[row.original.page_type], enableSorting: true },
     { id: "google_indexed", accessorKey: "google_indexed", header: "收录", meta: { width: 88, grow: 0, minWidth: 88, text: "single" }, cell: ({ row }) =>
       <Chip tone={row.original.google_indexed === true ? "ok" : row.original.google_indexed === false ? "danger" : "neutral"}>{row.original.google_indexed === true ? "已收录" : row.original.google_indexed === false ? "未收录" : "未检查"}</Chip>, enableSorting: true },
@@ -49,22 +49,24 @@ export function seoPageTableColumns(rows: readonly Pick<SeoPageTableRow, "links_
   ];
 }
 
-function queryFromUrl(params: URLSearchParams): ListQuery<SeoPageTableFilters> {
+export function queryFromUrl(params: URLSearchParams): SeoPageTableQuery {
   const route = seoRouteFiltersFromSearchParams(params);
   const summary = params.get("summary");
-  return { page: 1, pageSize: 50, search: searchTextFromSearchParams(params) || undefined,
+  return { page: 1, pageSize: 50, scope: "filtered", search: searchTextFromSearchParams(params) || undefined,
     filters: { ...route.issues, ...route.pages,
       ...(summary && summaryFilters.has(summary) ? { summary: summary as NonNullable<SeoPageTableFilters["summary"]> } : {}) } };
 }
 
-export function SeoPageTable({ id, summary, onOpen, leading }: { id: string; summary?: SeoSummary; onOpen: (url: string) => void; leading?: React.ReactNode }) {
-  const [searchParams, setSearchParams] = useSearchParams();
+export function SeoPageTable({ id, summary, onOpen, leading, query, setQuery }: { id: string; summary?: SeoSummary; onOpen: (url: string, unindexed?: boolean) => void; leading?: React.ReactNode; query: SeoPageTableQuery; setQuery: React.Dispatch<React.SetStateAction<SeoPageTableQuery>> }) {
+  const [, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [query, setQuery] = useState<ListQuery<SeoPageTableFilters>>(() => queryFromUrl(searchParams));
   const [selectedPages, setSelectedPages] = useState<SeoPageTableRow[]>([]);
   const [updating, setUpdating] = useState(false);
-  useEffect(() => { setQuery((current) => ({ ...current, ...queryFromUrl(searchParams) })); }, [searchParams]);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [scope, setScope] = useState<"filtered" | "page_all">("filtered");
+  const targetQuery = useQuery({ queryKey: ["seo", "pageRows", id, query, "selection", scope],
+    queryFn: () => api.seo.listPageRows!(id, { ...query, scope, page: 1, pageSize: 0 }), enabled: confirmOpen });
   useEffect(() => { setSelectedPages([]); }, [query]);
   const pageRows = useQuery({ queryKey: ["seo", "pageRows", id, query], queryFn: () => api.seo.listPageRows!(id, query as SeoPageTableQuery), placeholderData: keepPreviousData });
   const visibleRows = pageRows.data?.rows ?? [];
@@ -101,7 +103,8 @@ export function SeoPageTable({ id, summary, onOpen, leading }: { id: string; sum
     write({ [urlKey]: value == null ? null : value });
   };
   const selectedRules = filters.rules ?? [];
-  const targets = selectedPages.flatMap((page) => page.open_issue_targets);
+  const targets = (targetQuery.data?.rows ?? []).filter((page) => selectedPageUrls.has(page.url)).flatMap((page) => page.open_issue_targets);
+  const selectedTargetCount = selectedPages.flatMap((page) => page.open_issue_targets).length;
   const pageSummary = pageRows.data?.summary;
   const summaryItems = pageSummary ? ([
     { id: "open", label: "待处理问题页", value: pageSummary.open_pages },
@@ -124,7 +127,6 @@ export function SeoPageTable({ id, summary, onOpen, leading }: { id: string; sum
   ];
   const markSelected = async () => {
     if (!api.seo.setIssueStatus || !targets.length || updating) return;
-    if (!window.confirm(`将所选 ${selectedPages.length} 个页面的 ${targets.length} 条待处理问题标记为已处理？\n影响范围：仅所选页面的待处理问题。`)) return;
     setUpdating(true);
     try {
       const result = await api.seo.setIssueStatus(id, { targets, status: "fixed" });
@@ -133,6 +135,7 @@ export function SeoPageTable({ id, summary, onOpen, leading }: { id: string; sum
       await queryClient.invalidateQueries({ queryKey: ["overview", id] });
       toast.success(`已更新 ${result.updated} 条`);
       setSelectedPages([]);
+      setConfirmOpen(false);
     } catch (cause) { toast.error(apiErrorMessage(cause, "批量处理 SEO 问题失败。")); }
     finally { setUpdating(false); }
   };
@@ -153,10 +156,10 @@ export function SeoPageTable({ id, summary, onOpen, leading }: { id: string; sum
         : <>
           {pageRows.isError && <ApiErrorNotice label="SEO 页面更新失败，仍显示上次结果。" error={pageRows.error} onRetry={() => void pageRows.refetch()} />}
           <DataTable tableId="seo.pageRows" rows={pageRows.isFetching ? [] : visibleRows} total={pageRows.data?.total ?? 0} columns={defs}
-          query={query} onQueryChange={setQuery} getRowId={(row) => row.url} onRowClick={(row) => onOpen(row.url)} height="fill" rowHeight={40}
+          query={query} onQueryChange={(next) => setQuery({ ...next, scope: "filtered" } as SeoPageTableQuery)} getRowId={(row) => row.url} onRowClick={(row) => onOpen(row.url, row.unindexed)} height="fill" rowHeight={40}
           emptyTitle={pageRows.isFetching ? "正在更新 SEO 页面…" : "没有匹配的页面"} emptyDescription={pageRows.isFetching ? "" : "调整筛选条件，或重新抓取 SEO 数据。"}
-          toolbar={selectedPages.length ? <div className="si-seo-selection-toolbar"><span>已选 {selectedPages.length} 页 · 待处理问题 {targets.length} 条</span>
-            <Button size="small" disabled={!targets.length || updating} onClick={() => void markSelected()}>{updating ? "处理中…" : "标记所选页面的待处理问题"}</Button>
+          toolbar={selectedPages.length ? <div className="si-seo-selection-toolbar"><span>已选 {selectedPages.length} 页 · 筛选命中问题 {selectedTargetCount} 条</span>
+            <Button size="small" disabled={updating} onClick={() => { setScope("filtered"); setConfirmOpen(true); }}>标记所选页面的待处理问题</Button>
           </div> : <TableToolbar className="si-seo-table-toolbar"
             left={<>
               <SearchInput value={query.search ?? ""} onSearch={(value) => { setQuery((current) => ({ ...current, page: 1, search: value || undefined })); write({ q: value || null }); }} label="搜索 SEO 页面" placeholder="搜索 URL、标题或问题" />
@@ -179,5 +182,13 @@ export function SeoPageTable({ id, summary, onOpen, leading }: { id: string; sum
             </>}
           />} />
         </>}
+    <Drawer open={confirmOpen} onOpenChange={setConfirmOpen} title="确认批量处理" footer={<DrawerFooter><Button onClick={() => setConfirmOpen(false)}>取消</Button><Button variant="primary" disabled={updating || targetQuery.isFetching || targetQuery.isError || !targets.length} onClick={() => void markSelected()}>确认处理 {targets.length} 条</Button></DrawerFooter>}>
+      <DrawerSection title="处理范围">
+        <Select ariaLabel="批量处理范围" value={scope} options={[{ value: "filtered", label: "仅当前筛选命中的待处理问题" }, { value: "page_all", label: "该页全部待处理问题" }]} onValueChange={(value) => setScope(value as typeof scope)} />
+        <DrawerState loading={targetQuery.isFetching} error={targetQuery.isError ? targetQuery.error : null} onRetry={() => void targetQuery.refetch()}>
+          <p>将所选 {selectedPages.length} 个页面的 {targets.length} 条待处理问题标记为已处理。</p>
+        </DrawerState>
+      </DrawerSection>
+    </Drawer>
   </>;
 }

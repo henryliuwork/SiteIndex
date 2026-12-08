@@ -42,8 +42,9 @@ async function renderTodos(configure?: (todos: NonNullable<SiteIndexApi["todos"]
     apiErrorMessage: (_error: unknown, fallback: string) => fallback,
     apiErrorDetails: (error: unknown) => error instanceof Error ? { message: error.message } : null,
   });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <ToastProvider>
         <MemoryRouter initialEntries={[initialPath]}>
           <Routes><Route path="/p/:id/todos" element={<ProjectTodosPage />} /></Routes>
@@ -51,10 +52,39 @@ async function renderTodos(configure?: (todos: NonNullable<SiteIndexApi["todos"]
       </ToastProvider>
     </QueryClientProvider>,
   );
-  return mockApi;
+  return Object.assign(mockApi, { testClient: client });
 }
 
 describe("ProjectTodosPage", () => {
+  it("详情从最新 key 派生，刷新保留草稿，关闭需要确认", async () => {
+    const api = await renderTodos();
+    fireEvent.click(await screen.findByText("页面标题需要复核"));
+    const note = await screen.findByRole("textbox", { name: "编辑待办备注" });
+    fireEvent.change(note, { target: { value: "未保存草稿" } });
+    const current = api.testClient.getQueryData<ProjectTodosResult>(["project-todos", "demo"])!;
+    api.testClient.setQueryData(["project-todos", "demo"], { ...current, items: current.items.map((item) => ({ ...item, finding: { ...item.finding, title: "刷新后的待办" } })) });
+    expect(await screen.findByRole("heading", { name: "刷新后的待办" })).toBeTruthy();
+    expect((note as HTMLTextAreaElement).value).toBe("未保存草稿");
+    fireEvent.click(screen.getByRole("button", { name: "关闭抽屉" }));
+    expect(await screen.findByRole("dialog", { name: "放弃未保存的修改？" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+    expect((note as HTMLTextAreaElement).value).toBe("未保存草稿");
+    api.testClient.setQueryData(["project-todos", "demo"], { ...current, items: [] });
+    expect(await screen.findByText("待办已不在最新结果中")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "刷新后的待办" })).toBeNull();
+  });
+
+  it("来源链接带对象定位，自定义规则明确为人工检查项", async () => {
+    await renderTodos();
+    fireEvent.click(await screen.findByText("页面标题需要复核"));
+    const drawer = await screen.findByRole("dialog");
+    const source = within(drawer).getByRole("link", { name: "SEO 页面" });
+    expect(source.getAttribute("href")).toBe("/p/demo/seo?q=https%3A%2F%2Fdemo-store.example.test%2Fproducts%2Fdemo-item-001");
+    fireEvent.click(screen.getByRole("button", { name: "关闭抽屉" }));
+    fireEvent.click(screen.getByRole("button", { name: "规则配置" }));
+    expect(await screen.findByRole("heading", { name: "新建人工检查项" })).toBeTruthy();
+    expect(screen.getByText("跟踪规则需人工核对，不会自动扫描或判定通过。")).toBeTruthy();
+  });
   it("待办标题排序后应重排数据行，而不是只更新表头箭头", async () => {
     await renderTodos((todos) => {
       const originalList = todos.list.bind(todos);

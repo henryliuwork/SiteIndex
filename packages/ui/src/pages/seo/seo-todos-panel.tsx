@@ -5,6 +5,7 @@ import type { ListQuery, ProjectTodo, Severity, TodoManualState, TodoManualStatu
 import { SEO_RULE_LABELS } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../../api";
 import { ApiErrorNotice, Button, Chip, DataTable, EmptyState, FilterBar, Notice, SearchInput, Select, TableToolbar, formatDateTime, useToast } from "../../components";
+import { sortRows } from "../../components/utils";
 import { TodoDetailDrawer } from "../project-todos/todo-detail-drawer";
 
 type SeoTodoFilters = { status?: "active" | TodoManualStatus };
@@ -52,7 +53,17 @@ export function SeoTodosPanel({ id }: { id: string }) {
   }, [seoItems, query]);
 
   const pageStart = (query.page - 1) * query.pageSize;
-  const rows = useMemo(() => filtered.slice(pageStart, pageStart + query.pageSize), [filtered, pageStart, query.pageSize]);
+  const sorted = useMemo(() => sortRows(filtered, query.sort, (item, field) => {
+    switch (field) {
+      case "finding": return item.finding.title;
+      case "rule": return seoRuleName(item.finding.rule_id);
+      case "status": return item.state.status;
+      case "severity": return item.finding.severity;
+      case "last_seen": return item.finding.last_seen_at;
+      default: return undefined;
+    }
+  }), [filtered, query.sort]);
+  const rows = query.pageSize === 0 ? sorted : sorted.slice(pageStart, pageStart + query.pageSize);
   const selectedTodo = useMemo(() => seoItems.find((item) => item.finding.dedupe_key === selectedKey) ?? null, [seoItems, selectedKey]);
 
   const updateMutation = useMutation({
@@ -158,6 +169,7 @@ export function SeoTodosPanel({ id }: { id: string }) {
     />
     <TodoDetailDrawer
       todo={selectedTodo}
+      selectedKey={selectedKey}
       onClose={() => setSelectedKey(null)}
       ruleName={selectedTodo ? seoRuleName(selectedTodo.finding.rule_id) : ""}
       draftStatus={draftStatus}

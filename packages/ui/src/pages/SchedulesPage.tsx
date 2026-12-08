@@ -2,19 +2,13 @@ import { useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
-import type { ListQuery, ProjectSummary, RunLog, ScheduleState, SystemTaskRow } from "@siteindex/shared";
+import type { ListQuery, ProjectSummary, RunLog, ScheduleState, ScheduleVerification, SystemTaskRow } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Card, Chip, DataTable, EmptyState, formatDateTime, Notice, PageFrame, PageHeader, Select, TableSection, useToast } from "../components";
 import { sortRows } from "../components/utils";
 import type { ColumnDef } from "@tanstack/react-table";
 import "./schedules/page.css";
-
-type ScheduleVerification = {
-  state: "ok" | "unregistered" | "path_mismatch" | "orphaned" | "error";
-  message?: string;
-  repaired?: boolean;
-};
 
 type ScheduleProjectRow = {
   project: ProjectSummary;
@@ -70,7 +64,7 @@ function ScheduleStatusCell({ registered, verification }: {
   const result = verification?.result ?? null;
   const error = verification?.error ?? "";
   const state = result?.state ?? (registered ? "ok" : "unregistered");
-  const status = state === "ok" ? { label: "已注册", tone: "ok" as const }
+  const status = state === "ok" ? { label: result?.mode === "resident" ? "驻留调度正常" : result?.mode === "system_task" ? "系统任务已注册" : "运行模式未确认", tone: result?.mode ? "ok" as const : "neutral" as const }
     : state === "unregistered" ? { label: "未注册", tone: "warn" as const }
       : state === "path_mismatch" ? { label: "路径不一致", tone: "warn" as const }
         : state === "orphaned" ? { label: "路径不存在", tone: "warn" as const }
@@ -229,13 +223,14 @@ export function SchedulesPage() {
       [projectId]: { ...current[projectId], result: current[projectId]?.result ?? null, checking: true, error: "" },
     }));
     try {
-      const result = await verify(projectId, repair ? { repair: true } : undefined);
+      const repaired = await verify(projectId, repair ? { repair: true } : undefined);
+      const result = repair ? await verify(projectId) : repaired;
       setVerificationByProject((current) => ({
         ...current,
         [projectId]: { result, checking: false, error: "" },
       }));
-      if (repair && result.state === "ok") {
-        await queryClient.invalidateQueries({ queryKey: ["schedule", projectId] });
+      if (repair) {
+        await queryClient.invalidateQueries({ queryKey: ["schedule"] });
       }
       if (result.state === "ok") toast.success(repair ? "系统计划任务已修复。" : "计划任务校验通过。");
       else toast.info(result.message ?? (repair ? "计划任务修复未完成。" : "计划任务校验发现路径或注册状态不一致。"));
@@ -295,7 +290,7 @@ export function SchedulesPage() {
       const canVerify = typeof api.schedule.verify === "function";
       return <div className="si-schedule-row-actions">
         {canVerify && <Button size="small" disabled={checking} onClick={(event) => { event.stopPropagation(); void runVerification(project.id); }}>{checking ? "校验中…" : "校验"}</Button>}
-        {canVerify && verification?.result?.state === "path_mismatch" && <Button size="small" variant="primary" disabled={checking} onClick={(event) => { event.stopPropagation(); void runVerification(project.id, true); }}>{checking ? "修复中…" : "修复"}</Button>}
+        {canVerify && verification?.result?.repairable === true && ["unregistered", "error", "path_mismatch"].includes(verification.result.state) && <Button size="small" variant="primary" disabled={checking} onClick={(event) => { event.stopPropagation(); void runVerification(project.id, true); }}>{checking ? "修复中…" : "修复"}</Button>}
         <Link className="si-button si-button-small" to={`/p/${project.id}/runs`}>去配置</Link>
       </div>;
     } },
