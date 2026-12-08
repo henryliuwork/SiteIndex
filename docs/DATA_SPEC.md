@@ -226,7 +226,7 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 | `thin_content` | low | 博客 < 300 词、分类页介绍 < 50 词 |
 | `orphan` | low | 站内无入链 |
 
-`seo.ignore_rules` 命中的标为 `ignored`；上次存在本次不存在的标为 `fixed`（保留 30 天后删除）。
+`seo.ignore_rules` 命中的标为 `ignored`；上次存在、本次实际成功检查且确认对应问题已消失的标为 `fixed`（保留 30 天后删除）。**weekly 部分抓取保护（v0.10.5）**：受数量上限、截断、取消或抓取失败影响时，只能关闭本次实际成功检查 URL 的旧问题；未检查或检查失败 URL 的旧记录及状态必须保留，不能因其未出现在本次结果中就推断问题已解决。跨页面规则所需范围不完整时，不得推断旧问题消失。
 
 ### 5.9 `seo/links.jsonl`（★from+to+anchor · 每周）
 `from`★ `to`★ `anchor`★ `to_type`✓(`product`/`collection`/`blog`/`page`) `nofollow`；只记正文区域（排除 header/nav/footer/aside）
@@ -241,7 +241,7 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 `sku,image_role,image_url,alt_text,source,width,height,updated_at`
 - **手动首图** = `image_role=main` 的行；EDM 页"手动输入的首图 URL"读写这里
 - `source`：`mailchimp`（域名含 mcusercontent.com / mailchimp）、`cdn` 或 `wordpress`
-- 兼容旧版 8 列表头；可选的 `media_id`、`source_hash` 只追加在表尾。读取旧台账时不改写文件；首次写入时才把表头扩展为 `sku,image_role,image_url,alt_text,source,width,height,updated_at,media_id,source_hash`，保留所有旧列值，新列对旧行留空。
+- **V1/V2 校验兼容（v0.10.5）**：读取与文件校验必须同时接受上述 8 列 V1 精确表头，以及末尾追加 `media_id,source_hash` 的 10 列 V2 精确表头（`skuMediaV2`）；合法 V2 不得被报为表头错误或引导从归档恢复旧表。读取旧台账时不改写文件；首次写入时才把表头扩展为 `sku,image_role,image_url,alt_text,source,width,height,updated_at,media_id,source_hash`，保留所有旧列值，新列对旧行留空。
 - `media_id` 为 WordPress 媒体 ID；`source_hash` 为原始图片内容指纹，用于同 SKU、同源图的重试去重。凭据不得写入此台账。
 - **V2 字段保护（v0.10.4）**：任何写入入口（包括手动保存首图、media Job、台账 upsert/删除重写及整理）必须输出上述 10 列 V2 表头；不得退回旧 8 列。修改一行不得丢弃其他行的 `media_id`、`source_hash` 或其他已有字段；目标行未修改的字段也须保留，只有显式替换原图使旧媒体关联失效时才可按操作语义更新其 ID/指纹。未知表头报错并保留原文件，不得靠丢列完成写入。父键图片与子 SKU 图片独立，覆盖范围遵循 §3.3 A2。
 
