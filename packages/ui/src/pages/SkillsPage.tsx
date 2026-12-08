@@ -85,7 +85,7 @@ export function SkillsPage() {
     setBusyTarget(target.target_id);
     try {
       await api.skills.install(activeName, target.target_id);
-      await queryClient.invalidateQueries({ queryKey: ["skills", "targets", activeName] });
+      await queryClient.invalidateQueries({ queryKey: ["skills"] });
       toast.success(`${target.name} 已更新`);
     } catch (error) {
       toast.error("安装失败：" + apiErrorMessage(error, "请稍后重试"));

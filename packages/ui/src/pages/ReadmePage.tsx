@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import type { ReadmeData } from "@siteindex/shared";
 import { PATHS } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
+import { useUnsavedChanges } from "../components/use-unsaved-changes";
+import { useReadmeRefresh } from "./readme/use-readme-refresh";
 import { projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Card, formatDateTime, InfoTooltip, Notice, PageFrame, ProjectHeader, ProjectTabPanel, useToast } from "../components";
 const blockTitles: Record<string, string> = {
@@ -71,28 +73,33 @@ export function ReadmeEditorPanel({ projectId, projectPath, embedded = false }: 
   const toast = useToast();
   const [draft, setDraft] = useState<ReadmeData["user_blocks"]>({ overview: "", focus: "", rules: "" });
   const [saving, setSaving] = useState(false);
-  const [activeRunId, setActiveRunId] = useState<string | null>(null);
-  const [runMessage, setRunMessage] = useState("");
+  const baseline = useRef<ReadmeData | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const [saveError, setSaveError] = useState("");
+  const { refreshing, refresh } = useReadmeRefresh(projectId, projectPath);
+  const keys = Object.keys(userBlockTitles) as (keyof ReadmeData["user_blocks"])[];
+  const dirty = keys.some((key) => baseline.current && draft[key] !== baseline.current.user_blocks[key]);
+  useUnsavedChanges(dirty);
   const readmeQuery = useQuery({ queryKey: ["readme", projectId], queryFn: () => api.readme.get(projectId) });
   const data = readmeQuery.data;
 
   useEffect(() => {
-    if (data) setDraft(data.user_blocks);
-  }, [data, projectId]);
+    baseline.current = null;
+    setSaveError("");
+  }, [projectId]);
   useEffect(() => {
-    if (!activeRunId) return;
-    const unsubscribeProgress = api.jobs.onProgress((progress) => {
-      if (progress.runId === activeRunId) setRunMessage(progress.message);
-    });
-    const unsubscribeFinished = api.jobs.onFinished((result) => {
-      if (result.runId !== activeRunId) return;
-      setActiveRunId(null);
-      setRunMessage("");
-      result.status === "ok" ? toast.success("README 自动区块已刷新。") : toast.error(result.summary);
-      void queryClient.invalidateQueries({ queryKey: ["readme", projectId] });
-    });
-    return () => { unsubscribeProgress(); unsubscribeFinished(); };
-  }, [activeRunId, projectId, queryClient, toast]);
+    if (!data) return;
+    const previous = baseline.current;
+    const current = draftRef.current;
+    const dirtyKeys = keys.filter((key) => previous && current[key] !== previous.user_blocks[key]);
+    setDraft({ ...data.user_blocks, ...Object.fromEntries(dirtyKeys.map((key) => [key, current[key]])) });
+    // 存在草稿时保留旧 revision，让 Core 检测外部并发修改。
+    baseline.current = dirtyKeys.length && previous ? {
+      ...data, revision: previous.revision,
+      user_blocks: { ...data.user_blocks, ...Object.fromEntries(dirtyKeys.map((key) => [key, previous.user_blocks[key]])) },
+    } : data;
+  }, [data, projectId]);
 
   const onOpen = async () => {
     try { await api.shell.openPath(projectPath.replace(/[\\/]+$/, "") + "/" + PATHS.readme); toast.success("已在编辑器中打开 README.md。"); }
@@ -105,22 +112,36 @@ export function ReadmeEditorPanel({ projectId, projectPath, embedded = false }: 
       toast.success("project-readme 指令已复制。");
     } catch (cause) { toast.error(apiErrorMessage(cause, "复制 project-readme 指令失败。")); }
   };
-  const onRefresh = async () => {
+  const reload = async () => {
+    if (dirty && !window.confirm("重新载入将放弃未保存的 README 修改，继续吗？")) return;
     try {
-      setRunMessage("正在启动 README 刷新…");
-      const run = await api.readme.refresh(projectId);
-      setActiveRunId(run.runId);
-      toast.info("README 刷新已启动。");
-    } catch (cause) { setRunMessage(""); toast.error(apiErrorMessage(cause, "启动 README 刷新失败。")); }
+      const result = await readmeQuery.refetch({ throwOnError: true });
+      if (result.data) { baseline.current = result.data; setDraft(result.data.user_blocks); setSaveError(""); toast.success("README 已重新载入。"); }
+    } catch (cause) { toast.error(apiErrorMessage(cause, "重新载入 README 失败，草稿已保留。")); }
   };
   const onSave = async () => {
+    const original = baseline.current;
+    if (saving || !original) return;
+    const submitted = { ...draft };
+    const dirtyPaths = keys.filter((key) => submitted[key] !== original.user_blocks[key] || original.missing_user_blocks?.includes(key));
+    if (!dirtyPaths.length) return;
     setSaving(true);
     try {
-      await api.readme.saveUserBlocks(projectId, draft);
-      await queryClient.invalidateQueries({ queryKey: ["readme", projectId] });
+      if (!original.revision) throw new Error("README 缺少版本信息，请重新载入后保存。");
+      await api.readme.saveUserBlocks(projectId, submitted, {
+        revision: original.revision, dirty_paths: dirtyPaths,
+        clear: dirtyPaths.filter((key) => submitted[key] === ""),
+      });
+      const latest = await api.readme.get(projectId);
+      baseline.current = latest;
+      setDraft((current) => ({ ...latest.user_blocks, ...Object.fromEntries(keys.filter((key) => current[key] !== submitted[key]).map((key) => [key, current[key]])) }));
+      queryClient.setQueryData(["readme", projectId], latest);
+      setSaveError("");
       toast.success("README 用户区块已保存到项目 README.md。");
-    } catch (cause) { toast.error(apiErrorMessage(cause, "保存用户区块失败。")); }
-    finally { setSaving(false); }
+    } catch (cause) {
+      const reason = apiErrorMessage(cause, cause instanceof Error ? cause.message : "保存用户区块失败。");
+      setSaveError(reason); toast.error(reason);
+    } finally { setSaving(false); }
   };
 
   return <div className="si-readme-panel" id={embedded ? "readme" : undefined}>
@@ -129,12 +150,12 @@ export function ReadmeEditorPanel({ projectId, projectPath, embedded = false }: 
       <div className="si-config-feed-actions">
         <Button size="small" onClick={() => void onOpen()}>在编辑器中打开</Button>
         <Button size="small" onClick={() => void onCopy()}>复制指令</Button>
-        <Button size="small" disabled={Boolean(activeRunId)} onClick={() => void onRefresh()}>{activeRunId ? "刷新中…" : "刷新自动区块"}</Button>
+        <Button size="small" disabled={refreshing} onClick={() => void refresh()}>{refreshing ? "刷新中…" : "刷新自动区块"}</Button>
       </div>
     </div>}
-    {runMessage && <Notice tone="info">{runMessage}</Notice>}
+    {saveError && <Notice tone="warn" title="README 保存失败，草稿已保留" action={<Button onClick={() => void reload()}>重新载入</Button>}>{saveError}</Notice>}
     {readmeQuery.isLoading ? <div className="si-page-loading" role="status">正在加载 README…</div> : readmeQuery.isError || !data ? <ApiErrorNotice label="README 内容加载失败。" error={readmeQuery.error} onRetry={() => void readmeQuery.refetch()} /> : <div className="si-readme-layout">
-      <UserBlocksCard blocks={draft} missingBlocks={data.missing_user_blocks} onChange={(key, value) => setDraft((current) => ({ ...current, [key]: value }))} onReset={() => setDraft(data.user_blocks)} onSave={() => void onSave()} saving={saving} />
+      <UserBlocksCard blocks={draft} missingBlocks={data.missing_user_blocks} onChange={(key, value) => setDraft((current) => ({ ...current, [key]: value }))} onReset={() => { if (!dirty || window.confirm("放弃未保存的 README 修改？")) { baseline.current = data; setDraft(data.user_blocks); setSaveError(""); } }} onSave={() => void onSave()} saving={saving} />
       <AutoBlocksCard data={data} />
     </div>}
   </div>;
@@ -142,22 +163,10 @@ export function ReadmeEditorPanel({ projectId, projectPath, embedded = false }: 
 
 export function ReadmePage() {
   const { id = "demo" } = useParams();
-  const queryClient = useQueryClient();
   const toast = useToast();
-  const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const projectQuery = useQuery({ queryKey: projectQueryKeys.detail(id), queryFn: () => api.projects.get(id) });
   const project = projectQuery.data?.summary;
-
-  useEffect(() => {
-    if (!activeRunId) return;
-    const unsubscribeFinished = api.jobs.onFinished((result) => {
-      if (result.runId !== activeRunId) return;
-      setActiveRunId(null);
-      result.status === "ok" ? toast.success("README 自动区块已刷新。") : toast.error(result.summary);
-      void queryClient.invalidateQueries({ queryKey: ["readme", id] });
-    });
-    return () => { unsubscribeFinished(); };
-  }, [activeRunId, id, queryClient, toast]);
+  const { refreshing, refresh } = useReadmeRefresh(id, project?.path ?? "");
 
   const onOpen = async () => {
     if (!project) return;
@@ -171,19 +180,11 @@ export function ReadmePage() {
       toast.success("project-readme 指令已复制。");
     } catch (cause) { toast.error(apiErrorMessage(cause, "复制 project-readme 指令失败。")); }
   };
-  const onRefresh = async () => {
-    try {
-      const run = await api.readme.refresh(id);
-      setActiveRunId(run.runId);
-      toast.info("README 刷新已启动。");
-    } catch (cause) { toast.error(apiErrorMessage(cause, "启动 README 刷新失败。")); }
-  };
-
   const stateHeader = <div className="si-project-header si-project-header-single">README</div>;
   if (projectQuery.isLoading) return <PageFrame kind="project" scroll="content" header={stateHeader}><div className="si-page-loading" role="status">正在加载项目信息…</div></PageFrame>;
   if (projectQuery.isError || !project) return <PageFrame kind="project" scroll="content" header={stateHeader}><ApiErrorNotice page label="项目 README 页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} /></PageFrame>;
 
-  return <PageFrame kind="project" scroll="content" header={<ProjectHeader project={project} activeTab="settings" hasTabPanel actions={<><Button onClick={() => void onOpen()}>在编辑器中打开</Button><Button onClick={() => void onCopy()}>复制 project-readme 指令</Button><Button variant="primary" disabled={Boolean(activeRunId)} onClick={() => void onRefresh()}>{activeRunId ? "刷新中…" : "刷新 README"}</Button></>} />}><div className="si-page si-readme-page">
+  return <PageFrame kind="project" scroll="content" header={<ProjectHeader project={project} activeTab="settings" hasTabPanel actions={<><Button onClick={() => void onOpen()}>在编辑器中打开</Button><Button onClick={() => void onCopy()}>复制 project-readme 指令</Button><Button variant="primary" disabled={refreshing} onClick={() => void refresh()}>{refreshing ? "刷新中…" : "刷新 README"}</Button></>} />}><div className="si-page si-readme-page">
     <ProjectTabPanel projectId={project.id} tab="settings">
       <ReadmeEditorPanel projectId={project.id} projectPath={project.path} />
     </ProjectTabPanel>

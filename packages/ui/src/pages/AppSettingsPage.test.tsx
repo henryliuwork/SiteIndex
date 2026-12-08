@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import type { AppSettings, AppSettingsSnapshot } from "@siteindex/shared";
@@ -81,6 +81,59 @@ async function renderSettings(options: { settings?: AppSettings; wordpress?: boo
 }
 
 describe("AppSettingsPage background options", () => {
+  it("queues blur saves, merges repeated fields, and preserves input newer than the old response", async () => {
+    const { mockApi, save } = await renderSettings();
+    const original = save.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    save.mockImplementationOnce(async (...args) => { await gate; return original(...args); });
+    const device = await screen.findByLabelText("本机设备名") as HTMLInputElement;
+    const cache = screen.getByLabelText("本机缓存目录") as HTMLInputElement;
+    fireEvent.change(device, { target: { value: "First" } }); fireEvent.blur(device);
+    fireEvent.change(cache, { target: { value: "C:/NewCache" } }); fireEvent.blur(cache);
+    fireEvent.change(device, { target: { value: "Second" } }); fireEvent.blur(device);
+    fireEvent.change(device, { target: { value: "Still typing" } });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("保存中…")).toBeTruthy();
+    await act(async () => { release(); });
+    await waitFor(async () => expect(await mockApi.settings.get()).toMatchObject({ device_name: "Second", cache_dir: "C:/NewCache" }));
+    expect(device.value).toBe("Still typing");
+    expect(screen.getByText("未保存")).toBeTruthy();
+    expect(save.mock.calls[1]).toEqual([{ device_name: "Second", cache_dir: "C:/NewCache" }, { revision: "2", dirty_paths: ["cache_dir", "device_name"], clear: [] }]);
+    fireEvent.blur(device);
+    await waitFor(async () => expect((await mockApi.settings.get()).device_name).toBe("Still typing"));
+  });
+
+  it("keeps a queued revert to the original value and retries failures without losing the draft", async () => {
+    const { mockApi, save } = await renderSettings();
+    const original = save.getMockImplementation()!;
+    const device = await screen.findByLabelText("本机设备名") as HTMLInputElement;
+    const before = device.value;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    save.mockImplementationOnce(async (...args) => { await gate; return original(...args); });
+    fireEvent.change(device, { target: { value: "Temporary" } }); fireEvent.blur(device);
+    fireEvent.change(device, { target: { value: before } }); fireEvent.blur(device);
+    await act(async () => { release(); });
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    await waitFor(async () => expect((await mockApi.settings.get()).device_name).toBe(before));
+    expect(device.value).toBe(before);
+    save.mockRejectedValueOnce(new Error("disk busy"));
+    fireEvent.change(device, { target: { value: "Retry draft" } }); fireEvent.blur(device);
+    fireEvent.click(await screen.findByRole("button", { name: "重试保存" }));
+    await waitFor(async () => expect((await mockApi.settings.get()).device_name).toBe("Retry draft"));
+  });
+
+  it("invalidates Skill lists, details and targets after saving the Codex directory", async () => {
+    const { queryClient } = await renderSettings();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    fireEvent.click(await screen.findByRole("tab", { name: "Agent 平台" }));
+    const codex = await screen.findByLabelText(/Codex Skill 目录/);
+    fireEvent.change(codex, { target: { value: "C:/CustomCodex/skills" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["skills"] }));
+  });
+
   it("exposes stable selectors for WordPress password fields and hides the removed notifications tab", async () => {
     const bridge = createCredentialBridge();
     await renderSettings({ wordpress: true, bridge });

@@ -1,16 +1,100 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import type { JobResult } from "@siteindex/shared";
 import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
-import { ReadmePage } from "./ReadmePage";
+import { ReadmeEditorPanel, ReadmePage } from "./ReadmePage";
 import { ToastProvider } from "../components/overlays";
 
 afterEach(() => {
   cleanup();
   resetTestApiOverrides();
+  vi.restoreAllMocks();
+});
+
+describe("README concurrency and formal refresh", () => {
+  async function setup(embedded = false) {
+    const mock = createMockApi();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    setTestApiOverrides({ api: mock, apiErrorMessage: (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback });
+    render(<QueryClientProvider client={client}><ToastProvider><MemoryRouter initialEntries={["/p/demo/readme"]}>
+      <Link to="/other">离开</Link><Routes><Route path="/p/:id/readme" element={embedded ? <><nav><button aria-controls="other-section">其他分组</button></nav><ReadmeEditorPanel projectId="demo" projectPath="C:/demo" embedded /></> : <ReadmePage />} /><Route path="/other" element={<p>其他页面</p>} /></Routes>
+    </MemoryRouter></ToastProvider></QueryClientProvider>);
+    await screen.findByLabelText("项目概况");
+    return { mock, client };
+  }
+
+  it("retains dirty blocks during external refresh, detects conflict, and requires explicit reload", async () => {
+    const { mock, client } = await setup();
+    const save = vi.spyOn(mock.readme, "saveUserBlocks");
+    fireEvent.change(screen.getByLabelText("项目概况"), { target: { value: "我的草稿" } });
+    const remote = await mock.readme.get("demo");
+    await mock.readme.saveUserBlocks("demo", { ...remote.user_blocks, focus: "Agent 新重点" });
+    await act(async () => { await client.invalidateQueries({ queryKey: ["readme", "demo"] }); });
+    expect((screen.getByLabelText("项目概况") as HTMLTextAreaElement).value).toBe("我的草稿");
+    await waitFor(() => expect((screen.getByLabelText("当前重点") as HTMLTextAreaElement).value).toBe("Agent 新重点"));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await screen.findByText("README 保存失败，草稿已保留");
+    expect(save).toHaveBeenLastCalledWith("demo", expect.anything(), { revision: remote.revision, dirty_paths: ["overview"], clear: [] });
+    expect((screen.getByLabelText("项目概况") as HTMLTextAreaElement).value).toBe("我的草稿");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.click(screen.getByRole("button", { name: "重新载入" }));
+    expect(confirm).toHaveBeenCalled();
+    expect((screen.getByLabelText("项目概况") as HTMLTextAreaElement).value).toBe("我的草稿");
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "重新载入" }));
+    await waitFor(() => expect(screen.queryByText("README 保存失败，草稿已保留")).toBeNull());
+  });
+
+  it("sends only dirty blocks and explicit clears, then uses the readback revision", async () => {
+    const { mock } = await setup();
+    const save = vi.spyOn(mock.readme, "saveUserBlocks");
+    fireEvent.change(screen.getByLabelText("当前重点"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0]?.[2]).toEqual({ revision: "0", dirty_paths: ["focus"], clear: ["focus"] });
+    await waitFor(() => expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText("工作规则与偏好"), { target: { value: "新规则" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1]?.[2]).toEqual({ revision: "1", dirty_paths: ["rules"], clear: [] });
+    await waitFor(() => expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it("protects route changes, embedded section switches and window close", async () => {
+    await setup(true);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.change(screen.getByLabelText("项目概况"), { target: { value: "未保存" } });
+    fireEvent.click(screen.getByRole("button", { name: "其他分组" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    fireEvent.click(screen.getByRole("link", { name: "离开" }));
+    expect(screen.queryByText("其他页面")).toBeNull();
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("link", { name: "离开" }));
+    expect(await screen.findByText("其他页面")).toBeTruthy();
+  });
+
+  it.each([false, true])("uses formal jobs and catches completion before run resolves (embedded=%s)", async (embedded) => {
+    const { mock } = await setup(embedded);
+    let finish: (result: JobResult) => void = () => undefined;
+    vi.spyOn(mock.jobs, "onFinished").mockImplementation((cb) => { finish = cb; return () => undefined; });
+    const run = vi.spyOn(mock.jobs, "run").mockImplementation(async () => {
+      finish({ runId: "fast-readme", job: "readme", status: "ok", exitCode: 0, summary: "完成" });
+      return { runId: "fast-readme" };
+    });
+    const legacy = vi.spyOn(mock.readme, "refresh");
+    const button = screen.getByRole("button", { name: embedded ? "刷新自动区块" : "刷新 README" });
+    fireEvent.click(button);
+    await waitFor(() => expect(run).toHaveBeenCalledWith({ projectPath: embedded ? "C:/demo" : expect.any(String), job: "readme" }));
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    expect(legacy).not.toHaveBeenCalled();
+  });
 });
 
 describe("ReadmePage missing user sections", () => {

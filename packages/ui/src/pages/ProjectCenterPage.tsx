@@ -527,7 +527,9 @@ export function ProjectCenterPage() {
   const workspaceCapabilities = getWorkspaceCapabilities(api, isMockApi);
   const projectsQuery = useQuery({ queryKey: projectQueryKeys.list, queryFn: () => api.projects.list() });
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: () => api.settings.get() });
-  const projects = projectsQuery.data ?? [];
+  const registered = projectsQuery.data ?? [];
+  const projects = registered.filter((project) => !project.load_error);
+  const failedProjects = registered.filter((project) => project.load_error);
   const primary = projects[0];
   const scheduleQuery = useQuery({ queryKey: ["schedule", primary?.id], queryFn: () => api.schedule.get(primary!.id), enabled: Boolean(primary) });
   const projectIdsKey = projects.map((project) => project.id).join(",");
@@ -678,7 +680,8 @@ export function ProjectCenterPage() {
       {workspaceCapabilities.explainEmptyWorkspaceUnavailable && <Notice tone="info" title="Agent 工作区暂不可用">桌面端尚未接入空工作区创建和目录检查操作；现有项目添加与普通新建流程仍可使用。</Notice>}
       {settingsQuery.isError && <ApiErrorNotice className="si-center-query-error" label="项目根目录读取失败。" error={settingsQuery.error} onRetry={() => void settingsQuery.refetch()} />}
       {projectsQuery.isLoading ? <div className="si-page-loading" role="status">正在加载项目…</div> : projectsQuery.isError ? <ApiErrorNotice page label="项目列表加载失败。" error={projectsQuery.error} onRetry={() => void projectsQuery.refetch()} /> : <>
-        <div className="si-center-kpis">
+        {failedProjects.map((project) => <Notice key={project.id} tone="warn" title={project.name + "：项目加载失败"} action={api.projects.remove && <Button onClick={() => setProjectToRemove(project)}>移除登记</Button>}>{project.path}：{project.load_error}</Notice>)}
+      <div className="si-center-kpis">
           {metrics.slice(0, 3).map((metric) => metric.key === "attention"
             ? <KpiCard key={metric.key} metric={metric} onClick={() => setAttentionExpanded((expanded) => !expanded)} ariaExpanded={attentionExpanded} ariaControls="si-center-attention-panel" />
             : <KpiCard key={metric.key} metric={metric} />)}

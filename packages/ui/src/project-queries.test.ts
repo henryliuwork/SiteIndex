@@ -1,6 +1,6 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import type { JobProgress, JobResult, ProjectId, SiteIndexApi } from "@siteindex/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { projectQueryKeys, subscribeToProjectChanges, subscribeToProjectJobCompletion } from "./project-queries";
 
 function queryClientWithProjectSummaries() {
@@ -65,6 +65,8 @@ describe("project summary query invalidation", () => {
       ["edm", "images", "riverstone", { page: 1 }], ["seo", "pageRows", "riverstone", { page: 1 }],
       ["content", "blogs", "riverstone", { page: 1 }], ["products", "changes", "riverstone", "SKU-1"],
       ["edm", "scenario", "candidates", "riverstone"],
+      ["inventory", "skuTimeline", "riverstone", "SKU-1"], ["projects", "riverstone", "seo", "issues"],
+      ["runs", "center-recent", "riverstone"],
     ];
     const otherKeys = keys.map((key) => key.map((value) => value === "riverstone" ? "kingsyard" : value));
     for (const key of [...keys, ...otherKeys]) queryClient.setQueryData(key, { rows: [] });
@@ -86,7 +88,7 @@ describe("project summary query invalidation", () => {
     queryClient.clear();
   });
 
-  it("keeps other projects' data intact when a finished run has no progress identity", () => {
+  it("refreshes known projects when a finished run has no progress identity", () => {
     const queryClient = queryClientWithProjectSummaries();
     const dataKey = ["content", "blogs", "riverstone"];
     queryClient.setQueryData(dataKey, { rows: [] });
@@ -96,9 +98,43 @@ describe("project summary query invalidation", () => {
       onFinished: (callback) => { finishJob = callback; return () => undefined; },
     }, queryClient);
     finishJob?.({ runId: "unknown", job: "weekly", status: "failed", exitCode: 1, summary: "未运行" });
-    expect(queryClient.getQueryState(dataKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(dataKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(projectQueryKeys.list)?.isInvalidated).toBe(true);
     unsubscribe();
     queryClient.clear();
+  });
+
+  it("refreshes all business roots only for the changed project and stops scan write echoes", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    const client = queryClientWithProjectSummaries();
+    const keys = ["overview", "design", "readme", "agent-activity", "project-todos", "project-todo-history", "job-history", "products"];
+    for (const root of keys) {
+      client.setQueryData([root, "riverstone"], {});
+      client.setQueryData([root, "kingsyard"], {});
+    }
+    let changed: (id: string) => void = () => undefined;
+    const stop = subscribeToProjectChanges({ onChanged: (cb) => { changed = cb; return () => undefined; } }, client);
+    let scans = 0;
+    const observer = new QueryObserver(client, {
+      queryKey: ["project-todos", "riverstone"], staleTime: Infinity,
+      queryFn: async () => { scans++; changed("riverstone"); return {}; },
+    });
+    const stopObserver = observer.subscribe(() => undefined);
+    changed("riverstone");
+    changed("riverstone");
+    for (const root of keys.filter((root) => root !== "project-todos")) expect(client.getQueryState([root, "riverstone"])?.isInvalidated).toBe(true);
+    for (const root of keys) expect(client.getQueryState([root, "kingsyard"])?.isInvalidated).toBe(false);
+    await vi.waitFor(() => {
+      expect(scans).toBe(1);
+      expect(observer.getCurrentResult().fetchStatus).toBe("idle");
+    });
+    await Promise.resolve();
+    now.mockReturnValue(11_000);
+    changed("riverstone");
+    expect(scans).toBe(1);
+    now.mockReturnValue(12_000);
+    changed("riverstone");
+    await vi.waitFor(() => expect(scans).toBe(2));
+    stopObserver(); stop(); client.clear(); now.mockRestore();
   });
 });
