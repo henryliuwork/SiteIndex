@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import type { EdmSkuIndexExportResult, JobProgress, JobResult, RunLog, SiteIndexApi, SkuImageRow } from "@siteindex/shared";
 import { resetTestApiOverrides, setTestApiOverrides } from "../api";
@@ -273,8 +273,7 @@ describe("EdmPage SKU 图集", () => {
     await waitFor(() => expect(setManualImage).toHaveBeenCalledWith("demo", sku, urls[1]));
     await waitFor(() => expect(within(gallery).getByText("当前手动首图")).toBeTruthy());
     expect(within(dialog).getByText(urls[1]!)).toBeTruthy();
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["edm", "images", "demo"] });
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["edm", "summary", "demo"] });
+    expect(invalidateQueries).toHaveBeenCalledWith({ predicate: expect.any(Function) }, { throwOnError: true });
   }, 30_000);
 
   it("旧记录没有图集时仍展示单张当前图片", async () => {
@@ -1415,6 +1414,75 @@ describe("EdmPage media preparation prototype", () => {
 });
 
 describe("EdmPage DataTable 列契约", () => {
+  it.each(["https://images.example.test/manual.jpg", ""])("手动首图保存或清除 %s 后重取当前项目全部关联场景与产品图片查询", async (url) => {
+    enableTableRows();
+    const row = mediaImageRow("DEMO-TRUST-001", "https://images.example.test/feed.jpg", "https://images.example.test/old.jpg");
+    const { queryClient, setManualImage, listImages, summary } = await renderEdmPage(false, false, [row]);
+    setManualImage.mockResolvedValue({ ...row, manual_image_url: url || null, used: url ? "manual" : "feed" });
+    const keys = [
+      ["edm", "scenario", "candidates", "demo"], ["edm", "scenario", "mediaGaps", "demo"],
+      ["edm", "scenario", "campaignSafety", "demo", "2026-12-08", [row.sku]],
+      ["edm-candidates", "demo"], ["products-merged", "demo"], ["product", "demo", row.sku],
+      ["inventory-detail-skus", "demo"], ["products", "skuBrief", "demo", row.sku], ["products", "groupFamily", "demo", row.sku],
+    ];
+    const fetchers = keys.map(() => vi.fn(async () => ({ refreshed: true })));
+    const stops = keys.map((queryKey, index) => new QueryObserver(queryClient, { queryKey, queryFn: fetchers[index]!, staleTime: Infinity }).subscribe(() => {}));
+    const otherKey = ["edm", "scenario", "candidates", "other"];
+    queryClient.setQueryData(otherKey, { untouched: true });
+    const inactiveKey = ["edm", "scenario", "candidates", "demo", { stock: "any" }];
+    queryClient.setQueryData(inactiveKey, { stale: true });
+    try {
+      await waitFor(() => fetchers.forEach((fetcher) => expect(fetcher).toHaveBeenCalledTimes(1)));
+      const input = await screen.findByRole("textbox", { name: `${row.sku} 手动首图地址` });
+      fireEvent.change(input, { target: { value: url } });
+      fireEvent.click(input.closest(".si-input-with-action")!.querySelector("button")!);
+      await waitFor(() => expect(setManualImage).toHaveBeenCalledWith("demo", row.sku, url || null));
+      await waitFor(() => fetchers.forEach((fetcher) => expect(fetcher).toHaveBeenCalledTimes(2)));
+      expect(listImages).toHaveBeenCalledTimes(2);
+      expect(summary).toHaveBeenCalledTimes(2);
+      expect(queryClient.getQueryState(inactiveKey)?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(otherKey)?.isInvalidated).toBe(false);
+    } finally { stops.forEach((stop) => stop()); }
+  });
+
+  it("首图已保存但关联场景刷新失败时明确提示，不声称全部同步成功", async () => {
+    enableTableRows();
+    const row = mediaImageRow("DEMO-REFRESH-FAIL", null);
+    const { queryClient, setManualImage } = await renderEdmPage(false, false, [row]);
+    setManualImage.mockResolvedValue({ ...row, used: "manual", manual_image_url: "https://images.example.test/saved.jpg" });
+    const observer = new QueryObserver(queryClient, { queryKey: ["edm", "scenario", "mediaGaps", "demo"], queryFn: async () => { throw new Error("虚构刷新失败"); }, retry: false });
+    const stop = observer.subscribe(() => {});
+    try {
+      await waitFor(() => expect(observer.getCurrentResult().isError).toBe(true));
+      const input = await screen.findByRole("textbox", { name: `${row.sku} 手动首图地址` });
+      fireEvent.change(input, { target: { value: "https://images.example.test/saved.jpg" } });
+      fireEvent.click(input.closest(".si-input-with-action")!.querySelector("button")!);
+      expect(await screen.findByText(/手动首图已保存，但关联数据刷新失败/)).toBeTruthy();
+      expect(screen.queryByText("手动首图已保存。")).toBeNull();
+    } finally { stop(); }
+  });
+
+  it.each(["manual", "feed", "none"] as const)("Agent 来源为 %s 时，预览与打开图片严格沿用 Core 结论", async (used) => {
+    enableTableRows();
+    const row = { ...mediaImageRow("DEMO-IMAGE-TRUST", "https://images.example.test/feed.jpg", "https://images.example.test/manual.jpg"), used };
+    const { mockApi } = await renderEdmPage(false, false, [row]);
+    mockApi.shell.openExternal = vi.fn(async () => {});
+    const table = await screen.findByRole("region", { name: "edm.images 数据表" });
+    expect(within(table).getByText(used === "manual" ? "手动首图" : used === "feed" ? "抓取首图" : "缺图", { selector: ".si-chip" })).toBeTruthy();
+    fireEvent.click(within(table).getByText(row.title));
+    const dialog = screen.getByRole("dialog");
+    const image = within(dialog).getByRole("img", { name: row.sku + " 当前使用图片" });
+    if (used === "none") {
+      expect(image.getAttribute("src")).toBeNull();
+      expect(within(dialog).queryByRole("button", { name: "打开图片" })).toBeNull();
+    } else {
+      const url = used === "manual" ? row.manual_image_url : row.feed_image_url;
+      expect(image.getAttribute("src")).toBe(url);
+      fireEvent.click(within(dialog).getByRole("button", { name: "打开图片" }));
+      await waitFor(() => expect(mockApi.shell.openExternal).toHaveBeenCalledWith(url));
+    }
+  });
+
   it("SKU 和产品名称必显，并保留手动首图 URL 编辑控件", async () => {
     enableTableRows();
     const sku = "DEMO-TABLE-001";
