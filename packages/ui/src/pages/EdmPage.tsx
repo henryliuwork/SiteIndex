@@ -17,6 +17,7 @@ import { beginEdmExportAttempt, getEdmExportSafetyState, keepEdmExportAttemptBlo
 import { getMediaRecoveryDisplay, getMediaRetryReviewSkus, mediaRecoveryErrorMessage, type MediaRecoveryDisplay, type MediaRecoveryRowStatus } from "./edm/media-recovery";
 import { EDM_MEDIA_HISTORY_LIMIT, selectEdmMediaDisplay } from "./edm/media-history";
 import { EdmWorkflowPrototype } from "./edm/workflow-prototype";
+import { refreshEdmImageQueries, usedImageUrl } from "./edm/image-state";
 
 type ImageView = NonNullable<SkuImageFilters["view"]> | "all";
 function viewFromUrl(params: URLSearchParams): ImageView {
@@ -224,11 +225,9 @@ function ManualImageCell({ projectId, row }: { projectId: string; row: SkuImageR
   const mutation = useMutation({
     mutationFn: () => api.edm.setManualImage(projectId, row.sku, url.trim() || null),
     onSuccess: async () => {
-      toast.success("手动首图已保存。");
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["edm", "images", projectId] }),
-        queryClient.invalidateQueries({ queryKey: ["edm", "summary", projectId] }),
-      ]);
+      const refreshed = await refreshEdmImageQueries(queryClient, projectId);
+      if (refreshed) toast.success("手动首图已保存。");
+      else toast.error("手动首图已保存，但关联数据刷新失败，请重新加载相关列表或检查结果。");
     },
     onError: (cause) => toast.error(apiErrorMessage(cause, "手动首图保存失败。")),
   });
@@ -258,7 +257,7 @@ function imageColumns(projectId: string): ColumnDef<SkuImageRow, unknown>[] {
     { id: "stock_status", accessorKey: "stock_status", header: "库存", meta: { width: 88, grow: 0, minWidth: 84, text: "single", defaultHidden: true }, cell: ({ row }) => <Chip tone={stockTone[row.original.stock_status]}>{stockLabels[row.original.stock_status]}</Chip>, enableSorting: true },
     { id: "feed_image_url", accessorKey: "feed_image_url", header: "抓取到的首图 URL", meta: { width: 300, grow: 2, minWidth: 210, text: "single", defaultHidden: true }, cell: ({ row }) => <span className="si-edm-feed-cell"><ImageThumbnail src={row.original.feed_image_url} label={row.original.sku + " Feed 首图"} /><code title={row.original.feed_image_url ?? undefined}>{feedImageLabel(row.original.feed_image_url)}</code></span> },
     { id: "manual_image_url", accessorKey: "manual_image_url", header: "手动输入的首图 URL", meta: { width: 300, grow: 2, minWidth: 260, text: "single" }, cell: ({ row }) => <ManualImageCell projectId={projectId} row={row.original} /> },
-    { id: "used", accessorKey: "used", header: "agent 使用", meta: { width: 104, grow: 0, minWidth: 96, text: "single" }, cell: ({ row }) => <Chip tone={row.original.used === "manual" ? "info" : row.original.used === "feed" ? "ok" : "danger"}>{row.original.used === "manual" ? "手动首图" : row.original.used === "feed" ? "抓取首图" : "缺图"}</Chip>, enableSorting: true },
+    { id: "used", accessorKey: "used", header: "Agent 使用", meta: { width: 104, grow: 0, minWidth: 96, text: "single" }, cell: ({ row }) => <Chip tone={row.original.used === "manual" ? "info" : row.original.used === "feed" ? "ok" : "danger"}>{row.original.used === "manual" ? "手动首图" : row.original.used === "feed" ? "抓取首图" : "缺图"}</Chip>, enableSorting: true },
   ];
 }
 
@@ -326,12 +325,12 @@ function EdmPageContent({
     onSuccess: async (updated, { projectId, sku }) => {
       if (currentProjectIdRef.current === projectId) {
         setSelected((current) => current?.sku === sku ? { ...current, ...updated, gallery_urls: updated.gallery_urls ?? current.gallery_urls } : current);
-        toast.success("手动首图已保存。");
       }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["edm", "images", projectId] }),
-        queryClient.invalidateQueries({ queryKey: ["edm", "summary", projectId] }),
-      ]);
+      const refreshed = await refreshEdmImageQueries(queryClient, projectId);
+      if (currentProjectIdRef.current === projectId) {
+        if (refreshed) toast.success("手动首图已保存。");
+        else toast.error("手动首图已保存，但关联数据刷新失败，请重新加载相关列表或检查结果。");
+      }
     },
     onError: (cause, { projectId }) => {
       if (currentProjectIdRef.current === projectId) toast.error(apiErrorMessage(cause, "手动首图保存失败。"));
@@ -567,7 +566,7 @@ function EdmPageContent({
     catch (cause) { toast.error(apiErrorMessage(cause, "无法打开项目文件夹。")); }
   };
   const openSelectedImage = async () => {
-    const url = [selected?.manual_image_url, selected?.feed_image_url].find((item) => item?.startsWith("http://") || item?.startsWith("https://"));
+    const url = selected ? usedImageUrl(selected) : null;
     if (!url) return;
     try { await api.shell.openExternal(url); toast.success("已打开图片地址。"); }
     catch (cause) { toast.error(apiErrorMessage(cause, "无法打开图片地址。")); }
@@ -756,7 +755,7 @@ function EdmPageContent({
         </>}
         right={<>
           {missingImageCount !== undefined && <div className="si-edm-summary">
-            <span className="si-edm-info-item"><span>首图</span><InfoTooltip label="首图选择规则" content="优先使用抓取首图；手动地址用于补充且不会被同步覆盖；两者都没有时显示缺图。" /></span>
+            <span className="si-edm-info-item"><span>首图</span><InfoTooltip label="首图选择规则" content="优先使用有效手动首图，其次使用有效抓取图（Feed 或图集）；无有效图片时待补图。修改父图不会覆盖子 SKU。" /></span>
           </div>}
           <FilterCheckbox label="仅展示父 SKU" checked={Boolean(query.filters?.parent_only && groupingEnabled)} onCheckedChange={onParentOnlyChange} />
           <span className="si-table-result-count">显示 {listQuery.data?.rows.length ?? 0} / {listQuery.data?.total ?? 0} 条</span>
@@ -766,24 +765,25 @@ function EdmPageContent({
     </>}
     <DetailPanel open={Boolean(selected)} onClose={() => setSelected(null)} title={selected?.title ?? "SKU 图片详情"}>
       {selected && <div className="si-edm-detail">
+        <ImageThumbnail src={usedImageUrl(selected)} label={selected.sku + " 当前使用图片"} />
         {selected.gallery_urls?.length ? <section className="si-edm-gallery full" aria-label="已抓取图片">
           <h3>已抓取图片</h3>
           <ul>{selected.gallery_urls.map((url, index) => <li key={`${url}-${index}`}>
             <ImageThumbnail src={url} label={`${selected.sku} 图片 ${index + 1}`} />
             <code title={url}>{feedImageLabel(url)}</code>
-            {selected.manual_image_url === url
+            {selected.used === "manual" && selected.manual_image_url === url
               ? <Chip tone="info">当前手动首图</Chip>
               : <Button disabled={galleryImageMutation.isPending} onClick={() => galleryImageMutation.mutate({ projectId: id, sku: selected.sku, url })}>
                 {galleryImageMutation.isPending && galleryImageMutation.variables?.url === url ? "保存中…" : "设为手动首图"}
               </Button>}
           </li>)}</ul>
-        </section> : <ImageThumbnail src={selected.manual_image_url || selected.feed_image_url} label={selected.sku + " 当前使用图片"} />}
+        </section> : null}
         <div><span>SKU</span><code>{selected.sku}</code></div><div><span>变体</span>{selected.variant_title || "默认款"}</div>
         <div><span>库存状态</span><Chip tone={stockTone[selected.stock_status]}>{stockLabels[selected.stock_status]}</Chip></div>
-        <div><span>agent 使用</span>{selected.used === "manual" ? "手动首图" : selected.used === "feed" ? "抓取首图" : "缺图"}</div>
+        <div><span>Agent 使用</span>{selected.used === "manual" ? "手动首图" : selected.used === "feed" ? "抓取首图" : "缺图"}</div>
         <div className="full"><span>抓取到的首图 URL</span><code>{selected.feed_image_url || "未抓取"}</code></div>
         <div className="full"><span>手动输入的首图 URL</span><code>{selected.manual_image_url || "未设置"}</code></div>
-        {(selected.manual_image_url?.startsWith("http://") || selected.manual_image_url?.startsWith("https://") || selected.feed_image_url?.startsWith("http://") || selected.feed_image_url?.startsWith("https://")) && <Button size="small" onClick={() => void openSelectedImage()}><ExternalLink size={13} />打开图片</Button>}
+        {usedImageUrl(selected) && <Button size="small" onClick={() => void openSelectedImage()}><ExternalLink size={13} />打开图片</Button>}
       </div>}
     </DetailPanel>
     <SkuGroupingRuleDrawer
