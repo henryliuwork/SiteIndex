@@ -9,7 +9,7 @@ import { createMockApi } from "../mock";
 import { ToastProvider } from "../components";
 import { ProductsPage, ProductThumbnail } from "./ProductsPage";
 import { route as inventoryRoute } from "./inventory/route";
-import { formatInStockVariants, matchesFilteredStockRows, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus } from "./products/merged-rows";
+import { formatInStockVariants, formatPriceRange, formatProductPrice, matchesFilteredStockRows, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus } from "./products/merged-rows";
 import { sortRows } from "../components/utils";
 
 beforeEach(() => {
@@ -164,7 +164,8 @@ async function renderProductsPage(options: {
     const rows = query.filters?.parent_only
       ? products.filter((product) => product.row_kind !== "child")
       : products.filter((product) => product.row_kind !== "parent");
-    return { rows, total: rows.length };
+    const filtered = rows.filter((row) => !query.filters?.source || (row.source ?? "feed") === query.filters.source);
+    return { rows: filtered, total: filtered.length };
   });
   mockApi.inventory.listSkus = vi.fn(async (_id: string, query: ListQuery<SkuStockFilters>) => {
     const rows = query.filters?.summary_metric ? options.metricRows?.[query.filters.summary_metric] ?? [] : query.filters?.parent_only ? parentStocks : stockRows;
@@ -200,6 +201,94 @@ function findCell(row: HTMLElement, headerName: string): string | undefined {
   return index < 0 ? undefined : row.querySelectorAll("td")[index]?.textContent?.trim();
 }
 
+describe("产品页正价与来源库存口径", () => {
+  it.each([
+    [0, 0, "—"], [null, null, "—"], [undefined, undefined, "—"],
+    [-1, 0, "—"], [NaN, Infinity, "—"], [39.99, 39.99, "39.99"],
+    [30, 44.99, "30.00–44.99"], [0, 39.99, "39.99"], [39.99, null, "39.99"],
+    [undefined, 39.99, "39.99"], [39.99, -1, "39.99"],
+  ])("价格端点 %s / %s 显示 %s", (min, max, expected) => {
+    expect(formatPriceRange(min, max)).toBe(expected);
+  });
+  it.each([0, -1, NaN, Infinity])("子 SKU 自身价格 %s 无效时不回退父价", (price) => {
+    expect(formatProductPrice({ id: "child", product: child, sku: "DEMO001A01", kind: "child", stock: makeStock("DEMO001A01", price) })).toBe("—");
+  });
+  it("父行零价与缺价显示破折号，同价单价、异价区间、单端正价正常显示", async () => {
+    const cases = [[0, 0, "—"], [null, null, "—"], [39.99, 39.99, "39.99"], [30, 44.99, "30.00–44.99"], [null, 39.99, "39.99"]] as const;
+    const products = cases.map(([min, max], index) => makeProduct({ ...parent, handle: `price-${index}`, product_id: `PRICE-${index}`, price_min: min, price_max: max }));
+    await renderProductsPage({ products, parentStocks: [] });
+    await screen.findByRole("button", { name: "查看 PRICE-0 详情" });
+    for (const [index, [, , expected]] of cases.entries()) {
+      const row = screen.getByRole("button", { name: `查看 PRICE-${index} 详情` }).closest("tr")!;
+      expect(findCell(row, "价格")).toBe(expected);
+    }
+  });
+  it("子 SKU 表格零价不展示父价", async () => {
+    await renderProductsPage({ stockRows: [makeStock("DEMO001A01", 0)], products: [child] });
+    fireEvent.click(await screen.findByRole("button", { name: "显示子 SKU" }));
+    const row = (await screen.findByRole("button", { name: "查看 DEMO001A01 详情" })).closest("tr")!;
+    expect(findCell(row, "价格")).toBe("—");
+  });
+  it("来源独立成列，unknown 按缺货展示并纳入缺货筛选，来源筛选保持内联", async () => {
+    const products = (["unknown", "out_of_stock", "in_stock", "preorder", "unknown"] as const).map((stock_status, index) => makeProduct({
+      handle: `source-${index}`, title: `虚构来源商品 ${index}`, product_id: `SOURCE-${index}`, skus: [`SOURCE-${index}`],
+      source: index % 2 ? "feed" : "page", stock_status, status: index === 4 ? "removed" : "active",
+    }));
+    const mockApi = await renderProductsPage({ products, parentStocks: [] });
+    await screen.findByRole("button", { name: "查看 SOURCE-0 详情" });
+    const expectedStatuses = ["缺货", "缺货", "有货", "预售", "已下架"];
+    for (const [index, expected] of expectedStatuses.entries()) {
+      const row = screen.getByRole("button", { name: `查看 SOURCE-${index} 详情` }).closest("tr")!;
+      expect(findCell(row, "库存状态")).toBe(expected);
+      expect(findCell(row, "来源")).toBe(index % 2 ? "Feed" : "页面发现");
+    }
+    const sourceFilter = screen.getByRole("combobox", { name: "商品来源" });
+    expect(sourceFilter.closest(".si-table-toolbar")).toBeTruthy();
+    fireEvent.click(screen.getByRole("combobox", { name: "库存状态" }));
+    fireEvent.click(await screen.findByRole("option", { name: "缺货" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "查看 SOURCE-2 详情" })).toBeNull());
+    expect(await screen.findByRole("button", { name: "查看 SOURCE-0 详情" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "查看 SOURCE-1 详情" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "查看 SOURCE-4 详情" })).toBeNull();
+    for (const source of ["page", "feed"]) {
+      fireEvent.click(sourceFilter);
+      fireEvent.click(await screen.findByRole("option", { name: source === "page" ? "页面发现" : "Feed" }));
+      await waitFor(() => expect(mockApi.products.list).toHaveBeenLastCalledWith("demo", expect.objectContaining({ filters: expect.objectContaining({ source }) })));
+      await waitFor(() => expect(screen.queryByRole("button", { name: `查看 SOURCE-${source === "page" ? 1 : 0} 详情` })).toBeNull());
+      expect(await screen.findByRole("button", { name: `查看 SOURCE-${source === "page" ? 0 : 1} 详情` })).toBeTruthy();
+    }
+    expect(products[0]!.stock_status).toBe("unknown");
+  });
+  it("产品 mock 提供两种来源并按来源过滤", async () => {
+    const api = createMockApi();
+    for (const source of ["feed", "page"] as const) {
+      const result = await api.products.list("demo", { page: 1, pageSize: 0, filters: { source } });
+      expect(result.rows.length).toBeGreaterThan(0);
+      expect(result.rows.every((row) => row.source === source)).toBe(true);
+    }
+  });
+  it.each([
+    [0, -1, "—"], [39.99, 39.99, "39.99"], [30, 44.99, "30.00–44.99"], [0, 39.99, "39.99"],
+  ])("抽屉过滤无效子价 %s / %s，库存 unknown 与表格一致", async (first, second, expected) => {
+    const product = { ...parent, stock_status: "unknown" as const, price_min: 0, price_max: 0, in_stock_variants: 0 };
+    const stocks = childStocks.map((stock, index) => ({ ...stock, price: index ? second : first, stock_status: "unknown" as const, price_history: [{ date: "2026-11-12", price: 0 }] }));
+    const variants = stocks.map((stock) => ({ sku: stock.sku, title: stock.title, stock_status: stock.stock_status, since: stock.since, days_in_status: stock.days_in_status, price: stock.price, history_30d: stock.history_30d, online_rate_30d: stock.online_rate_30d }));
+    await renderProductsPage({ products: [product], parentStocks: [{ ...parentStock, price: 0, in_stock_children_count: 0, stock_status: "unknown" }], stockRows: stocks, detail: { product, skus: [], variants, details: null, seo: null } });
+    fireEvent.click(await screen.findByRole("button", { name: "查看 DEMO001A 详情" }));
+    const drawer = await screen.findByRole("dialog");
+    await within(drawer).findByRole("heading", { name: "SEO 与 Google 收录" });
+    expect(within(drawer).getByText("库存状态").closest(".si-drawer-metric-card")?.textContent).toContain("缺货");
+    expect(within(drawer).getByText("价格", { exact: true }).closest(".si-drawer-metric-card")?.querySelector("strong")?.textContent).toBe("—");
+    fireEvent.click(within(drawer).getByRole("button", { name: "价格与库存监控" }));
+    await waitFor(() => expect(within(drawer).getByText("价格区间").closest(".si-drawer-metric-card")?.querySelector("strong")?.textContent).toBe(expected));
+    expect(within(drawer).getByText("当前库存状态").closest(".si-drawer-metric-card")?.textContent).toContain("缺货");
+    expect(drawer.textContent).not.toContain("$");
+    const pills = within(drawer).getByRole("list", { name: "子 SKU 价格与库存" });
+    expect(pills.querySelector(".si-child-sku-price")?.textContent).toBe(first > 0 ? first.toFixed(2) : "—");
+    expect(within(drawer).getByText("当前价格", { exact: true }).closest(".si-drawer-metric-card")?.querySelector("strong")?.textContent).toBe(first > 0 ? first.toFixed(2) : "—");
+    expect(within(pills).getAllByText("缺货")).toHaveLength(2);
+  });
+});
 describe("合并后的产品管理表", () => {
   it("缩略图加载失败后更换地址会恢复图片", async () => {
     const { container, rerender } = render(<ProductThumbnail src="https://demo-store.example.test/broken.png" />);

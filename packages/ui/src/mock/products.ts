@@ -17,7 +17,7 @@ function mockProductRows(id: string): ProductView[] {
     const record = records.get(stock.sku);
     const handle = record?.handle ?? stock.sku.toLowerCase();
     return {
-      ...template, handle, product_id: record?.product_id ?? stock.sku,
+      ...template, handle, product_id: record?.product_id ?? stock.sku, source: "feed",
       title: stock.title, url: record?.url ?? `https://demo-store.example.test/products/${handle}`,
       category: stock.category, categories: [stock.category], skus: [stock.sku],
       price_min: stock.price, price_max: stock.price, compare_at_max: null,
@@ -28,7 +28,7 @@ function mockProductRows(id: string): ProductView[] {
       restocked_at: null, price_dropped_at: null, first_seen: record?.first_seen ?? template.first_seen,
     };
   });
-  return [...base, ...generated];
+  return [...base.map((product, index): ProductView => ({ ...product, source: product.source ?? (index === 1 ? "page" : "feed") })), ...generated];
 }
 
 export function createProductsMock(): SiteIndexApi["products"] {
@@ -41,6 +41,7 @@ export function createProductsMock(): SiteIndexApi["products"] {
         const tag = filters.tag?.trim().toLowerCase();
         const category = filters.category as string | undefined;
         return (!stock || (stock === "in" ? row.stock_status === "in_stock" : stock === "out" ? row.stock_status === "out_of_stock" : row.stock_status === "preorder" || row.stock_status === "unknown"))
+          && (!filters.source || (row.source ?? "feed") === filters.source)
           && (!tag || row.tags.some((value) => value.trim().toLowerCase() === tag))
           && (!category || row.category === category || row.categories.includes(category));
       },
