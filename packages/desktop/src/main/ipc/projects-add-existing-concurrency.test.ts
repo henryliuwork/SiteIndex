@@ -45,7 +45,7 @@ describe("projects.addExisting concurrent registration", () => {
         id,
         path: projectPaths.find((item) => path.basename(item) === id)!,
       })),
-      refresh: vi.fn(async () => undefined),
+      refresh: vi.fn(async () => []),
     };
     const core = {
       projects: {

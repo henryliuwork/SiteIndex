@@ -10,7 +10,9 @@ export function createCategoriesHandlers(context: IpcContext): IpcHandlerImpleme
       ),
     "categories.save": (...args) =>
       context.withProject(args[0], (projectId) =>
-        context.core.categories.save(projectId, args[1] as Parameters<typeof context.core.categories.save>[1]),
+        context.core.categories.save(projectId,
+          args[1] as Parameters<typeof context.core.categories.save>[1],
+          args[2] as Parameters<typeof context.core.categories.save>[2]),
       ),
   };
 }

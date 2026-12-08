@@ -55,7 +55,7 @@ describe("projects.addExisting background schedule registration", () => {
       settingsChanged: vi.fn(async () => undefined),
       projects: {
         resolveExistingPath: vi.fn(async () => projectPath),
-        refresh: vi.fn(async () => undefined),
+        refresh: vi.fn(async () => []),
         ensureProject: vi.fn(async () => undefined),
       },
       core: { projects: { get: vi.fn(async () => ({ summary })) } },

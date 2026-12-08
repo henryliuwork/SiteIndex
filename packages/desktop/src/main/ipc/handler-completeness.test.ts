@@ -8,7 +8,7 @@ vi.mock("electron", () => ({
 }));
 
 import { API_EVENT_METHODS, API_INVOKE_METHODS, PENDING_HANDLERS } from "@siteindex/shared";
-import type { AppSettings, ProjectId } from "@siteindex/shared";
+import type { AppSettings, ProjectId, ReadmeSaveOptions, ScheduleConfig } from "@siteindex/shared";
 import { createApiBridge } from "../../preload/api.js";
 import { createJobManager } from "../job-manager.js";
 import { createHandlerRegistry, serializeIpcError } from "../ipc-registry.js";
@@ -82,6 +82,48 @@ function apiBridgeFor(context: IpcContext) {
 }
 
 describe("IPC handler completeness", () => {
+  it.each([true, false])("passes protected saves and revisions through preload and IPC (runner=%s)", async (isRunner) => {
+    const context = testContext();
+    const options: ReadmeSaveOptions = { revision: "old", dirty_paths: ["overview"], clear: ["focus"] };
+    const blocks = { overview: "new", focus: "", rules: "keep" };
+    const saveReadme = vi.fn(async () => undefined);
+    Object.assign(context.core, {
+      readme: { saveUserBlocks: saveReadme, get: vi.fn(async () => ({ revision: "readme-new" })) },
+      schedule: {
+        get: vi.fn(async () => ({ config: schedule, revision: "schedule-read" })),
+        save: vi.fn(async () => ({ config: schedule, revision: "schedule-new" })),
+      },
+      runner: { get: vi.fn(async () => ({ is_this_device: isRunner })) },
+    });
+    const schedule: ScheduleConfig = {
+      daily: { enabled: false, time: "01:00" }, validate: { enabled: false, time: "02:00" },
+      weekly: { enabled: false, time: "03:00" }, readme: { enabled: false, time: "04:00" },
+      monthly: { enabled: false, time: "05:00" },
+      options: { wake_to_run: false, run_if_missed: false, notify_on_failure: false, validate_after_sync: false },
+    };
+    Object.assign(context, {
+      scheduler: { getState: vi.fn(async () => ({ config: schedule, registered: true })) },
+      reconcileSchedules: vi.fn(async () => ({})),
+    });
+    vi.mocked(context.core.categories.save).mockResolvedValueOnce({
+      categories: [], uncategorized: 0, multi_matched: 0, candidates: [], revision: "categories-new",
+    });
+    const api = apiBridgeFor(context);
+    await expect(api.readme.saveUserBlocks("demo", blocks, options)).resolves.toBeUndefined();
+    expect(saveReadme).toHaveBeenCalledWith("demo", blocks, options);
+    await expect(api.readme.get("demo")).resolves.toMatchObject({ revision: "readme-new" });
+    const configOptions = { revision: "old", dirty_paths: ["categories.mode"], clear: ["categories.rules"] };
+    await expect(api.categories.save("demo", { mode: "feed" }, configOptions)).resolves.toMatchObject({ revision: "categories-new" });
+    expect(context.core.categories.save).toHaveBeenCalledWith("demo", { mode: "feed" }, configOptions);
+    await expect(api.schedule.get("demo")).resolves.toMatchObject({ revision: "schedule-read" });
+    await expect(api.schedule.save("demo", schedule, configOptions)).resolves.toMatchObject({
+      revision: "schedule-new", registered: isRunner,
+    });
+    expect(context.core.schedule.save).toHaveBeenCalledWith("demo", schedule, configOptions);
+    vi.mocked(context.core.schedule.save).mockRejectedValueOnce({ code: "CONFIG_INVALID", message: "配置已更新" });
+    await expect(api.schedule.save("demo", schedule, configOptions)).rejects.toMatchObject({ code: "CONFIG_INVALID" });
+  });
+
   it("forwards project config revision, dirty fields, and explicit clear to Core", async () => {
     const context = testContext();
     const patch = { seo: { core_keywords: ["bird feeder"], competitors: [] } };

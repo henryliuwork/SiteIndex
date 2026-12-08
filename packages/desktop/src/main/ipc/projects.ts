@@ -2,10 +2,10 @@ import path from "node:path";
 import { realpath } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { writeRunner } from "@siteindex/core";
-import type { AppSettings, SiteIndexError } from "@siteindex/shared";
+import type { AppSettings, ProjectSummary, SiteIndexError } from "@siteindex/shared";
 import type { AddExistingTiming, AddExistingTimingCallback } from "../add-existing-trace.js";
 import type { IpcHandlerImplementations } from "../ipc-registry.js";
-import { isProjectInsideRoot } from "../project-catalog.js";
+import { assertProjectNameAvailable, isProjectInsideRoot } from "../project-catalog.js";
 import type { IpcContext } from "./context.js";
 
 export function createProjectsHandlers(context: IpcContext): IpcHandlerImplementations {
@@ -28,7 +28,21 @@ export function createProjectsHandlers(context: IpcContext): IpcHandlerImplement
   return {
     "projects.list": async () => {
       const entries = await context.projects.refresh(await context.settings.get());
-      return Promise.all(entries.map(async ({ id }) => (await context.core.projects.get(id)).summary));
+      return Promise.all(entries.map(async ({ id, path: projectPath, load_error }): Promise<ProjectSummary> => {
+        try {
+          if (load_error) throw new Error(load_error);
+          return (await context.core.projects.get(id)).summary;
+        } catch {
+          // 不透传解析错误：其中可能包含配置原文或凭据。
+          return {
+            id, name: path.basename(projectPath), path: projectPath, domain: "", platform: "other",
+            sync: { state: "failed", at: null, job: null }, sku_count: 0, product_count: 0,
+            online_rate: null, blog_count: 0, today: { restock: 0, oos: 0, price: 0, new: 0, removed: 0 },
+            attention: 0, warnings: [], runner_device: null, is_runner: false,
+            load_error: load_error ?? "无法加载项目，请检查配置文件及目录权限后重试，或移除登记。",
+          };
+        }
+      }));
     },
     "projects.get": (id) => context.withProject(id, (projectId) => context.core.projects.get(projectId)),
     "projects.detect": (...args) => context.core.projects.detect(args[0] as string),
@@ -151,6 +165,7 @@ export function createProjectsHandlers(context: IpcContext): IpcHandlerImplement
           await context.assertProjectStorageLocal?.(projectPath);
           const { current, updated, registeredAsExtra } = await measure("settings_registration", async () => {
             const current = await context.settings.get();
+            assertProjectNameAvailable(await context.projects.refresh(current), projectPath);
             let updated: AppSettings = current;
             const registeredAsExtra = !(await isProjectInsideRoot(current.projects_root, projectPath));
             const key = await pathKey(projectPath);
