@@ -620,7 +620,7 @@ export interface EdmCandidatesQuery {
   tag?: string;
   /** Defaults to in-stock rows; `any` also includes other stock states. */
   stock?: "in_stock" | "any";
-  /** Uses configured SKU grouping; includes parent rows and ungrouped singles when true. */
+  /** 默认按父商品/家族去重；仅明确变体定向活动时设为 false，家族映射沿用现有分组规则。 */
   parent_only?: boolean;
   /** Defaults to false; when true, rows marked `exclude_edm` are included with that flag visible. */
   include_excluded?: boolean;
@@ -635,7 +635,14 @@ export interface EdmCandidate {
   category: string | null;
   tags: string[];
   stock_status: StockStatus;
+  /** 最后有效库存核验时间；未知或过期状态不得据此伪装为有货。 */
+  stock_checked_at?: string | null;
   price: number | null;
+  /** 家族有效正价区间；无有效正价时为 null，异价邮件展示起价。 */
+  price_min?: number | null;
+  price_max?: number | null;
+  /** 可追溯的真实代表 SKU，不将父占位零价作为售价。 */
+  representative_sku?: string | null;
   compare_at_price: number | null;
   currency: string | null;
   image_url: string | null;
@@ -644,6 +651,10 @@ export interface EdmCandidate {
   last_featured: ISODate | null;
   exclude_edm: boolean;
   discount_tier: number | null;
+  /** true 仅表示本地商品数据满足 EDM 准入；旧结果缺失此字段不表示可发送。 */
+  edm_ready?: boolean;
+  /** 待补全原因；无有效正价、库存未知或过期均须阻止进入可发送候选集。 */
+  readiness_issues?: string[];
 }
 
 export interface EdmCandidatesData {

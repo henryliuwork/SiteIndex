@@ -10,6 +10,7 @@
 SiteIndex 是一个本地桌面软件（Windows 为主，兼容 macOS，下载安装包即可使用）。每台设备使用本机非同步目录中的独立标准化项目文件夹（README + index/ 数据 + _agent/skills；其他目录归用户自己管理，见 docs/decisions/2026-10-27-data-index-focus.md）；软件不支持通过云盘同步同一份项目。由软件负责确定性的数据工作（feed/sitemap 抓取、库存、SEO、校验、README、定时任务），由 Claude Code / Codex 等 agent 读取这些文件完成内容工作。
 
 ## 硬性规则
+- **EDM 与 Agent 数据可信度规范（v0.10.4）**：默认按父商品/家族去重并保留子 SKU 追溯，仅变体定向活动逐子 SKU；全链路有效手动图优先于抓取图（feed/gallery 回退均过滤占位图），改父图不隐式覆盖子 SKU；仅聚合有效正价，保留 min/max 与代表 SKU，异价邮件展示起价，禁止父零价及 `0.00` 折扣价；无正价、库存未知/过期进入「待补全」，不得进入可发送候选，Agent 保留真实库存与最后有效核验时间。手动首图写入必须保留 `sku_media.csv` V2 的 `media_id` / `source_hash` 并刷新关联场景查询；weekly 库存变化须写 `stock_change` 后重算博客缺货关联，禁止反向改写历史；查询校验须接受合法 `superseded_by_feed`，数据不可用不得伪装为空列表或“无问题”。详见 `docs/plan/2026-12-08-v0104-patch.md`、`docs/DATA_SPEC.md` §3.3/§5.5/§5.12 与 `docs/DESIGN.md` EDM 页面规范。
 - 只改自己工作流的目录；`packages/shared/` 的修改走 WORKSTREAMS §4 契约流程（单独 `contract/*` 分支与 PR）
 - UI 页面归属：**B** 负责共享组件/全局样式、`ReadmePage`、`AppSettingsPage`，以及应用级 `ProjectCenterPage`、`NewProjectWizardPage`、`SkillsPage`；**D** 负责 `OverviewPage`、`ProductsPage`、`EdmPage`、`DesignPage` 等项目业务页及现有 D 页面。对应局部样式与 mock 命名空间随页面归属；详见 WORKSTREAMS §1/§5.1。
 - 依赖方向：`ui → shared`；`cli → core → shared`；`desktop → core, shared`。ui 不得 import core/desktop；core 不得 import electron
