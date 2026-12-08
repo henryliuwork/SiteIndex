@@ -124,6 +124,7 @@ import { detectSite } from "../projects/detect";
 import { runWeekly } from "../jobs/weekly";
 import { buildSeoIssueCounts, buildSeoRuleSettings } from "../seo/rules";
 import { listSeoPageRows } from "../seo/page-table";
+import { hasArticleSchema } from "../seo/article-schema";
 import { readProductChanges, readProductGroupFamily, readProductSkuBrief } from "../products/scenario-queries";
 import { readSeoInternalLinkContext, readSeoIssueCandidates, readSeoPageBrief } from "../seo/scenario-queries";
 import { edmFamilies } from "../edm/families";
@@ -1183,7 +1184,8 @@ function blogMatchesIssue(row: BlogPost, issue: NonNullable<BlogFilters["issue"]
   if (issue === "no_links") return row.links_internal.length === 0 && row.links_products.length === 0;
   if (issue === "links_oos") return (row.linked_out_of_stock?.length ?? 0) > 0;
   const page = pagesByUrl.get(row.url);
-  return !page?.schema_types?.some((type) => /article|blogposting/i.test(type));
+  if (page) return !hasArticleSchema(page.schema_types);
+  return row.has_article_schema === false;
 }
 
 function normalizedTags(tags: readonly string[]): string[] {
@@ -2926,7 +2928,11 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       return snapshot.seoPages.filter((page) => page.indexable && (page.links_internal_in ?? 0) === 0)
         .map((page) => page.url).sort(codeUnitCompare);
     },
-    getPage: async (id, url) => (await load(resolve(id))).seoPages.find((page) => page.url === url) ?? null,
+    getPage: async (id, url) => {
+      const snapshot = await load(resolve(id));
+      return snapshot.seoPages.find((page) => page.url === url)
+        ?? listSeoPageRows([], snapshot.seoIssues.filter((issue) => issue.url === url), { page: 1, pageSize: 0 }).rows[0] ?? null;
+    },
     googleSiteUrl: async (url) => {
       let parsed: URL;
       try { parsed = new URL(url.includes("://") ? url : `https://${url}`); }
@@ -2980,7 +2986,10 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
     listBlog: async (id, query) => {
       const snapshot = await load(resolve(id));
       const pagesByUrl = new Map(snapshot.seoPages.map((page) => [page.url, page]));
-      const rows = snapshot.blogIndex.filter((row) => !query.filters?.issue || blogMatchesIssue(row, query.filters.issue, pagesByUrl));
+      const rows = snapshot.blogIndex.map((row) => {
+        const page = pagesByUrl.get(row.url);
+        return page ? { ...row, has_article_schema: hasArticleSchema(page.schema_types) } : row;
+      }).filter((row) => !query.filters?.issue || blogMatchesIssue(row, query.filters.issue, pagesByUrl));
       return paginate(rows, query, (row) => [row.url, row.title, row.slug, row.author, row.category, row.tags], "published_at", (row) => row.url);
     },
     listKeywords: async (id, query) => {
@@ -3190,14 +3199,26 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
     get: async (id) => {
       const projectPath = resolve(id);
       const paths = await pathsForProject(projectPath);
-      const tokens = await readJsonAs<DesignTokens | null>(projectPath, paths.designTokens, null, paths);
-      const screenshotsPath = path.join(projectPath, paths.designScreenshots);
-      const names = await readdir(screenshotsPath).catch(() => []);
-      return {
-        tokens,
-        screenshots: names.sort(codeUnitCompare).map((name) => ({ name, path: path.join(screenshotsPath, name) })),
-        artifact_paths: { tokens: paths.designTokens, brand: paths.designBrand },
-      };
+      const designDir = path.dirname(path.join(projectPath, paths.designTokens));
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const before = await stat(designDir).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        const tokens = await readJsonAs<DesignTokens | null>(projectPath, paths.designTokens, null, paths);
+        const screenshotsPath = path.join(projectPath, paths.designScreenshots);
+        const names = await readdir(screenshotsPath).catch(() => []);
+        const after = await stat(designDir).catch(() => null);
+        if (before?.ino !== after?.ino || before?.mtimeMs !== after?.mtimeMs) continue;
+        // A staged batch means the missing directory may be between the two publication renames.
+        if (!before && (await readdir(path.dirname(designDir))).some((name) => name.startsWith(`${path.basename(designDir)}.batch-`))) continue;
+        return {
+          tokens,
+          screenshots: names.sort(codeUnitCompare).map((name) => ({ name, path: path.join(screenshotsPath, name) })),
+          artifact_paths: { tokens: paths.designTokens, brand: paths.designBrand },
+        };
+      }
+      throw siteError("PROJECT_UNREADABLE", "设计采集批次正在发布，请稍后重试。");
     },
   };
 
@@ -3538,10 +3559,11 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
     repair: async (id, relativePath, action) => {
       const projectPath = resolve(id);
       const normalized = relativePath.replaceAll("\\", "/").replace(/^\.\//, "");
+      let repairResult: { quarantine_path: string } | void;
       try {
-        await withLock(projectPath, async () => {
+        repairResult = await withLock(projectPath, async () => {
           await recoverDailyOutputTransaction(projectPath, pathsFor(await resolveProjectLayout(projectPath)));
-          await repairProjectFile(projectPath, relativePath, action, {
+          return repairProjectFile(projectPath, relativePath, action, {
             runJob: (job, only) => runJob({ projectPath, job, trigger: "manual", ...(only ? { only } : {}) }, () => undefined),
           });
         }, { deviceId: ctx.deviceId, deviceName: ctx.deviceName, job: "file-repair" });
@@ -3551,9 +3573,9 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       }
       invalidate(projectPath);
       const report = await validateProject(id, normalized);
-      return report.files.find((check) => check.path === normalized) ?? {
+      return { ...(report.files.find((check) => check.path === normalized) ?? {
         path: normalized, kind: "sync", status: "ok", message: "修复已完成。",
-      };
+      }), ...(repairResult ?? {}), ...(action === "delete_copy" ? { conflict_copy_path: normalized } : {}) };
     },
   };
 

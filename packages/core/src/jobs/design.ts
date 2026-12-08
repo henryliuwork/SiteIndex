@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { mkdir, readFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   pathsFor,
@@ -470,45 +470,77 @@ export async function runDesign(options: DesignJobOptions): Promise<{ targets: n
   const targets = await designTargets(options.projectPath, options.config);
   const paths = pathsFor(await resolveProjectLayoutOrLegacy(options.projectPath));
   if (!options.executablePath.trim()) throw siteError("BROWSER_UNAVAILABLE", "请由调用方提供 Chrome 或 Edge 的 executablePath。");
-  const screenshotsDir = path.join(options.projectPath, paths.designScreenshots);
-  await mkdir(screenshotsDir, { recursive: true });
-  let browser: BrowserSession;
+  const designDir = path.dirname(path.join(options.projectPath, paths.designTokens));
+  await mkdir(path.dirname(designDir), { recursive: true });
+  const batchDir = await mkdtemp(`${designDir}.batch-`);
+  const stagedDir = path.join(batchDir, "next");
+  const previousDir = path.join(batchDir, "previous");
   try {
-    browser = await options.launchBrowser(options.executablePath, { headless: true });
-  } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "BROWSER_UNAVAILABLE") throw error;
-    throw siteError("BROWSER_UNAVAILABLE", "无法启动调用方提供的浏览器。", error instanceof Error ? error.message : String(error));
-  }
-
-  const samples: PageDesign[] = [];
-  let screenshotCount = 0;
-  try {
-    for (const target of targets) {
-      const page = await browser.newPage();
-      try {
-        try {
-          await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 45_000 });
-        } catch (error) {
-          throw siteError("FEED_FETCH_FAILED", `无法打开${target.kind === "home" ? "首页" : target.kind === "category" ? "分类页" : "产品页"}。`, error instanceof Error ? error.message : String(error));
-        }
-        samples.push(await inspectPage(page));
-        for (const width of [1440, 390]) {
-          await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
-          await page.screenshot({ path: path.join(screenshotsDir, `${target.kind}-${width}.png`), fullPage: true });
-          screenshotCount += 1;
-        }
-      } finally {
-        await page.close();
-      }
+    // Preserve unrelated design files, but rebuild screenshots as one complete set.
+    await cp(designDir, stagedDir, { recursive: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    const screenshotsDir = path.join(stagedDir, path.basename(paths.designScreenshots));
+    await rm(screenshotsDir, { recursive: true, force: true });
+    await mkdir(screenshotsDir, { recursive: true });
+    let browser: BrowserSession;
+    try {
+      browser = await options.launchBrowser(options.executablePath, { headless: true });
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "BROWSER_UNAVAILABLE") throw error;
+      throw siteError("BROWSER_UNAVAILABLE", "无法启动调用方提供的浏览器。", error instanceof Error ? error.message : String(error));
     }
-  } finally {
-    await browser.close();
-  }
 
-  const tokens = makeTokens(samples, targets, options.extractedAt ?? new Date().toISOString());
-  const brandName = typeof options.config.brand?.name === "string" && options.config.brand.name ? options.config.brand.name : options.config.domain;
-  await backupJobOutputs(options.projectPath, "design", [paths.designTokens, paths.designBrand]);
-  await atomicWrite(path.join(options.projectPath, paths.designTokens), `${JSON.stringify(tokens, null, 2)}\n`);
-  await atomicWrite(path.join(options.projectPath, paths.designBrand), brandMarkdown(brandName, tokens, options.config, paths.designScreenshots));
-  return { targets: targets.length, screenshots: screenshotCount, tokens };
+    const samples: PageDesign[] = [];
+    let screenshotCount = 0;
+    try {
+      for (const target of targets) {
+        const page = await browser.newPage();
+        try {
+          try {
+            await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 45_000 });
+          } catch (error) {
+            throw siteError("FEED_FETCH_FAILED", `无法打开${target.kind === "home" ? "首页" : target.kind === "category" ? "分类页" : "产品页"}。`, error instanceof Error ? error.message : String(error));
+          }
+          samples.push(await inspectPage(page));
+          for (const width of [1440, 390]) {
+            await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+            await page.screenshot({ path: path.join(screenshotsDir, `${target.kind}-${width}.png`), fullPage: true });
+            screenshotCount += 1;
+          }
+        } finally {
+          await page.close();
+        }
+      }
+    } finally {
+      await browser.close();
+    }
+
+    const tokens = makeTokens(samples, targets, options.extractedAt ?? new Date().toISOString());
+    const brandName = typeof options.config.brand?.name === "string" && options.config.brand.name ? options.config.brand.name : options.config.domain;
+    await backupJobOutputs(options.projectPath, "design", [paths.designTokens, paths.designBrand]);
+    await atomicWrite(path.join(stagedDir, path.basename(paths.designTokens)), `${JSON.stringify(tokens, null, 2)}\n`);
+    await atomicWrite(path.join(stagedDir, path.basename(paths.designBrand)), brandMarkdown(brandName, tokens, options.config, paths.designScreenshots));
+    // A directory switch publishes all artifacts together; failed publication restores the previous batch.
+    let previous = false;
+    try {
+      await rename(designDir, previousDir);
+      previous = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    try {
+      await rename(stagedDir, designDir);
+    } catch (error) {
+      if (previous) await rename(previousDir, designDir);
+      throw error;
+    }
+    return { targets: targets.length, screenshots: screenshotCount, tokens };
+  } finally {
+    // Retain recovery materials if restoring the previous directory itself failed.
+    if (!await stat(previousDir).then(() => true, () => false)
+      || await stat(designDir).then(() => true, () => false)) {
+      await rm(batchDir, { recursive: true, force: true });
+    }
+  }
 }

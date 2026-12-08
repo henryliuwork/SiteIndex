@@ -48,7 +48,18 @@ export function listSeoPageRows(
   const needle = query.search?.trim().toLowerCase();
   const hasIssueFilter = !!(filters?.rules?.length || filters?.severity || filters?.status);
   const rows: SeoPageTableRow[] = [];
-  for (const page of pages) {
+  const indexed = new Map(pages.map((page) => [page.url, page]));
+  const allPages: (SeoPage & { unindexed?: boolean })[] = [...indexed.values()];
+  for (const [url, pageIssues] of byUrl) {
+    if (indexed.has(url) || !pageIssues.some((issue) => issue.status === "open")) continue;
+    // Empty crawl date and status 0 are unknown sentinels, never persisted as crawl facts.
+    allPages.push({ url, unindexed: true, page_type: "other", status_code: 0,
+      title: null, title_length: 0, meta_description: null, description_length: 0,
+      h1: null, h1_count: 0, canonical: null, canonical_status: "missing",
+      robots_meta: null, x_robots_tag: null, indexable: false, in_sitemap: false,
+      google_indexed: null, schema_types: [], word_count: null, last_crawled: "" });
+  }
+  for (const page of allPages) {
     const pageIssues = byUrl.get(page.url) ?? [];
     const open = pageIssues.filter((issue) => issue.status === "open");
     const fixed = pageIssues.some((issue) => issue.status === "fixed");
@@ -72,13 +83,17 @@ export function listSeoPageRows(
       && (!filters?.severity || issue.severity === filters.severity)
       && (!filters?.status || issue.status === filters.status));
     if (hasIssueFilter && !matched.length) continue;
-    if (needle && ![page.url, page.title, page.meta_description, page.page_type,
-      ...pageIssues.flatMap((issue) => [issue.rule, issue.detail, issue.severity, issue.status])]
-      .some((value) => value?.toLowerCase().includes(needle))) continue;
+    const pageMatchesSearch = !needle || [page.url, page.title, page.meta_description, page.page_type]
+      .some((value) => value?.toLowerCase().includes(needle));
+    const issueMatchesSearch = (issue: SeoIssue) => pageMatchesSearch
+      || [issue.rule, issue.detail, issue.severity, issue.status].some((value) => value.toLowerCase().includes(needle!));
+    if (!pageMatchesSearch && !matched.some(issueMatchesSearch)) continue;
 
     const handledAt = pageIssues.map((issue) => issue.handled_at).filter((value): value is string => !!value)
       .sort(compareKeys).at(-1) ?? null;
-    const targets = new Map(open.map((issue) => [issue.rule, { url: page.url, rule: issue.rule }]));
+    const targetIssues = query.scope === "filtered"
+      ? matched.filter((issue) => issue.status === "open" && issueMatchesSearch(issue)) : open;
+    const targets = new Map(targetIssues.map((issue) => [issue.rule, { url: page.url, rule: issue.rule }]));
     rows.push({
       ...page,
       open_issue_counts: {

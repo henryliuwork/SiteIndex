@@ -7,6 +7,7 @@ import { parseDocument } from "htmlparser2";
 import { DEFAULT_DESCRIPTION_RANGE, DEFAULT_TITLE_RANGE, pathsFor, gradeDescriptionLength, gradeTitleLength, type BlogPost, type Category, type ProductDetails, type ProductFaqItem, type SeoIssue, type SeoLink, type SeoPage, type SeoRule, type SiteConfig, type SiteKeyPageType, type SitePolicyFact, type SiteTechProfile, type SkuRecord, type TodoRuleFinding } from "@siteindex/shared";
 import { atomicWrite } from "../io/atomic-write";
 import { compareKeys } from "../io/compare";
+import { hasArticleSchema } from "../seo/article-schema";
 import { backupJobOutputs } from "../io/job-backup";
 import { readJsonl, writeJsonl } from "../io/jsonl";
 import { resolveProjectLayoutOrLegacy } from "../io/project-layout";
@@ -594,7 +595,7 @@ function blogs(rows: Parsed[], date: string, productUrls: ReadonlySet<string>, s
   return rows.flatMap(({ page, doc, links, lastmod }) => {
     if (page.page_type !== "blog" || page.status_code >= 400) return [];
     const ld = jsonLd(doc);
-    const article = ld.find((item) => asList(item["@type"]).some((type) => /article|blogposting/i.test(String(type)))) ?? {};
+    const article = ld.find((item) => hasArticleSchema(asList(item["@type"]).map(String))) ?? {};
     const time = walk(doc, (n) => n.name === "time" && !!attr(n, "datetime"))[0];
     const author = article.author && typeof article.author === "object" ? (article.author as JsonObject).name : article.author;
     const productLinks = links.map((link) => link.url).filter((url) => productUrls.has(cleanUrl(url) ?? url));
