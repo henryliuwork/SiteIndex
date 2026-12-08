@@ -3105,13 +3105,18 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         }
         const updatedAt = localDate(snapshot.config.timezone);
         const targetSet = new Set(targetSkus);
-        const rows = snapshot.skuMedia.filter((row) => !(targetSet.has(String(row.sku ?? "")) && row.image_role === "main"));
-        if (normalizedUrl) for (const targetSku of targetSkus) rows.push({
-          sku: targetSku, image_role: "main", image_url: normalizedUrl, alt_text: null,
-          source: /mailchimp|mcusercontent\.com/i.test(normalizedUrl) ? "mailchimp" : "cdn",
-          width: null, height: null, updated_at: updatedAt,
-        });
-        await writeCsv(await projectFilePath(projectPath, PATHS.skuMedia), rows, CSV_HEADERS.skuMedia, ["sku", "image_role"]);
+        const previousMain = new Map(snapshot.skuMedia.filter((row) => row.image_role === "main").map((row) => [row.sku, row]));
+        const rows = snapshot.skuMedia.filter((row) => !(targetSet.has(String(row.sku ?? "")) && row.image_role === "main")
+          || (normalizedUrl !== null && row.image_url === normalizedUrl));
+        if (normalizedUrl) for (const targetSku of targetSkus) {
+          if (previousMain.get(targetSku)?.image_url === normalizedUrl) continue;
+          rows.push({
+            sku: targetSku, image_role: "main", image_url: normalizedUrl, alt_text: null,
+            source: /mailchimp|mcusercontent\.com/i.test(normalizedUrl) ? "mailchimp" : "cdn",
+            width: null, height: null, updated_at: updatedAt, media_id: null, source_hash: null,
+          });
+        }
+        await writeCsv(await projectFilePath(projectPath, PATHS.skuMedia), rows, CSV_HEADERS.skuMediaV2, ["sku", "image_role"]);
         await buildViews(projectPath, { date: snapshot.asOf });
         invalidate(projectPath);
         const after = await load(projectPath);

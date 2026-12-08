@@ -932,6 +932,7 @@ function catalogGapFinding(observation: PageCatalogObservation, observedAt: stri
 interface PageCatalogResult {
   skus: SkuRecord[];
   latest: JsonObject[];
+  stockEvents: JsonObject[];
   changed: number;
   gaps: PageCatalogObservation[];
   reconciledUrls: Set<string>;
@@ -955,6 +956,7 @@ function reconcilePageCatalog(
   const reconciledUrls = new Set(rows.filter((row) => row.page.status_code < 400)
     .map((row) => catalogUrlKey(row.page.url)).filter((url): url is string => !!url));
   const gaps: PageCatalogObservation[] = [];
+  const stockEvents: JsonObject[] = [];
   let changed = 0;
   const pageSkuFields = ["product_id", "handle", "title", "url", "category", "categories", "category_source", "price", "compare_at_price", "currency", "image_url"] as const;
   for (const observation of observations) {
@@ -972,6 +974,12 @@ function reconcilePageCatalog(
     if (stockSku) {
       const previousStock = stockBySku.get(stockSku);
       if (!previousStock || observation.stock_status !== "unknown") {
+        if (existing?.source === "page" && previousStock && previousStock.stock_status !== observation.stock_status) {
+          const title = String(existing.title || stockSku);
+          stockEvents.push({ date, sku: stockSku, type: "stock_change", from: previousStock.stock_status,
+            to: observation.stock_status, category: existing.category ?? null,
+            title: existing.variant_title ? `${title} / ${String(existing.variant_title)}` : title });
+        }
         stockBySku.set(stockSku, { ...previousStock, sku: stockSku, stock_status: observation.stock_status,
           qty: previousStock?.qty ?? null,
           since: previousStock?.stock_status === observation.stock_status ? previousStock.since : date,
@@ -1004,6 +1012,7 @@ function reconcilePageCatalog(
   return {
     skus: [...nextBySku.values()] as unknown as SkuRecord[],
     latest: [...stockBySku.values()],
+    stockEvents,
     changed,
     gaps,
     reconciledUrls,
@@ -1501,15 +1510,8 @@ export async function runWeekly(projectPath: string, config: SiteConfig, options
   const oldIssues = selected.includes("issues") ? await readJsonl(path.join(projectPath, paths.seoIssues)) as unknown as SeoIssue[] : [];
   const issues = selected.includes("issues") ? makeIssues(rows, oldIssues, config, date) : [];
   const stock = await readJsonl(path.join(projectPath, paths.inventoryLatest));
-  const stockBySku = new Map(stock.map((item) => [item.sku, item.stock_status]));
-  const productStocks = new Map<string, unknown[]>();
-  for (const sku of skuRows) {
-    const url = cleanUrl(String(sku.url ?? ""));
-    const status = stockBySku.get(sku.sku);
-    if (url) productStocks.set(url, [...(productStocks.get(url) ?? []), status ?? "unknown"]);
-  }
-  const outOfStockUrls = new Set([...productStocks].filter(([, statuses]) =>
-    statuses.length && statuses.every((status) => status === "out_of_stock")).map(([url]) => url));
+  let currentSkus = skuRows;
+  let currentStock = stock;
   const storeGalleries = config.platform === "woocommerce" && selected.includes("product_details")
     ? await wooProductGalleries(config) : new Map<string, string[]>();
   const output = async (step: WeeklyStep, relative: string, data: object[], schema: string, counts: Record<string, number>) => {
@@ -1532,15 +1534,42 @@ export async function runWeekly(projectPath: string, config: SiteConfig, options
   if (selected.includes("pages")) {
     const catalog = reconcilePageCatalog(rows, skuRows, stock, date, config.currency, extractedDetails);
     if (catalog.changed) {
+      if (catalog.stockEvents.length) {
+        const eventPath = path.join(projectPath, paths.eventsDir, `${date.slice(0, 7)}.jsonl`);
+        const existingEvents = await readJsonl(eventPath);
+        const eventKeys = new Set(existingEvents.map((event) => [event.date, event.sku, event.type].join("\u0000")));
+        const appended = catalog.stockEvents.filter((event) => {
+          const key = [event.date, event.sku, event.type].join("\u0000");
+          if (eventKeys.has(key)) return false;
+          eventKeys.add(key);
+          return true;
+        });
+        await writeJsonl(eventPath, [...existingEvents, ...appended], "inventory_event");
+      }
       await writeJsonl(path.join(projectPath, paths.skus), catalog.skus as unknown as Record<string, unknown>[], "sku");
       await writeJsonl(path.join(projectPath, paths.inventoryLatest), catalog.latest, "inventory_latest");
       counts.page_catalog_changed = catalog.changed;
     }
+    currentSkus = catalog.skus as unknown as JsonObject[];
+    currentStock = catalog.latest;
     counts.catalog_gap = await writeCatalogGapFindings(projectPath, paths.todos, catalog, new Date().toISOString());
   }
+  const stockBySku = new Map(currentStock.map((item) => [item.sku, item.stock_status]));
+  const currentProductUrls = new Set<string>();
+  const productStocks = new Map<string, unknown[]>();
+  for (const sku of currentSkus) {
+    const url = cleanUrl(String(sku.url ?? ""));
+    const status = stockBySku.get(sku.sku);
+    if (url) {
+      currentProductUrls.add(url);
+      productStocks.set(url, [...(productStocks.get(url) ?? []), status ?? "unknown"]);
+    }
+  }
+  const outOfStockUrls = new Set([...productStocks].filter(([, statuses]) =>
+    statuses.length && statuses.every((status) => status === "out_of_stock")).map(([url]) => url));
   await output("issues", paths.seoIssues, issues, "seo_issue", counts);
   await output("links", paths.seoLinks, linkRows(rows, productUrls, blog), "seo_link", counts);
-  await output("blog", paths.blogIndex, blogs(rows, date, productUrls, skuRows, outOfStockUrls), "blog_post", counts);
+  await output("blog", paths.blogIndex, blogs(rows, date, currentProductUrls, currentSkus, outOfStockUrls), "blog_post", counts);
   await output("product_details", paths.productDetails, extractedDetails, "product_details", counts);
   if (selected.includes("categories")) {
     options.onProgress?.("categories", "正在生成 categories");
