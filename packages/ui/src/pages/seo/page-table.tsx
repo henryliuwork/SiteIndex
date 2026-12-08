@@ -57,7 +57,7 @@ export function queryFromUrl(params: URLSearchParams): SeoPageTableQuery {
       ...(summary && summaryFilters.has(summary) ? { summary: summary as NonNullable<SeoPageTableFilters["summary"]> } : {}) } };
 }
 
-export function SeoPageTable({ id, summary, onOpen, leading, query, setQuery }: { id: string; summary?: SeoSummary; onOpen: (url: string) => void; leading?: React.ReactNode; query: SeoPageTableQuery; setQuery: React.Dispatch<React.SetStateAction<SeoPageTableQuery>> }) {
+export function SeoPageTable({ id, summary, onOpen, leading, query, setQuery }: { id: string; summary?: SeoSummary; onOpen: (url: string, unindexed?: boolean) => void; leading?: React.ReactNode; query: SeoPageTableQuery; setQuery: React.Dispatch<React.SetStateAction<SeoPageTableQuery>> }) {
   const [, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -156,7 +156,7 @@ export function SeoPageTable({ id, summary, onOpen, leading, query, setQuery }: 
         : <>
           {pageRows.isError && <ApiErrorNotice label="SEO 页面更新失败，仍显示上次结果。" error={pageRows.error} onRetry={() => void pageRows.refetch()} />}
           <DataTable tableId="seo.pageRows" rows={pageRows.isFetching ? [] : visibleRows} total={pageRows.data?.total ?? 0} columns={defs}
-          query={query} onQueryChange={(next) => setQuery({ ...next, scope: "filtered" } as SeoPageTableQuery)} getRowId={(row) => row.url} onRowClick={(row) => onOpen(row.url)} height="fill" rowHeight={40}
+          query={query} onQueryChange={(next) => setQuery({ ...next, scope: "filtered" } as SeoPageTableQuery)} getRowId={(row) => row.url} onRowClick={(row) => onOpen(row.url, row.unindexed)} height="fill" rowHeight={40}
           emptyTitle={pageRows.isFetching ? "正在更新 SEO 页面…" : "没有匹配的页面"} emptyDescription={pageRows.isFetching ? "" : "调整筛选条件，或重新抓取 SEO 数据。"}
           toolbar={selectedPages.length ? <div className="si-seo-selection-toolbar"><span>已选 {selectedPages.length} 页 · 筛选命中问题 {selectedTargetCount} 条</span>
             <Button size="small" disabled={updating} onClick={() => { setScope("filtered"); setConfirmOpen(true); }}>标记所选页面的待处理问题</Button>

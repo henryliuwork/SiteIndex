@@ -439,12 +439,16 @@ describe("SeoPage 单页面表", () => {
     const source = await api.seo.listPageRows!("demo", { page: 1, pageSize: 50 });
     const sample = { ...source.rows[0]!, url: "https://example.test/uncrawled", unindexed: true, title: null, google_indexed: null };
     api.seo.listPageRows = vi.fn(async () => ({ ...source, rows: [sample] }));
+    const issue = (await api.seo.listIssues("demo", { page: 1, pageSize: 1 })).rows[0]!;
+    api.seo.listIssues = vi.fn(async () => ({ rows: [{ ...issue, url: sample.url, rule: "not_in_sitemap" as const, detail: "此 URL 尚未进入抓取索引" }], total: 1 }));
+    const getPage = vi.spyOn(api.seo, "getPage");
     await renderSeoPage(api, "/p/demo/seo", true);
     expect(await screen.findByText("未抓取")).toBeTruthy();
     expect(screen.getByText("未检查")).toBeTruthy();
     fireEvent.click(screen.getByRole("row"));
-    expect(await screen.findByRole("dialog")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /问题/ })).toBeTruthy();
+    const drawer = await screen.findByRole("dialog");
+    expect(await within(drawer).findByText("此 URL 尚未进入抓取索引")).toBeTruthy();
+    expect(getPage).not.toHaveBeenCalled();
   });
   it.each(["new", "unindexed"] as const)("从概览恢复 %s 页面摘要筛选", async (summary) => {
     const mockApi = createMockApi();

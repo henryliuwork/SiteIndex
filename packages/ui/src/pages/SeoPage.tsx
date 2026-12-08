@@ -193,6 +193,7 @@ export function SeoPage() {
   const [pageQuery, setPageQuery] = useState<ListQuery<SeoPageFilters>>(() => ({ ...initialPageQuery, filters: initialRouteFilters.pages, search: searchTextFromSearchParams(searchParams) || undefined }));
   const [linkQuery, setLinkQuery] = useState<ListQuery>(() => ({ ...initialLinkQuery, search: searchTextFromSearchParams(searchParams) || undefined }));
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
+  const [selectedUnindexed, setSelectedUnindexed] = useState(false);
   const [selectedLink, setSelectedLink] = useState<SeoLink | null>(null);
   const [selectedIssues, setSelectedIssues] = useState<SeoIssue[]>([]);
   const [ruleSettingsOpen, setRuleSettingsOpen] = useState(false);
@@ -206,7 +207,10 @@ export function SeoPage() {
   const pagesQuery = useQuery({ queryKey: ["seo", "pages", id, pageQuery], queryFn: () => api.seo.listPages(id, pageQuery), placeholderData: keepPreviousData });
   const linksQuery = useQuery({ queryKey: ["seo", "links", id, linkQuery], queryFn: () => api.seo.listLinks(id, linkQuery), placeholderData: keepPreviousData });
   const orphansQuery = useQuery({ queryKey: ["seo", "orphans", id], queryFn: () => api.seo.orphanPages(id) });
-  const detailQuery = useQuery({ queryKey: ["seo", "page", id, selectedUrl], queryFn: () => api.seo.getPage(id, selectedUrl ?? ""), enabled: Boolean(selectedUrl) });
+  const detailQuery = useQuery({ queryKey: ["seo", "page", id, selectedUrl], queryFn: () => api.seo.getPage(id, selectedUrl ?? ""), enabled: Boolean(selectedUrl) && !selectedUnindexed });
+  const unindexedIssuesQuery = useQuery({ queryKey: ["seo", "issues", id, "unindexed", selectedUrl],
+    queryFn: async () => (await api.seo.listIssues(id, { page: 1, pageSize: 0, search: selectedUrl! })).rows.filter((issue) => issue.url === selectedUrl),
+    enabled: Boolean(selectedUrl && selectedUnindexed) });
   const getRuleSettings = api.seo.getRuleSettings;
   const ruleSettingsQuery = useQuery({
     queryKey: ["seo", "rule-settings", id],
@@ -510,7 +514,7 @@ export function SeoPage() {
       toast.success("问题清单已导出。");
     } catch (cause) { toast.error(apiErrorMessage(cause, "问题清单导出失败。")); }
   };
-  const showPageDetail = (url: string, link: SeoLink | null = null) => { setSelectedUrl(url); setSelectedLink(link); };
+  const showPageDetail = (url: string, link: SeoLink | null = null, unindexed = false) => { setSelectedUrl(url); setSelectedLink(link); setSelectedUnindexed(unindexed); };
 
   if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在加载项目信息…</div>;
   if (projectQuery.isError || !project) return <ApiErrorNotice page label="项目 SEO 页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
@@ -545,7 +549,7 @@ export function SeoPage() {
         {summary?.crawled_at && <p className="si-seo-data-date">SEO 抓取数据截至 {formatDateTime(summary.crawled_at)}</p>}
       </>}
       {progressText && <Notice className="si-seo-progress" tone="info">{progressText}{progressPct != null && ` · ${progressPct}%`}</Notice>}
-      {api.seo.listPageRows ? <SeoPageTable query={tableQuery} setQuery={setTableQuery} id={id} summary={summary} onOpen={showPageDetail} leading={hasTodosApi ? <Segmented value={seoTab} options={[{ value: "pages", label: "页面与问题" }, { value: "todos", label: "SEO 待办" }]} onChange={setSeoTab} ariaLabel="SEO优化板块" /> : undefined} /> : <>
+      {api.seo.listPageRows ? <SeoPageTable query={tableQuery} setQuery={setTableQuery} id={id} summary={summary} onOpen={(url, unindexed) => showPageDetail(url, null, unindexed)} leading={hasTodosApi ? <Segmented value={seoTab} options={[{ value: "pages", label: "页面与问题" }, { value: "todos", label: "SEO 待办" }]} onChange={setSeoTab} ariaLabel="SEO优化板块" /> : undefined} /> : <>
       <div className="si-seo-view-switch">
         <Segmented value={view} options={views} onChange={changeView} ariaLabel="SEO 视图" />
       </div>
@@ -579,8 +583,13 @@ export function SeoPage() {
       </>}
       </>}
     </ProjectTabPanel>
-    <Drawer open={Boolean(selectedUrl)} onOpenChange={(open) => { if (!open) { setSelectedUrl(null); setSelectedLink(null); } }} title={detailQuery.data?.title || (selectedUrl ? displayPath(selectedUrl) : "页面详情")}>
-      {selectedUrl && <SeoScenarioSections key={selectedUrl} id={id} url={selectedUrl} issueActions={issueActionHandlers} onCheckIndex={() => void checkSingleIndex(selectedUrl)} overview={<>
+    <Drawer open={Boolean(selectedUrl)} onOpenChange={(open) => { if (!open) { setSelectedUrl(null); setSelectedLink(null); } }} title={(!selectedUnindexed && detailQuery.data?.title) || (selectedUrl ? displayPath(selectedUrl) : "页面详情")}>
+      {selectedUnindexed && <DrawerSection title="未抓取页面的问题">
+        <DrawerState loading={unindexedIssuesQuery.isLoading} error={unindexedIssuesQuery.isError ? unindexedIssuesQuery.error : null} onRetry={() => void unindexedIssuesQuery.refetch()} empty={unindexedIssuesQuery.isSuccess && !unindexedIssuesQuery.data.length} emptyTitle="该 URL 已没有问题记录">
+          <DrawerList ariaLabel="未抓取 URL 问题" items={(unindexedIssuesQuery.data ?? []).map((issue) => ({ key: `${issue.url}:${issue.rule}`, primary: <>{issueLabels[issue.rule] ?? issue.rule} <Chip tone={statusTones[issue.status]}>{statusLabels[issue.status]}</Chip></>, secondary: issue.detail, trailing: <IssueActionMenu issue={issue} handlers={issueActionHandlers} /> }))} />
+        </DrawerState>
+      </DrawerSection>}
+      {selectedUrl && !selectedUnindexed && <SeoScenarioSections key={selectedUrl} id={id} url={selectedUrl} issueActions={issueActionHandlers} onCheckIndex={() => void checkSingleIndex(selectedUrl)} overview={<>
         {selectedLink && <DrawerSection title="内链关系"><div className="si-seo-selected-link"><span>来源：{displayPath(selectedLink.from)}</span><span>锚文本：{selectedLink.anchor || "（空锚文本）"}</span><span>目标类型：{pageTypeLabels[selectedLink.to_type]}</span>{selectedLink.nofollow && <Chip tone="warn">nofollow</Chip>}</div></DrawerSection>}
         <DrawerState
           loading={detailQuery.isLoading}
