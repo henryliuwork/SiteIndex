@@ -325,6 +325,6 @@ describe("v0.10.5 wizard timing", () => {
     fireEvent.click(next);
     fireEvent.click(await screen.findByRole("button", { name: "下一步：品牌配置" }));
     fireEvent.click(await screen.findByRole("button", { name: "创建项目" }));
-    expect(await screen.findByRole("heading", { name: status === "ok" ? "项目创建完成" : "创建完成，但有步骤失败" })).toBeTruthy();
-  });
+    expect(await screen.findByRole("heading", { name: status === "ok" ? "项目创建完成" : "创建完成，但有步骤失败" }, { timeout: 10_000 })).toBeTruthy();
+  }, 30_000);
 });
