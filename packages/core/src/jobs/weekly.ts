@@ -12,6 +12,7 @@ import { readJsonl, writeJsonl } from "../io/jsonl";
 import { resolveProjectLayoutOrLegacy } from "../io/project-layout";
 import { categorySlug, categorySlugForUrl } from "./category-url-rule";
 import { sanitizeProductImageUrl } from "../products/image-url";
+import type { StockStatus } from "@siteindex/shared";
 
 type HtmlNode = { type: string; name?: string; data?: string; attribs?: Record<string, string>; children?: HtmlNode[] };
 type JsonObject = Record<string, unknown>;
@@ -801,6 +802,7 @@ interface PageCatalogObservation {
   sku: string | null;
   price: number | null;
   title: string;
+  stock_status: StockStatus;
   missing: ("sku" | "price")[];
   record?: SkuRecord;
 }
@@ -813,16 +815,57 @@ function catalogUrlKey(value: string): string | null {
   return url.toString();
 }
 
-function pageCatalogObservation(row: Parsed, date: string, currency: string): PageCatalogObservation | null {
+function pageOffers(value: unknown): JsonObject[] {
+  return asObjects(value).flatMap((offer) => [offer, ...pageOffers(offer.offers)]);
+}
+
+function availabilityStatus(value: unknown): StockStatus {
+  const state = typeof value === "string" ? value.split(/[/#]/).at(-1)?.toLowerCase().replace(/[-_\s]/g, "") : "";
+  if (["instock", "onlineonly", "limitedavailability"].includes(state ?? "")) return "in_stock";
+  if (["outofstock", "discontinued", "soldout"].includes(state ?? "")) return "out_of_stock";
+  if (["preorder", "presale", "backorder"].includes(state ?? "")) return "preorder";
+  return "unknown";
+}
+
+function pageStockStatus(doc: HtmlNode, offers: readonly JsonObject[]): StockStatus {
+  const statuses = offers.flatMap((offer) => asList(offer.availability).map(availabilityStatus));
+  for (const status of ["in_stock", "preorder", "out_of_stock"] as const) if (statuses.includes(status)) return status;
+  // 仅检查可见商品库存节点，避免脚本、导航及推荐商品文案成为库存信号。
+  const visit = (node: HtmlNode): StockStatus => {
+    if (OMIT.has(node.name ?? "") || node.attribs?.hidden !== undefined || attr(node, "aria-hidden") === "true"
+      || /display\s*:\s*none|visibility\s*:\s*hidden/i.test(attr(node, "style") ?? "")
+      || ["navigation", "menu"].includes(attr(node, "role") ?? "")
+      || classTokens(node).some((name) => /^(related|upsell|cross-sells|menu|navigation)$/.test(name))) return "unknown";
+    if (attr(node, "itemprop")?.toLowerCase() === "availability") {
+      const status = availabilityStatus(attr(node, "href") ?? attr(node, "content") ?? text(node));
+      if (status !== "unknown") return status;
+    }
+    const classes = classTokens(node);
+    if (classes.some((name) => /^(stock|availability|stock-status|product-stock-status)$/.test(name))) {
+      const value = `${classes.join(" ")} ${text(node)}`;
+      if (/\bout[-\s_]of[-\s_]stock\b|\bsold[-\s_]out\b|\bunavailable\b|\bdiscontinued\b/i.test(value)) return "out_of_stock";
+      if (/\bpre[-\s_]?order\b|\bpre[-\s_]?sale\b|\bback[-\s_]?order\b/i.test(value)) return "preorder";
+      if (/\bin[-\s_]stock\b|\bavailable\b/i.test(value)) return "in_stock";
+    }
+    for (const child of node.children ?? []) {
+      const status = visit(child);
+      if (status !== "unknown") return status;
+    }
+    return "unknown";
+  };
+  return visit(area(doc));
+}
+
+function pageCatalogObservation(row: Parsed, date: string, currency: string, gallery: readonly string[]): PageCatalogObservation | null {
   if (row.page.page_type !== "product" || row.page.status_code !== 200) return null;
   const product = jsonLd(row.doc).find((item) => hasSchemaType(item, "product"));
   const sku = typeof product?.sku === "string" && product.sku.trim() ? product.sku.trim() : null;
-  const offers = asObjects(product?.offers).flatMap((offer) => [offer, ...asObjects(offer.offers)]);
+  const offers = pageOffers(product?.offers);
   const offerPrices = offers.flatMap((offer) => [
     offer.price,
     offer.lowPrice,
     ...asObjects(offer.priceSpecification).map((specification) => specification.price),
-  ]).map(finiteNumber).filter((price): price is number => price !== null && price >= 0);
+  ]).map(finiteNumber).filter((price): price is number => price !== null && price > 0);
   const price = offerPrices.length ? Math.min(...offerPrices) : null;
   const missing: PageCatalogObservation["missing"] = [];
   if (!sku) missing.push("sku");
@@ -833,14 +876,19 @@ function pageCatalogObservation(row: Parsed, date: string, currency: string): Pa
   const detectedCurrency = offers.map((offer) => offer.priceCurrency).find((value): value is string => typeof value === "string" && value.trim().length > 0);
   const normalizedCurrency = detectedCurrency?.trim().toUpperCase() ?? "";
   const currencyValue = /^[A-Z]{3}$/.test(normalizedCurrency) ? normalizedCurrency : currency.trim().toUpperCase();
-  const image = asList(product?.image).flatMap((value) => {
+  const imageCandidates = asList(product?.image).flatMap((value) => {
     if (typeof value === "string") return [value];
     if (value && typeof value === "object" && !Array.isArray(value)) {
       const item = value as JsonObject;
       return [item.url, item.contentUrl].filter((source): source is string => typeof source === "string");
     }
     return [];
-  }).map((value) => sanitizeProductImageUrl(cleanUrl(value, url))).find((value): value is string => !!value) ?? null;
+  });
+  const metaImages = ["og:image", "twitter:image"].flatMap((key) => walk(row.doc, (node) => node.name === "meta"
+    && (attr(node, "property")?.toLowerCase() === key || attr(node, "name")?.toLowerCase() === key))
+    .flatMap((node) => attr(node, "content") ? [attr(node, "content")!] : []));
+  const image = [...imageCandidates, ...metaImages, ...gallery]
+    .map((value) => sanitizeProductImageUrl(cleanUrl(value, url))).find((value): value is string => !!value) ?? null;
   const record = sku && price !== null ? {
     sku,
     product_id: typeof product?.productID === "string" && product.productID.trim() ? product.productID.trim() : sku,
@@ -861,7 +909,7 @@ function pageCatalogObservation(row: Parsed, date: string, currency: string): Pa
     last_seen: date,
     updated_at: date,
   } satisfies SkuRecord : undefined;
-  return { url, sku, price, title, missing, ...(record ? { record } : {}) };
+  return { url, sku, price, title, stock_status: pageStockStatus(row.doc, offers), missing, ...(record ? { record } : {}) };
 }
 
 function catalogGapFinding(observation: PageCatalogObservation, observedAt: string): TodoRuleFinding {
@@ -891,6 +939,7 @@ interface PageCatalogResult {
 
 function reconcilePageCatalog(
   rows: readonly Parsed[], skuRows: readonly JsonObject[], latestRows: readonly JsonObject[], date: string, currency: string,
+  details: readonly ProductDetails[],
 ): PageCatalogResult {
   const nextBySku = new Map(skuRows.map((row) => [String(row.sku ?? ""), { ...row }]));
   const stockBySku = new Map(latestRows.map((row) => [String(row.sku ?? ""), { ...row }]));
@@ -898,8 +947,9 @@ function reconcilePageCatalog(
   const feedSkus = new Set(activeRows.filter((row) => row.source !== "page").map((row) => String(row.sku ?? "")));
   const feedUrls = new Set(activeRows.filter((row) => row.source !== "page")
     .map((row) => catalogUrlKey(String(row.url ?? ""))).filter((url): url is string => !!url));
+  const detailsByHandle = new Map(details.map((detail) => [detail.handle, detail]));
   const observations = rows.flatMap((row) => {
-    const observation = pageCatalogObservation(row, date, currency);
+    const observation = pageCatalogObservation(row, date, currency, detailsByHandle.get(urlSlug(row.page.url))?.gallery ?? []);
     return observation ? [observation] : [];
   }).sort((left, right) => compareKeys(left.url, right.url));
   const reconciledUrls = new Set(rows.filter((row) => row.page.status_code < 400)
@@ -916,8 +966,22 @@ function reconcilePageCatalog(
     const existingByUrl = urlKey ? activeRows.find((item) => catalogUrlKey(String(item.url ?? "")) === urlKey) : undefined;
     const existing = existingBySku?.status === "active" ? existingBySku : existingByUrl;
     if (existing && existing.source !== "page") continue;
+    if (existing && observation.sku && String(existing.sku ?? "") !== observation.sku) continue;
+    const stockSku = existing ? String(existing.sku) : observation.record?.sku;
+    let stockChanged = false;
+    if (stockSku) {
+      const previousStock = stockBySku.get(stockSku);
+      if (!previousStock || observation.stock_status !== "unknown") {
+        stockBySku.set(stockSku, { ...previousStock, sku: stockSku, stock_status: observation.stock_status,
+          qty: previousStock?.qty ?? null,
+          since: previousStock?.stock_status === observation.stock_status ? previousStock.since : date,
+          checked_at: new Date().toISOString() });
+        stockChanged = true;
+      }
+    }
     if (!observation.record) {
       if (!existing) gaps.push(observation);
+      if (stockChanged) changed += 1;
       continue;
     }
 
@@ -935,12 +999,7 @@ function reconcilePageCatalog(
     };
     delete next.removed_reason;
     nextBySku.set(observation.record.sku, next);
-    let stockAdded = false;
-    if (!stockBySku.has(observation.record.sku)) {
-      stockBySku.set(observation.record.sku, { sku: observation.record.sku, stock_status: "unknown", qty: null, since: date, checked_at: new Date().toISOString() });
-      stockAdded = true;
-    }
-    if (!previous || !same || previous.status !== "active" || previous.source !== "page" || previous.last_seen !== date || stockAdded) changed += 1;
+    if (!previous || !same || previous.status !== "active" || previous.source !== "page" || previous.last_seen !== date || stockChanged) changed += 1;
   }
   return {
     skus: [...nextBySku.values()] as unknown as SkuRecord[],
@@ -1469,8 +1528,9 @@ export async function runWeekly(projectPath: string, config: SiteConfig, options
     paths.categories,
   ]);
   await output("pages", paths.seoPages, rows.map((row) => ({ ...row.page, links_internal_in: rows.reduce((n, candidate) => n + candidate.links.filter((link) => link.url === row.page.url).length, 0) })), "seo_page", counts);
+  const extractedDetails = selected.includes("pages") || selected.includes("product_details") ? productDetails(rows, date, storeGalleries) : [];
   if (selected.includes("pages")) {
-    const catalog = reconcilePageCatalog(rows, skuRows, stock, date, config.currency);
+    const catalog = reconcilePageCatalog(rows, skuRows, stock, date, config.currency, extractedDetails);
     if (catalog.changed) {
       await writeJsonl(path.join(projectPath, paths.skus), catalog.skus as unknown as Record<string, unknown>[], "sku");
       await writeJsonl(path.join(projectPath, paths.inventoryLatest), catalog.latest, "inventory_latest");
@@ -1481,7 +1541,7 @@ export async function runWeekly(projectPath: string, config: SiteConfig, options
   await output("issues", paths.seoIssues, issues, "seo_issue", counts);
   await output("links", paths.seoLinks, linkRows(rows, productUrls, blog), "seo_link", counts);
   await output("blog", paths.blogIndex, blogs(rows, date, productUrls, skuRows, outOfStockUrls), "blog_post", counts);
-  await output("product_details", paths.productDetails, productDetails(rows, date, storeGalleries), "product_details", counts);
+  await output("product_details", paths.productDetails, extractedDetails, "product_details", counts);
   if (selected.includes("categories")) {
     options.onProgress?.("categories", "正在生成 categories");
     const data = config.platform === "woocommerce"

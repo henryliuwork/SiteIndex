@@ -151,7 +151,8 @@ export function buildProductViews(
     const active = allVariants.filter((variant) => variant.status === "active");
     const selected = active.length ? active : allVariants;
     const lead = selected[0]!;
-    const prices = selected.map((variant) => variant.price).filter((price): price is number => price !== null && price !== undefined);
+    const prices = selected.map((variant) => variant.price)
+      .filter((price): price is number => typeof price === "number" && Number.isFinite(price) && price > 0);
     const comparePrices = selected.map((variant) => variant.compare_at_price).filter((price): price is number => Boolean(price));
     const statuses = selected.map((variant) => {
       const status = latest.get(variant.sku)?.stock_status;
@@ -164,7 +165,9 @@ export function buildProductViews(
     }).sort(compareText)[0] ?? null;
 
     // 与 reference/scripts/build_views.py 一致：依 SKU 顺序取首个 feed 图，再取首个手动 main 图。
-    const feedImage = selected.map((variant) => sanitizeProductImageUrl(variant.image_url)).find((image): image is string => Boolean(image)) ?? null;
+    const feedImage = selected.map((variant) => sanitizeProductImageUrl(variant.image_url)
+      ?? detailsByHandle.get(variant.handle)?.gallery?.map((image) => sanitizeProductImageUrl(image)).find(Boolean))
+      .find((image): image is string => Boolean(image)) ?? null;
     const manualImage = selected.map((variant) => sanitizeProductImageUrl(csvString(media.get(variant.sku)?.get("main"), "image_url")))
       .find((image): image is string => Boolean(image)) ?? null;
     const imageSource = feedImage ? "feed" : manualImage ? "manual" : "none";
@@ -228,6 +231,7 @@ export function buildProductViews(
     const lastFeatured = featured.get(handle) ?? null;
     products.push({
       handle,
+      source: selected.every((variant) => variant.source === "page") ? "page" : "feed",
       product_id: lead.product_id,
       title: lead.title,
       url: lead.url.split("?")[0]!,
@@ -386,11 +390,14 @@ export async function buildViews(projectPath: string, options: BuildViewsOptions
     const details = detailRows as unknown as ProductDetails[];
     const events = eventsByMonth.flat() as unknown as InventoryEvent[];
     const products = buildProductViews(skus, latest, mediaRows, tagRows, campaignRows, today, details);
+    // 旧 feed 目录省略可选 source，保留黄金文件字节；查询层从 SKU 补全来源。
+    const sourceHandles = new Set(skus.filter((sku) => sku.source !== undefined).map((sku) => sku.handle));
+    const persistedProducts = products.map(({ source, ...row }) => sourceHandles.has(row.handle) ? { ...row, source } : row);
     const groupingRule = site.sku_grouping?.enabled ? site.sku_grouping.rule : undefined;
     const stock = buildSkuStockViews(skus, latest, events, today, groupingRule);
 
     await Promise.all([
-      writeJsonl(path.join(projectPath, paths.productsView), products as unknown as JsonRecord[], {
+      writeJsonl(path.join(projectPath, paths.productsView), persistedProducts as unknown as JsonRecord[], {
         primaryKey: ["handle"], fieldOrder: PRODUCT_FIELDS, floatFields: PRODUCT_FLOAT_FIELDS,
       }),
       writeJsonl(path.join(projectPath, paths.skuStockView), stock as unknown as JsonRecord[], {

@@ -31,6 +31,10 @@ function commonValue(values: readonly string[]): string {
   return [...counts].sort((left, right) => right[1] - left[1] || compareKeys(left[0], right[0]))[0]?.[0] ?? "";
 }
 
+function positivePrice(price: unknown): price is number {
+  return typeof price === "number" && Number.isFinite(price) && price > 0;
+}
+
 function subsetProductRow(
   row: ProductView,
   skuIds: readonly string[],
@@ -38,18 +42,18 @@ function subsetProductRow(
   stockBySku: ReadonlyMap<string, SkuStockView>,
 ): ProductView {
   row = cleanProductImages(row);
-  if (skuIds.length === row.skus.length) return { ...row, row_kind: "single", parent_sku: null };
   const selected = skuIds.flatMap((sku) => {
     const record = skuById.get(sku);
     return record ? [record] : [];
   });
   if (selected.length === 0) return { ...row, row_kind: "single", parent_sku: null };
   const statuses = selected.map((sku) => stockBySku.get(sku.sku)?.stock_status ?? "unknown");
-  const prices = selected.map((sku) => sku.price);
+  const prices = selected.map((sku) => sku.price).filter(positivePrice);
   const comparePrices = selected.flatMap((sku) => sku.compare_at_price === null ? [] : [sku.compare_at_price]);
   const categories = [...new Set(selected.flatMap((sku) => sku.categories ?? (sku.category ? [sku.category] : [])))].sort(compareKeys);
   return {
     ...row,
+    source: selected.every((sku) => sku.source === "page") ? "page" : "feed",
     category: selected[0]!.category,
     categories,
     price_min: prices.length ? Math.min(...prices) : null,
@@ -88,7 +92,9 @@ function parentProductRow(
   }))];
   const categories = [...new Set(records.flatMap((record) => record.categories ?? (record.category ? [record.category] : [])))].sort(compareKeys);
   const tags = [...new Set(sourceRows.flatMap((row) => row.tags))].sort(compareKeys);
-  const prices = records.map((record) => record.price);
+  const childPrices = records.filter((record) => record.sku !== parent).map((record) => record.price).filter(positivePrice);
+  const parentPrice = skuById.get(parent)?.price;
+  const prices = childPrices.length ? childPrices : positivePrice(parentPrice) ? [parentPrice] : [];
   const comparePrices = records.flatMap((record) => record.compare_at_price === null ? [] : [record.compare_at_price]);
   const stockStatus = groupedStockStatus(statuses);
   const stockSince = childSkus.flatMap((sku) => {
@@ -101,6 +107,7 @@ function parentProductRow(
     .find((image) => image !== null) ?? null;
   return {
     ...source.row,
+    source: records.every((record) => record.source === "page") ? "page" : "feed",
     feed_image_url: feedImage,
     manual_image_url: manualImage,
     image_url: feedImage ?? manualImage,
@@ -158,6 +165,7 @@ function groupedProductRows(
   if (!parentOnly) {
     return products.map((row) => {
       row = cleanProductImages(row);
+      row = { ...row, source: row.skus.every((sku) => skuById.get(sku)?.source === "page") ? "page" : "feed" };
       const parents = [...new Set(row.skus.flatMap((sku) => {
         const parent = parentByChild.get(sku);
         return parent ? [parent] : [];
