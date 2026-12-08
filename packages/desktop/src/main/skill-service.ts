@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { assertProjectStorageLocal as assertCoreProjectStorageLocal } from "@siteindex/core";
+import { assertProjectStorageLocal as assertCoreProjectStorageLocal, pathsForProject } from "@siteindex/core";
 import {
   PATHS,
   type ProjectId,
@@ -38,10 +38,10 @@ interface SkillDocument {
   content: string;
 }
 
-interface SkillManifest {
-  version: 1;
-  skills: Record<string, string>;
-}
+type SkillManifest = Record<string, unknown> & {
+  skills: Record<string, string> | (Record<string, unknown> & { name: string; version: string })[];
+  hashes?: Record<string, string>;
+};
 
 interface SkillTarget {
   targetId: string;
@@ -185,6 +185,30 @@ function resolveCustomDirectory(value: string, homeDirectory: string): string | 
   return path.isAbsolute(trimmed) ? path.resolve(trimmed) : null;
 }
 
+function hashContent(content: string): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+async function readManifest(filePath: string): Promise<SkillManifest> {
+  let value: unknown;
+  try {
+    value = JSON.parse(await readFile(filePath, "utf8"));
+  } catch (error) {
+    if (isMissingFile(error)) return { version: 1, skills: {} };
+    throw skillError("CONFIG_INVALID", "无法读取 skill manifest，未修改 Skill 文件。", filePath);
+  }
+  if (isRecord(value)) {
+    const validSkills = value.version === 1 && isRecord(value.skills)
+      ? Object.values(value.skills).every((version) => typeof version === "string")
+      : [1, "1", "1.0"].includes(value.schema_version as string | number) && Array.isArray(value.skills)
+        && value.skills.every((entry) => isRecord(entry) && typeof entry.name === "string" && typeof entry.version === "string");
+    const validHashes = value.hashes === undefined || (isRecord(value.hashes)
+      && Object.values(value.hashes).every((hash) => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash)));
+    if (validSkills && validHashes) return value as SkillManifest;
+  }
+  throw skillError("CONFIG_INVALID", "skill manifest 格式无效，未修改 Skill 文件。", filePath);
+}
+
 export function createSkillService(options: SkillServiceOptions): SkillService {
   const homeDirectory = options.homeDirectory ?? homedir();
   const assertProjectStorageLocal = options.assertProjectStorageLocal ?? assertCoreProjectStorageLocal;
@@ -231,9 +255,9 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
   async function infoWithUpdate(document: SkillDocument, projects: SkillProject[]): Promise<SkillInfo> {
     let hasUpdate = false;
     for (const project of projects) {
-      const installed = await installedVersion(path.join(project.path, PATHS.skillsDir), document.info.name);
+      const installed = await installedVersion(path.join(project.path, (await pathsForProject(project.path)).skillsDir), document.info.name);
       if (
-        installed !== null &&
+        installed === null ||
         (compareVersions(installed, document.info.version) === -1 ||
           compareVersions(installed, document.info.version) === null)
       ) {
@@ -247,12 +271,12 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
   async function targetsFor(name: string): Promise<SkillTarget[]> {
     const projects = await projectEntries();
     const customPlatforms = await options.getPlatforms();
-    const projectTargets: SkillTarget[] = projects.map((project) => ({
+    const projectTargets: SkillTarget[] = await Promise.all(projects.map(async (project) => ({
       targetId: `project:${project.id}`,
       name: `${project.id} 项目`,
-      directory: path.resolve(project.path, PATHS.skillsDir),
+      directory: path.resolve(project.path, (await pathsForProject(project.path)).skillsDir),
       projectPath: project.path,
-    }));
+    })));
     const defaultTargets: SkillTarget[] = [
       {
         targetId: "claude-code",
@@ -270,6 +294,11 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
         directory: path.join(homeDirectory, ".agents", "skills"),
       },
     ];
+    for (const target of defaultTargets) {
+      const configured = customPlatforms.find((platform) => platform.id === target.targetId
+        && resolveCustomDirectory(platform.dir, homeDirectory));
+      if (configured) target.directory = resolveCustomDirectory(configured.dir, homeDirectory);
+    }
     const seenCustomTargetIds = new Set<string>();
     const configuredTargets: SkillTarget[] = customPlatforms
       .filter((platform) => {
@@ -330,8 +359,11 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
     return target;
   }
 
-  async function updateProjectManifest(projectPath: string, name: string, version: string): Promise<void> {
-    const filePath = path.resolve(projectPath, PATHS.skillsManifest);
+  async function installDocument(document: SkillDocument, target: SkillTarget): Promise<SkillTargetStatus> {
+    const targetDirectory = target.directory;
+    if (!targetDirectory) throw skillError("CONFIG_INVALID", "skill 安装位置无效。", target.targetId);
+    if (target.projectPath) await assertProjectStorageLocal(target.projectPath);
+    const filePath = path.join(path.dirname(targetDirectory), path.basename(PATHS.skillsManifest));
     const previous = manifestLocks.get(filePath) ?? Promise.resolve();
     let release!: () => void;
     const lock = new Promise<void>((resolveLock) => {
@@ -340,44 +372,40 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
     manifestLocks.set(filePath, lock);
     await previous;
     try {
-      let skills: Record<string, string> = {};
+      // 校验和文件写入共用锁，避免并发安装丢失 hash 或 manifest 条目。
+      const manifest = await readManifest(filePath);
+      const skillPath = path.join(targetDirectory, "SKILL.md");
+      let content: string | null = null;
       try {
-        const value: unknown = JSON.parse(await readFile(filePath, "utf8"));
-        if (!isRecord(value) || value.version !== 1 || !isRecord(value.skills)) {
-          throw skillError("CONFIG_INVALID", "项目 skill manifest 格式无效。", filePath);
-        }
-        skills = Object.fromEntries(
-          Object.entries(value.skills).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-        );
+        content = await readFile(skillPath, "utf8");
       } catch (error) {
         if (!isMissingFile(error)) throw error;
       }
-      skills[name] = version;
-      const manifest: SkillManifest = {
-        version: 1,
-        skills: Object.fromEntries(
-          Object.entries(skills).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
-        ),
-      };
+      const name = document.info.name;
+      const currentVersion = await installedVersion(path.dirname(targetDirectory), name);
+      if (currentVersion && compareVersions(currentVersion, document.info.version) === 1) {
+        return statusFor(name, document.info.version, target);
+      }
+      const managedVersion = Array.isArray(manifest.skills)
+        ? manifest.skills.find((entry) => entry.name === name)?.version : manifest.skills[name];
+      if (content !== null && content !== document.content
+        && (!managedVersion || !manifest.hashes?.[name] || manifest.hashes[name] !== hashContent(content))) {
+        throw { ...skillError("CONFIG_INVALID", `已跳过 ${target.name} 的 ${name}：文件存在本地修改或缺少受管 hash，已保留本地副本。`),
+          local_modified: true };
+      }
+      if (Array.isArray(manifest.skills)) {
+        const entry = manifest.skills.find((entry) => entry.name === name);
+        if (entry) entry.version = document.info.version;
+        else manifest.skills.push({ name, version: document.info.version });
+      } else manifest.skills[name] = document.info.version;
+      manifest.hashes = { ...manifest.hashes, [name]: hashContent(document.content) };
+      if (content !== document.content) await atomicWrite(skillPath, document.content);
       await atomicWrite(filePath, `${JSON.stringify(manifest, null, 2)}\n`);
+      return statusFor(name, document.info.version, target);
     } finally {
       release();
       if (manifestLocks.get(filePath) === lock) manifestLocks.delete(filePath);
     }
-  }
-
-  async function installDocument(document: SkillDocument, target: SkillTarget): Promise<SkillTargetStatus> {
-    const targetDirectory = target.directory;
-    if (!targetDirectory) throw skillError("CONFIG_INVALID", "skill 安装位置无效。", target.targetId);
-    if (target.projectPath) await assertProjectStorageLocal(target.projectPath);
-    const currentVersion = await installedVersion(path.dirname(targetDirectory), document.info.name);
-    const comparison = currentVersion === null ? null : compareVersions(currentVersion, document.info.version);
-    if (comparison !== null && comparison > 0) {
-      return statusFor(document.info.name, document.info.version, target);
-    }
-    await atomicWrite(path.join(targetDirectory, "SKILL.md"), document.content);
-    if (target.projectPath) await updateProjectManifest(target.projectPath, document.info.name, document.info.version);
-    return statusFor(document.info.name, document.info.version, target);
   }
 
   return {
@@ -433,17 +461,27 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
       // Preflight every project before writing any target so a cloud project cannot
       // leave a partially synchronized batch behind.
       await Promise.all(projects.map(({ path: projectPath }) => assertProjectStorageLocal(projectPath)));
+      const directories = await Promise.all(projects.map(async (project) =>
+        path.resolve(project.path, (await pathsForProject(project.path)).skillsDir)));
+      for (const directory of directories) await readManifest(path.join(directory, path.basename(PATHS.skillsManifest)));
+      const skipped: string[] = [];
       for (const project of projects) {
         for (const document of documents) {
           const target: SkillTarget = {
             targetId: `project:${project.id}`,
             name: `${project.id} 项目`,
-            directory: path.resolve(project.path, PATHS.skillsDir, document.info.name),
+            directory: path.join(directories[projects.indexOf(project)]!, document.info.name),
             projectPath: project.path,
           };
-          await installDocument(document, target);
+          try {
+            await installDocument(document, target);
+          } catch (error) {
+            if (!isRecord(error) || error.local_modified !== true) throw error;
+            skipped.push(`${project.id}/${document.info.name}`);
+          }
         }
       }
+      if (skipped.length) throw skillError("CONFIG_INVALID", "同步已跳过本地修改或无法确认受管状态的 Skill，其余副本已同步。", skipped.join("、"));
     },
   };
 }

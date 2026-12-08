@@ -1,4 +1,5 @@
 import { access, readdir, realpath, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import path from "node:path";
 import { watch, type FSWatcher } from "chokidar";
@@ -8,6 +9,7 @@ import type { AddExistingTimingCallback } from "./add-existing-trace.js";
 export interface ProjectPathEntry {
   id: ProjectId;
   path: string;
+  load_error?: string;
 }
 
 interface ProjectWatch {
@@ -31,6 +33,14 @@ function catalogError(code: SiteIndexError["code"], message: string, detail?: st
 function pathKey(value: string): string {
   const normalized = path.resolve(value);
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
+export function assertProjectNameAvailable(entries: ProjectPathEntry[], projectPath: string): void {
+  const id = path.basename(projectPath);
+  if (entries.some((entry) =>
+    pathKey(path.basename(entry.path)) === pathKey(id) && pathKey(entry.path) !== pathKey(projectPath))) {
+    throw catalogError("CONFIG_INVALID", "项目文件夹名称已被其他项目使用，请重命名后再添加。", id);
+  }
 }
 
 function compareIds(left: string, right: string): number {
@@ -174,20 +184,33 @@ export function createProjectCatalog(
     const byPath = new Map<string, ProjectPathEntry>();
     const byId = new Map<ProjectId, string>();
     for (const candidate of candidates) {
-      const projectPath = await readProjectDirectory(candidate);
+      let projectPath: string | null;
+      let loadError: string | undefined;
+      try {
+        projectPath = await readProjectDirectory(candidate);
+      } catch {
+        projectPath = path.resolve(candidate);
+        loadError = "无法读取项目目录，请检查目录权限后重试，或移除登记。";
+      }
+      if (!projectPath && settings.extra_projects.includes(candidate)) {
+        projectPath = path.resolve(candidate);
+        loadError = "找不到项目配置或目录，请恢复文件后重试，或移除登记。";
+      }
       if (!projectPath) continue;
       const key = pathKey(projectPath);
       if (hidden.has(key)) continue;
       if (byPath.has(key)) continue;
 
-      const id = path.basename(projectPath);
+      let id = path.basename(projectPath);
       const idKey = process.platform === "win32" ? id.toLowerCase() : id;
       const existingPath = byId.get(idKey);
       if (existingPath && pathKey(existingPath) !== key) {
-        throw catalogError("CONFIG_INVALID", "项目文件夹名称重复，无法生成唯一项目标识。", id);
+        // 兼容旧版遗留的重复登记：给隔离条目稳定 ID，仍可按路径移除。
+        id = `${id}~${createHash("sha256").update(key).digest("hex")}`;
+        loadError = "项目文件夹名称重复，请移除重复登记并重命名后重新添加。";
       }
-      byId.set(idKey, projectPath);
-      byPath.set(key, { id, path: projectPath });
+      byId.set(process.platform === "win32" ? id.toLowerCase() : id, projectPath);
+      byPath.set(key, { id, path: projectPath, ...(loadError ? { load_error: loadError } : {}) });
     }
 
     const entries = [...byPath.values()].sort((left, right) => compareIds(left.id, right.id));

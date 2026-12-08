@@ -12,12 +12,14 @@ export function createScheduleHandlers(context: IpcContext): IpcHandlerImplement
     "schedule.get": async (id) =>
       context.withProject(id, async (projectId) => {
         const state = await context.core.schedule.get(projectId);
-        return context.scheduler.getState(projectId, context.projects.resolveProject(projectId), state.config);
+        return { ...await context.scheduler.getState(projectId, context.projects.resolveProject(projectId), state.config),
+          revision: state.revision };
       }),
-    "schedule.save": async (id, config) =>
+    "schedule.save": async (id, config, options) =>
       context.withProject(id, async (projectId) => {
         if (!isScheduleConfig(config)) throw invalidSchedule();
-        const saved = await context.core.schedule.save(projectId, config);
+        const saved = await context.core.schedule.save(projectId, config,
+          options as Parameters<typeof context.core.schedule.save>[2]);
         const runner = await context.core.runner.get(projectId);
         await context.reconcileSchedules(true);
         const state = await context.scheduler.getState(
@@ -27,8 +29,8 @@ export function createScheduleHandlers(context: IpcContext): IpcHandlerImplement
         );
         // 非执行设备只保存配置，不注册系统任务；提示由界面根据执行设备状态显示，
         // 不再弹出阻塞 IPC 的原生对话框。
-        if (!runner.is_this_device) return { ...state, registered: false } satisfies ScheduleState;
-        return state;
+        if (!runner.is_this_device) return { ...state, revision: saved.revision, registered: false } satisfies ScheduleState;
+        return { ...state, revision: saved.revision };
       }),
     "schedule.verify": async (id, options) =>
       context.withProject(id, async (projectId) => {
