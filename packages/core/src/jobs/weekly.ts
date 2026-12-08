@@ -443,7 +443,7 @@ async function crawl(config: SiteConfig, date: string, productUrls: ReadonlySet<
     sitemapUrls: sitemapUrls.size, crawled: crawlUrls.length, truncated };
 }
 
-function makeIssues(rows: Parsed[], oldIssues: SeoIssue[], config: SiteConfig, date: string): SeoIssue[] {
+function makeIssues(rows: Parsed[], oldIssues: SeoIssue[], config: SiteConfig, date: string, complete: boolean): SeoIssue[] {
   const issues = new Map<string, Omit<SeoIssue, "status" | "first_seen" | "last_seen">>();
   const add = (url: string, rule: SeoRule, severity: SeoIssue["severity"], detail: string) => issues.set(url + "\n" + rule, { url, rule, severity, detail });
   const titleMap = new Map<string, SeoPage[]>(), descMap = new Map<string, SeoPage[]>();
@@ -494,11 +494,17 @@ function makeIssues(rows: Parsed[], oldIssues: SeoIssue[], config: SiteConfig, d
   }
   const pageUrls = new Set(rows.map((row) => row.page.url));
   for (const row of rows) for (const link of row.links) if (!pageUrls.has(link.url)) add(link.url, "not_in_sitemap", "low", "Linked page is not in the sitemap");
+  const checkedUrls = new Set(rows.filter((row) => row.page.status_code < 400).map((row) => row.page.url));
+  const crossPageRules: readonly SeoRule[] = ["title_duplicate", "desc_duplicate", "orphan", "not_in_sitemap"];
   const previous = new Map(oldIssues.map((issue) => [issue.url + "\n" + issue.rule, issue]));
   const ignore = config.seo?.ignore_rules ?? [];
   const result: SeoIssue[] = [];
   for (const [key, item] of issues) {
     const old = previous.get(key);
+    if (old && !checkedUrls.has(item.url) && item.rule !== "http_4xx" && item.rule !== "http_5xx") {
+      result.push(old);
+      continue;
+    }
     const status = ignore.some((rule) => rule.rule === item.rule && (!rule.url || rule.url === item.url)) ? "ignored" : "open";
     const autoChangedOn = old?.status === "fixed" && status === "open" ? date : old?.auto_status_changed_on;
     result.push({ ...item, status, first_seen: old?.first_seen ?? date, last_seen: date,
@@ -507,6 +513,10 @@ function makeIssues(rows: Parsed[], oldIssues: SeoIssue[], config: SiteConfig, d
   }
   for (const [key, old] of previous) {
     if (issues.has(key)) continue;
+    if (!checkedUrls.has(old.url) || (!complete && crossPageRules.includes(old.rule))) {
+      result.push(old);
+      continue;
+    }
     if (old.status === "fixed") {
       if (dateDiff(date, old.last_seen) <= 30) result.push(old);
     } else result.push({ ...old, status: "fixed", last_seen: date,
@@ -1508,7 +1518,9 @@ export async function runWeekly(projectPath: string, config: SiteConfig, options
   if (!rows.length || (denominator > 0 && errors.length / denominator > 0.2 && !wooApi.length))
     return { status: "failed", counts, errors: resultErrors().length ? resultErrors() : ["抓取结果为空，未覆盖现有数据。"] };
   const oldIssues = selected.includes("issues") ? await readJsonl(path.join(projectPath, paths.seoIssues)) as unknown as SeoIssue[] : [];
-  const issues = selected.includes("issues") ? makeIssues(rows, oldIssues, config, date) : [];
+  const complete = !errors.length && !crawlResult.truncated && !crawlResult.sitemapDepthSkipped
+    && rows.every((row) => row.page.status_code < 400);
+  const issues = selected.includes("issues") ? makeIssues(rows, oldIssues, config, date, complete) : [];
   const stock = await readJsonl(path.join(projectPath, paths.inventoryLatest));
   let currentSkus = skuRows;
   let currentStock = stock;
@@ -1529,7 +1541,15 @@ export async function runWeekly(projectPath: string, config: SiteConfig, options
     paths.productDetails,
     paths.categories,
   ]);
-  await output("pages", paths.seoPages, rows.map((row) => ({ ...row.page, links_internal_in: rows.reduce((n, candidate) => n + candidate.links.filter((link) => link.url === row.page.url).length, 0) })), "seo_page", counts);
+  const pages = new Map<string, SeoPage>(rows.map((row) => [row.page.url, { ...row.page, links_internal_in: rows.reduce((n, candidate) => n + candidate.links.filter((link) => link.url === row.page.url).length, 0) }]));
+  if (!complete && selected.includes("pages")) {
+    const oldPages = await readJsonl(path.join(projectPath, paths.seoPages)) as unknown as SeoPage[];
+    for (const old of oldPages) {
+      const current = pages.get(old.url);
+      if (!current || current.status_code >= 400) pages.set(old.url, old);
+    }
+  }
+  await output("pages", paths.seoPages, [...pages.values()], "seo_page", counts);
   const extractedDetails = selected.includes("pages") || selected.includes("product_details") ? productDetails(rows, date, storeGalleries) : [];
   if (selected.includes("pages")) {
     const catalog = reconcilePageCatalog(rows, skuRows, stock, date, config.currency, extractedDetails);

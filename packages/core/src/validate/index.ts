@@ -55,7 +55,8 @@ function specsFor(paths: ProjectPaths): FileSpec[] {
     { path: paths.seoLinks, kind: "sync", format: "jsonl", schema: "seo_link", repair: "regenerate:weekly.links" },
     { path: paths.blogIndex, kind: "sync", format: "jsonl", schema: "blog_post", repair: "regenerate:weekly.blog" },
     { path: paths.keywords, kind: "ledger", format: "jsonl", schema: "keyword", repair: "autofix" },
-    { path: paths.skuMedia, kind: "ledger", format: "csv", schema: "sku_media", headers: CSV_HEADERS.skuMedia, key: ["sku", "image_role"], repair: "autofix" },
+    { path: paths.skuMedia, kind: "ledger", format: "csv", schema: "sku_media", headers: CSV_HEADERS.skuMedia,
+      alternateHeaders: [CSV_HEADERS.skuMediaV2], writeHeaders: CSV_HEADERS.skuMediaV2, key: ["sku", "image_role"], repair: "autofix" },
     { path: paths.skuTags, kind: "ledger", format: "csv", schema: "sku_tags", headers: CSV_HEADERS.skuTags,
       alternateHeaders: [["sku", "tags", "priority", "exclude_edm", "note", "updated_at"], CSV_HEADERS.skuTagsV2],
       writeHeaders: CSV_HEADERS.skuTagsV2, key: ["sku"], repair: "autofix" },
@@ -546,8 +547,17 @@ async function restoreArchive(projectPath: string, relative: string, absolute: s
   }
   const candidate = candidates.sort((a, b) => b.month.localeCompare(a.month))[0];
   if (!candidate) throw new Error("没有找到 " + relative + " 的月度归档。");
+  const restored = gunzipSync(await readFile(candidate.file));
+  const current = await readFile(absolute).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (current !== undefined) {
+    const backup = path.join(archiveRoot, "quarantine", new Date().toISOString().slice(0, 10), path.basename(absolute) + "." + randomUUID());
+    await atomicWrite(backup, current);
+  }
   await mkdir(path.dirname(absolute), { recursive: true });
-  await atomicWrite(absolute, gunzipSync(await readFile(candidate.file)));
+  await atomicWrite(absolute, restored);
 }
 
 export async function repairProjectFile(projectPath: string, relativePath: string, action: RepairAction, options: RepairOptions): Promise<void> {

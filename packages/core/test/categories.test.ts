@@ -76,7 +76,7 @@ describe("core category preview and apply", () => {
 
     const applied = await api.categories.save("fixture", { mode: "feed" });
     const savedSkus = await readJsonl(path.join(projectPath, PATHS.skus));
-    expect(applied).toEqual(preview);
+    expect(applied).toEqual({ ...preview, revision: expect.stringMatching(/^[a-f0-9]{64}$/) });
     expect(savedSkus[0]).toMatchObject({ category: "bird-feeders", categories: ["bird-feeders", "tube-feeders"], category_source: "feed" });
     expect(await readCatalogCategories(projectPath)).toEqual(expect.arrayContaining([
       expect.objectContaining({ slug: "bird-feeders", source: "feed", sku_count: 1, product_count: 1 }),
@@ -106,7 +106,7 @@ describe("core category preview and apply", () => {
       { url: "https://shop.example/collections/bird-feeders", product_links: 1, configured: true },
       { url: "https://shop.example/pages/about", product_links: 0, configured: false },
     ]);
-    expect(applied).toEqual(preview);
+    expect(applied).toEqual({ ...preview, revision: expect.stringMatching(/^[a-f0-9]{64}$/) });
     expect(savedSku).toMatchObject({ category: "bird-feeders", categories: ["bird-feeders"], category_source: "url_rule" });
     expect(await readCatalogCategories(projectPath)).toContainEqual(expect.objectContaining({
       slug: "bird-feeders", name: "Bird Feeders", url: "https://shop.example/collections/bird-feeders", source: "url_rule", sku_count: 1,
@@ -139,7 +139,7 @@ describe("core category preview and apply", () => {
     expect(preview.candidates).toEqual([
       { url: "https://shop.example/collections/featured", product_links: 0, configured: true },
     ]);
-    expect(applied).toEqual(preview);
+    expect(applied).toEqual({ ...preview, revision: expect.stringMatching(/^[a-f0-9]{64}$/) });
     expect(savedSku).toMatchObject({ category: "featured", categories: ["featured"], category_source: "manual" });
     expect(savedCategories).toEqual(expect.arrayContaining([
       expect.objectContaining({ slug: "featured", source: "manual", sku_count: 1, product_count: 1 }),

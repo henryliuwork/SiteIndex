@@ -1820,6 +1820,38 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
     cache.delete(key);
     projectSummaryCache.delete(key);
   };
+  // Called only while holding the project lock; never merge a cached configuration.
+  const saveConfigSection = async (
+    projectPath: string, section: "categories" | "schedule", value: CategoriesConfig | ScheduleState["config"], options?: ConfigSaveOptions,
+  ) => {
+    const source = await readSiteConfigSource(projectPath);
+    if (options?.revision !== undefined && options.revision !== configRevision(source.content)) {
+      throw siteError("CONFIG_INVALID", "配置已在别处更新，请刷新后再保存。");
+    }
+    const { revision: _revision, ...sectionValue } = value as unknown as UnknownRecord;
+    const patch = { [section]: sectionValue };
+    for (const field of [...(options?.dirty_paths ?? []), ...(options?.clear ?? [])]) {
+      if (field !== section && !field.startsWith(`${section}.`)) throw siteError("CONFIG_INVALID", "保存字段超出当前配置分区。", field);
+      configPathValue(patch, field);
+    }
+    if (options?.clear?.some((field) => options.dirty_paths && !options.dirty_paths.includes(field))) {
+      throw siteError("CONFIG_INVALID", "清空字段必须是本次修改的字段。");
+    }
+    const base = { ...JSON.parse(source.content) as UnknownRecord, [section]: source.config[section] };
+    const config = options
+      ? mergeConfigFields(base, patch, options) as unknown as SiteConfig
+      : { ...base, [section]: sectionValue } as unknown as SiteConfig;
+    if (section === "categories") validateCategoriesConfig(config.categories);
+    if (options && JSON.stringify(config[section]) === JSON.stringify(source.config[section])) {
+      return { config, revision: configRevision(source.content) };
+    }
+    const serialized = serializeSiteConfig(config);
+    const sitePath = await projectFilePath(projectPath, PATHS.site);
+    await atomicWrite(sitePath, serialized);
+    if (await readFile(sitePath, "utf8") !== serialized) throw siteError("WRITE_FAILED", "配置写入后读回不一致，请重试。");
+    invalidate(projectPath);
+    return { config, revision: configRevision(serialized) };
+  };
   const serializeRead = async <T>(projectPath: string, read: () => Promise<T>): Promise<T> => {
     const key = path.resolve(projectPath);
     const previous = readQueues.get(key) ?? Promise.resolve();
@@ -3189,35 +3221,44 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         }));
       const missing_user_blocks = missingReadmeUserBlocks(markdown);
       return {
-        user_blocks: readmeUserBlocks(markdown), auto_blocks, folder_map: [],
+        revision: configRevision(markdown), user_blocks: readmeUserBlocks(markdown), auto_blocks, folder_map: [],
         ...(missing_user_blocks.length ? { missing_user_blocks } : {}),
       };
     }),
-    saveUserBlocks: async (id, blocks) => withOperationError("readme.saveUserBlocks", async (setProjectPath) => {
+    saveUserBlocks: async (id, blocks, options) => withOperationError("readme.saveUserBlocks", async (setProjectPath) => {
       const projectPath = resolve(id);
       setProjectPath(projectPath);
       await assertProjectStorageLocal(projectPath);
-      const readmePath = await projectFilePath(projectPath, PATHS.readme);
-      let markdown = await readFile(readmePath, "utf8").catch(() => "# 项目说明\n");
-      markdown = replaceReadmeSection(markdown, "项目概况", blocks.overview);
-      markdown = replaceReadmeSection(markdown, "当前重点", blocks.focus);
-      markdown = replaceReadmeSection(markdown, "工作规则与偏好", blocks.rules);
-      await atomicWrite(readmePath, markdown);
-      const reread = await readFile(readmePath, "utf8");
-      const persisted = readmeUserBlocks(reread);
-      const expected = {
-        overview: blocks.overview.trim(),
-        focus: blocks.focus.trim(),
-        rules: blocks.rules.trim(),
-      };
-      if (
-        persisted.overview !== expected.overview ||
-        persisted.focus !== expected.focus ||
-        persisted.rules !== expected.rules
-      ) {
-        throw siteError("WRITE_FAILED", "README 用户区块写入后回读校验不一致，请检查 README.md 权限与内容。", readmePath);
-      }
-      invalidate(projectPath);
+      await withLock(projectPath, async () => {
+        const readmePath = await projectFilePath(projectPath, PATHS.readme);
+        const current = await readFile(readmePath, "utf8").catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return "";
+          throw error;
+        });
+        if (options?.revision !== undefined && options.revision !== configRevision(current)) {
+          throw siteError("CONFIG_INVALID", "README 已在别处更新，请刷新后再保存。");
+        }
+        const titles = { overview: "项目概况", focus: "当前重点", rules: "工作规则与偏好" };
+        if (options && !options.dirty_paths && !options.clear) throw siteError("CONFIG_INVALID", "README 保存必须指定修改的区块。");
+        const selected = new Set(options ? [...(options.dirty_paths ?? []), ...(options.clear ?? [])] : Object.keys(titles));
+        let markdown = current || "# 项目说明\n";
+        for (const key of selected) {
+          if (!Object.hasOwn(titles, key)) throw siteError("CONFIG_INVALID", "README 区块无效。", key);
+          const section = key as keyof typeof titles;
+          const value = options?.clear?.includes(section) ? "" : blocks[section];
+          if (typeof value !== "string") throw siteError("CONFIG_INVALID", "README 区块内容无效。", key);
+          if (options && !value.trim() && !options.clear?.includes(section) && readmeUserBlocks(current)[section]) {
+            throw siteError("CONFIG_INVALID", "清空已有 README 区块需要明确的清空操作。", key);
+          }
+          markdown = replaceReadmeSection(markdown, titles[section], value);
+        }
+        if (!selected.size || markdown === current) return;
+        await atomicWrite(readmePath, markdown);
+        if (await readFile(readmePath, "utf8") !== markdown) {
+          throw siteError("WRITE_FAILED", "README 用户区块写入后回读校验不一致，请检查 README.md 权限与内容。", readmePath);
+        }
+        invalidate(projectPath);
+      }, { deviceId: ctx.deviceId, deviceName: ctx.deviceName, job: "readme-save" });
     }),
     refresh: async (id) => withOperationError("readme.refresh", async (setProjectPath) => {
       const projectPath = resolve(id);
@@ -3235,18 +3276,25 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
   };
 
   const categories: CoreService["categories"] = {
-    get: async (id) => (await load(resolve(id))).config.categories,
-    preview: async (id, config) => categoryPreview(await load(resolve(id)), config),
-    save: async (id, config) => {
+    get: async (id) => withOperationError("categories.get", async (setProjectPath) => {
       const projectPath = resolve(id);
+      setProjectPath(projectPath);
+      const source = await readSiteConfigSource(projectPath);
+      return { ...source.config.categories, revision: configRevision(source.content) };
+    }),
+    preview: async (id, config) => categoryPreview(await load(resolve(id)), config),
+    save: async (id, config, options) => withOperationError("categories.save", async (setProjectPath) => {
+      const projectPath = resolve(id);
+      setProjectPath(projectPath);
+      await assertProjectStorageLocal(projectPath);
       return withLock(projectPath, async () => {
         await recoverDailyOutputTransaction(projectPath, pathsFor(await resolveProjectLayout(projectPath)));
         const snapshot = await load(projectPath);
+        const saved = await saveConfigSection(projectPath, "categories", config, options);
+        config = saved.config.categories;
         const preview = categoryPreview(snapshot, config);
-        const nextConfig: SiteConfig = { ...snapshot.config, categories: config };
         const skus = applyCategoryConfig(snapshot.skus, config);
         try {
-          await atomicWrite(await projectFilePath(projectPath, PATHS.site), serializeSiteConfig(nextConfig));
           await writeJsonl(await projectFilePath(projectPath, PATHS.skus), skus as unknown as JsonRecord[], "sku");
           const latest = new Map(snapshot.latest.map((row) => [row.sku, row.stock_status]));
           const categoryRows: Category[] = preview.categories.map((category) => {
@@ -3271,27 +3319,28 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
           throw setError(error);
         }
         invalidate(projectPath);
-        return preview;
+        return { ...preview, revision: saved.revision };
       }, { deviceId: ctx.deviceId, deviceName: ctx.deviceName, job: "categories-save" });
-    },
+    }),
   };
 
   const schedule: CoreService["schedule"] = {
     get: async (id): Promise<ScheduleState> => {
-      const config = (await readSiteConfig(resolve(id))).schedule;
+      const source = await readSiteConfigSource(resolve(id));
+      const config = source.config.schedule;
       const next_runs = (["daily", "validate", "weekly", "readme", "monthly"] as const).map((job) => ({ job, at: null }));
-      return { config, registered: false, next_runs };
+      return { config, revision: configRevision(source.content), registered: false, next_runs };
     },
-    save: async (id, config) => {
+    save: async (id, config, options) => withOperationError("schedule.save", async (setProjectPath) => {
       const projectPath = resolve(id);
+      setProjectPath(projectPath);
       await assertProjectStorageLocal(projectPath);
-      const snapshot = await load(projectPath);
-      const next: SiteConfig = { ...snapshot.config, schedule: config };
-      try { await atomicWrite(await projectFilePath(projectPath, PATHS.site), serializeSiteConfig(next)); }
-      catch (error) { throw setError(error); }
-      invalidate(projectPath);
-      return { config, registered: false, next_runs: (["daily", "validate", "weekly", "readme", "monthly"] as const).map((job) => ({ job, at: null })) };
-    },
+      return withLock(projectPath, async () => {
+        const saved = await saveConfigSection(projectPath, "schedule", config, options);
+        return { config: saved.config.schedule, revision: saved.revision, registered: false,
+          next_runs: (["daily", "validate", "weekly", "readme", "monthly"] as const).map((job) => ({ job, at: null })) };
+      }, { deviceId: ctx.deviceId, deviceName: ctx.deviceName, job: "schedule-save" });
+    }),
   };
 
   const runner: CoreService["runner"] = {
