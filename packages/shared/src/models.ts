@@ -453,6 +453,8 @@ export interface BlogPost {
   word_count: number | null;
   reading_minutes?: number | null;
   outline?: string[];
+  /** 是否包含 Article/BlogPosting Schema；缺失表示尚未确认，不由 has_faq 推断。 */
+  has_article_schema?: boolean;
   has_faq?: boolean;
   faq_questions?: string[];
   featured_image?: Url | null;
@@ -707,6 +709,10 @@ export interface FileCheck {
   size?: number | null;
   modified_at?: ISODateTime | null;
   repair?: RepairAction | null;
+  /** 实际冲突副本路径，相对项目根目录、正斜杠；delete_copy 使用此路径。 */
+  conflict_copy_path?: string | null;
+  /** 实际隔离目录，相对项目根目录、正斜杠；不代表系统回收站。 */
+  quarantine_path?: string | null;
 }
 
 export interface ValidationReport {

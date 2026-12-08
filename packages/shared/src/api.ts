@@ -513,17 +513,21 @@ export type SeoPageTableSortField = "url" | "title" | "page_type" | "google_inde
 
 export interface SeoPageTableQuery extends Omit<ListQuery<SeoPageTableFilters>, "sort"> {
   sort?: { field: SeoPageTableSortField; dir: "asc" | "desc" };
+  /** open_issue_targets 的范围；新调用显式用 filtered，page_all 须用户选择；省略保留旧的页面全部 open 目标语义。 */
+  scope?: "filtered" | "page_all";
 }
 
 /** SEO 单表行是读取时聚合的视图，不写回 seo/pages.jsonl。 */
 export interface SeoPageTableRow extends SeoPage {
+  /** 仅来自 open 问题、尚未进入 seo_pages 的 URL 占位行；与 google_indexed 的收录状态无关。 */
+  unindexed?: boolean;
   /** 此 URL 的全部 open 问题数，不随问题筛选条件改变。 */
   open_issue_counts: { high: number; mid: number; low: number };
   /** 同一 URL 中，first_seen 等于最近一次 SEO 抓取日期的 open 问题数。 */
   new_open_issue_count: number;
   /** 命中 rules/severity/status 的问题条数；未给问题条件时是该 URL 的全部问题数。 */
   matching_issue_count: number;
-  /** 所选页面批量处理所需的实际 open 目标；不受表格问题筛选条件影响。 */
+  /** 实际 open 目标；scope=filtered 时仅含当前筛选命中问题，page_all 或省略时保留该 URL 全部 open 问题。 */
   open_issue_targets: { url: SeoIssue["url"]; rule: SeoIssue["rule"] }[];
   /** 最近可证实的问题首次发现、自动修复或人工处理日期；旧记录无法确定时为 null。不是页面内容变化时间。 */
   last_issue_change_date: ISODate | null;
@@ -793,6 +797,10 @@ export interface ScheduleVerificationDetail {
 
 export interface ScheduleVerification {
   state: "ok" | "unregistered" | "path_mismatch" | "orphaned" | "error";
+  /** 实际运行模式；缺失表示旧 bridge 未报告，不能据此认定已注册系统任务。 */
+  mode?: "system_task" | "resident";
+  /** 当前是否可请求修复，与 repaired（已执行修复）区分；缺失表示未报告。 */
+  repairable?: boolean;
   message?: string;
   repaired?: boolean;
   details?: ScheduleVerificationDetail[];
