@@ -7,7 +7,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { EdmCommandInput, EdmSkuIndexExportResult, JobResult, ListQuery, MediaPrepareSkuResult, RunLog, SkuGroupingRule, SkuImageFilters, SkuImageRow, StockStatus } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, DetailPanel, Drawer, DrawerState, FilterBar, FilterCheckbox, FilterPill, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, DetailPanel, Drawer, DrawerState, FilterBar, FilterCheckbox, FilterPill, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
 import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
 import { SkuGroupingRuleDrawer } from "./products/sku-grouping-drawer";
 import { getEdmMediaCapability } from "./edm/media-capability";
@@ -249,7 +249,7 @@ function visibleVariantTitle(value: string | null | undefined): string | null {
 
 function imageColumns(projectId: string): ColumnDef<SkuImageRow, unknown>[] {
   return [
-    { id: "sku", accessorKey: "sku", header: "SKU", meta: { width: 136, grow: 0, minWidth: 112, sticky: "left", text: "single" }, enableHiding: false, cell: ({ row }) => <span className="si-edm-sku">{row.original.sku}</span>, enableSorting: true },
+    { id: "sku", accessorKey: "sku", header: "SKU", meta: { width: 136, grow: 0, minWidth: 112, sticky: "left", text: "single" }, enableHiding: false, cell: ({ row }) => <CopyableCell value={row.original.sku} label="复制 SKU" toastMessage="已复制 SKU"><span className="si-edm-sku">{row.original.sku}</span></CopyableCell>, enableSorting: true },
     { id: "product", accessorKey: "title", header: "产品 / 变体", meta: { width: 290, grow: 2, minWidth: 210, text: "clamp2" }, enableHiding: false, cell: ({ row }) => {
       const variant = visibleVariantTitle(row.original.variant_title);
       return <span className="si-edm-product"><span className="si-edm-product-title" title={row.original.title}>{row.original.title}</span>{variant && <small>{variant}</small>}</span>;

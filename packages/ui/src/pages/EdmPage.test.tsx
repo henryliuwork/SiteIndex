@@ -44,6 +44,7 @@ afterEach(() => {
   resetEdmMediaJobMonitorForTest();
   resetEdmExportRetryStateForTest();
   resetTestApiOverrides();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -256,6 +257,19 @@ describe("EdmPage D-3 只读检查", () => {
 });
 
 describe("EdmPage SKU 图集", () => {
+  it("SKU 快捷复制保留完整值且不选中行或打开抽屉", async () => {
+    enableTableRows();
+    const row = mediaImageRow("DEMO-COPY-001", null);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    await renderEdmPage(false, true, [row]);
+    fireEvent.click(await screen.findByRole("button", { name: "复制 SKU" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(row.sku));
+    expect(await screen.findByText("已复制 SKU")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((screen.getByRole("checkbox", { name: "选择第 1 行" }) as HTMLInputElement).checked).toBe(false);
+  });
+
   it("在行详情展示图集，选中图片后保存为手动首图并刷新缓存", async () => {
     enableTableRows();
     const sku = "DEMO-GALLERY-001";

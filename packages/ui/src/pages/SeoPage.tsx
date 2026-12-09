@@ -15,7 +15,7 @@ import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerList, DrawerSect
 import { SeoFilterChip, SeoMultiFilter, SeoSingleFilter } from "./seo/filters";
 import { SeoScenarioSections } from "./seo/drawer/scenario-sections";
 import { SeoPageTable, queryFromUrl } from "./seo/page-table";
-import { SeoTodosPanel } from "./seo/seo-todos-panel";
+import { SeoUrlCell } from "./seo/url-cell";
 import { searchTextFromSearchParams, seoRouteFiltersFromSearchParams, updateSeoSearchParams, type SeoSearchParamPatch, type SeoView } from "./seo/query-params";
 
 const pageTypes: { value: PageType | "all"; label: string }[] = [
@@ -81,9 +81,9 @@ function IssueActionMenu({ issue, handlers }: { issue: SeoIssue; handlers: Issue
   </PopoverPrimitive.Root>;
 }
 
-export function issueColumns(actions?: IssueActionHandlers): ColumnDef<SeoIssue, unknown>[] {
+export function issueColumns(actions?: IssueActionHandlers, baseUrl?: string): ColumnDef<SeoIssue, unknown>[] {
   const columns: ColumnDef<SeoIssue, unknown>[] = [
-    { id: "url", accessorKey: "url", header: "页面", meta: { width: 320, grow: 2, minWidth: 220, text: "single" }, enableHiding: false, cell: ({ row }) => <code className="si-seo-url" title={row.original.url}>{displayPath(row.original.url)}</code>, enableSorting: true },
+    { id: "url", accessorKey: "url", header: "页面", meta: { width: 320, grow: 2, minWidth: 220, text: "single" }, enableHiding: false, cell: ({ row }) => <SeoUrlCell url={row.original.url} baseUrl={baseUrl}><code className="si-seo-url" title={row.original.url}>{displayPath(row.original.url)}</code></SeoUrlCell>, enableSorting: true },
     { id: "problem", accessorKey: "detail", header: "问题", meta: { width: 220, grow: 1, minWidth: 160, text: "clamp2" }, enableHiding: false, cell: ({ row }) => <span className="si-seo-issue-cell"><strong>{issueLabels[row.original.rule] ?? row.original.rule}</strong><span title={row.original.detail}>{row.original.detail}</span></span>, enableSorting: false },
     { id: "severity", accessorKey: "severity", header: "级别", meta: { width: 88, grow: 0, minWidth: 88, text: "single" }, cell: ({ row }) => <Chip tone={severityTones[row.original.severity]}>{severityLabels[row.original.severity]}</Chip>, enableSorting: true },
     { id: "status", accessorKey: "status", header: "状态", meta: { width: 88, grow: 0, minWidth: 88, text: "single" }, cell: ({ row }) => <Chip tone={statusTones[row.original.status]}>{statusLabels[row.original.status]}</Chip>, enableSorting: true },
@@ -97,9 +97,9 @@ export function issueColumns(actions?: IssueActionHandlers): ColumnDef<SeoIssue,
   return columns;
 }
 
-export function pageColumns(titleRange: [number, number], descriptionRange: [number, number]): ColumnDef<SeoRecord, unknown>[] {
+export function pageColumns(titleRange: [number, number], descriptionRange: [number, number], baseUrl?: string): ColumnDef<SeoRecord, unknown>[] {
   return [
-    { id: "url", accessorKey: "url", header: "URL", meta: { width: 300, grow: 2, minWidth: 220, text: "single" }, enableHiding: false, cell: ({ row }) => <code className="si-seo-url">{displayPath(row.original.url)}</code>, enableSorting: true },
+    { id: "url", accessorKey: "url", header: "URL", meta: { width: 300, grow: 2, minWidth: 220, text: "single" }, enableHiding: false, cell: ({ row }) => <SeoUrlCell url={row.original.url} baseUrl={baseUrl}><code className="si-seo-url">{displayPath(row.original.url)}</code></SeoUrlCell>, enableSorting: true },
     { id: "title", accessorKey: "title", header: "标题", meta: { width: 280, grow: 2, minWidth: 220, text: "single" }, enableHiding: false, cell: ({ row }) => <span className="si-seo-page-title">{row.original.title || "无 Title"}</span>, enableSorting: true },
     { id: "page_type", accessorKey: "page_type", header: "类型", meta: { width: 88, grow: 0, minWidth: 88, text: "single" }, cell: ({ row }) => <Chip tone="neutral">{pageTypeLabels[row.original.page_type]}</Chip>, enableSorting: true },
     { id: "title_length", accessorKey: "title_length", header: "Title 长度", meta: { width: 96, grow: 0, minWidth: 80, align: "end", text: "single" }, cell: ({ row }) => <span className="si-seo-length-cell">{row.original.title_length}<LengthBadge length={row.original.title_length} kind="title" range={titleRange} /></span>, enableSorting: true },
@@ -177,14 +177,6 @@ export function SeoPage() {
   useEffect(() => { setTableQuery((current) => ({ ...current, ...queryFromUrl(searchParams) })); }, [searchParams]);
   const allPageRowsQuery = useQuery({ queryKey: ["seo", "pageRows", id, tableQuery, "all"],
     queryFn: () => api.seo.listPageRows!(id, { ...tableQuery, page: 1, pageSize: 0, scope: "filtered" }), enabled: Boolean(api.seo.listPageRows) });
-  const hasTodosApi = typeof api.todos?.list === "function";
-  const seoTab: "pages" | "todos" = hasTodosApi && searchParams.get("tab") === "todos" ? "todos" : "pages";
-  const setSeoTab = (next: "pages" | "todos") => {
-    const params = new URLSearchParams(searchParams);
-    if (next === "todos") params.set("tab", "todos");
-    else params.delete("tab");
-    setSearchParams(params, { replace: true });
-  };
   const initialRouteFilters = seoRouteFiltersFromSearchParams(searchParams);
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -219,12 +211,13 @@ export function SeoPage() {
   });
   const summary = summaryQuery.data;
   const project = projectQuery.data?.summary;
+  const baseUrl = projectQuery.data?.config?.base_url;
   const titleRange = summary?.title_range ?? [30, 60];
   const descriptionRange = summary?.description_range ?? [120, 160];
   const issueList = issuesQuery.data;
   const pageList = pagesQuery.data;
   const linkList = linksQuery.data;
-  const pageColumnDefs = useMemo(() => pageColumns(titleRange, descriptionRange), [titleRange, descriptionRange]);
+  const pageColumnDefs = useMemo(() => pageColumns(titleRange, descriptionRange, baseUrl), [titleRange, descriptionRange, baseUrl]);
   const linkColumnDefs = useMemo(linkColumns, []);
   const views = [
     { value: "issues" as const, label: "问题 " + (issueList?.total ?? 0) },
@@ -343,7 +336,7 @@ export function SeoPage() {
     } : {}),
     ...(setRuleIgnored ? { ignoreRule: (issue: SeoIssue) => void ignoreIssueRule(issue.rule, true) } : {}),
   }), [ignoreIssueRule, setIssueStatus, setRuleIgnored, updateIssueStatus]);
-  const issueColumnDefs = useMemo(() => [...(issueSelectionColumn ? [issueSelectionColumn] : []), ...issueColumns(issueActionHandlers)], [issueActionHandlers, issueSelectionColumn]);
+  const issueColumnDefs = useMemo(() => [...(issueSelectionColumn ? [issueSelectionColumn] : []), ...issueColumns(issueActionHandlers, baseUrl)], [issueActionHandlers, issueSelectionColumn, baseUrl]);
 
   useEffect(() => {
     const routeFilters = seoRouteFiltersFromSearchParams(searchParams);
@@ -530,26 +523,17 @@ export function SeoPage() {
       </>}
       overflow={[
         { label: runKind === "crawl" ? "正在重新抓取…" : "重新抓取 SEO 数据", onSelect: () => void recrawl(), disabled: busy, icon: <RefreshCw size={14} /> },
-        ...(setIssueStatus && (api.seo.listPageRows || issueQuery.filters?.status === "open") && seoTab === "pages" ? [{ label: `批量处理当前筛选结果（${filteredIssueCount} 条）`, onSelect: () => void handleBulkResolve(), disabled: busy || (Boolean(api.seo.listPageRows) && (allPageRowsQuery.isFetching || allPageRowsQuery.isError)) || filteredIssueCount === 0 }] : []),
+        ...(setIssueStatus && (api.seo.listPageRows || issueQuery.filters?.status === "open") ? [{ label: `批量处理当前筛选结果（${filteredIssueCount} 条）`, onSelect: () => void handleBulkResolve(), disabled: busy || (Boolean(api.seo.listPageRows) && (allPageRowsQuery.isFetching || allPageRowsQuery.isError)) || filteredIssueCount === 0 }] : []),
       ]}
     />}>
     <div className={`si-page si-seo-page${api.seo.listPageRows ? " has-page-table" : ""}`}>
     <ProjectTabPanel projectId={project.id} tab="seo">
-      {seoTab === "todos" ? <>
-        {hasTodosApi && <div className="si-seo-top-row">
-          <Segmented value={seoTab} options={[{ value: "pages", label: "页面与问题" }, { value: "todos", label: "SEO 待办" }]} onChange={setSeoTab} ariaLabel="SEO优化板块" />
-        </div>}
-        <SeoTodosPanel id={id} />
-      </> : <>
       {!api.seo.listPageRows && <>
-        {hasTodosApi && <div className="si-seo-view-switch">
-          <Segmented value={seoTab} options={[{ value: "pages", label: "页面与问题" }, { value: "todos", label: "SEO 待办" }]} onChange={setSeoTab} ariaLabel="SEO优化板块" />
-        </div>}
         <div className="si-seo-kpis">{summaryQuery.isLoading ? <div className="si-query-loading" role="status">正在加载 SEO 概览…</div> : summaryQuery.isError || !summary ? <ApiErrorNotice label="SEO 概览加载失败。" error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} /> : summary.kpis.map((metric) => <KpiCard key={metric.key} metric={metric} />)}</div>
         {summary?.crawled_at && <p className="si-seo-data-date">SEO 抓取数据截至 {formatDateTime(summary.crawled_at)}</p>}
       </>}
       {progressText && <Notice className="si-seo-progress" tone="info">{progressText}{progressPct != null && ` · ${progressPct}%`}</Notice>}
-      {api.seo.listPageRows ? <SeoPageTable query={tableQuery} setQuery={setTableQuery} id={id} summary={summary} onOpen={(url, unindexed) => showPageDetail(url, null, unindexed)} leading={hasTodosApi ? <Segmented value={seoTab} options={[{ value: "pages", label: "页面与问题" }, { value: "todos", label: "SEO 待办" }]} onChange={setSeoTab} ariaLabel="SEO优化板块" /> : undefined} /> : <>
+      {api.seo.listPageRows ? <SeoPageTable query={tableQuery} setQuery={setTableQuery} id={id} summary={summary} baseUrl={baseUrl} onOpen={(url, unindexed) => showPageDetail(url, null, unindexed)} /> : <>
       <div className="si-seo-view-switch">
         <Segmented value={view} options={views} onChange={changeView} ariaLabel="SEO 视图" />
       </div>
@@ -580,7 +564,6 @@ export function SeoPage() {
           {orphansQuery.isLoading ? <span role="status">正在加载孤立页面…</span> : orphansQuery.isError ? <ApiErrorNotice label="孤立页面加载失败。" error={orphansQuery.error} onRetry={() => void orphansQuery.refetch()} /> : orphansQuery.data?.length ? orphansQuery.data.map((url) => <button type="button" key={url} onClick={() => showPageDetail(url)}><code>{displayPath(url)}</code><span>查看详情</span></button>) : <span>没有孤立页面。</span>}
         </div>
       </details>}
-      </>}
       </>}
     </ProjectTabPanel>
     <Drawer open={Boolean(selectedUrl)} onOpenChange={(open) => { if (!open) { setSelectedUrl(null); setSelectedLink(null); } }} title={(!selectedUnindexed && detailQuery.data?.title) || (selectedUrl ? displayPath(selectedUrl) : "页面详情")}>

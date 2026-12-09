@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { EXIT, type InventorySummary, type JobResult, type ListQuery, type ProductFilters, type ProductFull, type ProductView, type SkuStockFilters, type SkuStockView } from "@siteindex/shared";
@@ -11,6 +11,7 @@ import { ProductsPage, ProductThumbnail } from "./ProductsPage";
 import { route as inventoryRoute } from "./inventory/route";
 import { formatInStockVariants, formatPriceRange, formatProductPrice, matchesFilteredStockRows, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus } from "./products/merged-rows";
 import { sortRows } from "../components/utils";
+import { projectQueryKeys } from "../project-queries";
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -131,6 +132,8 @@ const productManagement: NonNullable<InventorySummary["product_management"]> = {
 };
 
 async function renderProductsPage(options: {
+  queryClient?: QueryClient;
+  projectReady?: Promise<void>;
   products?: ProductView[];
   parentStocks?: SkuStockView[];
   stockRows?: SkuStockView[];
@@ -149,17 +152,20 @@ async function renderProductsPage(options: {
   const project = await mockApi.projects.get("demo");
   const originalSummary = mockApi.inventory.summary;
   mockApi.inventory.summary = vi.fn(async (id, range) => ({ ...await originalSummary(id, range), product_management: options.productManagement }));
-  mockApi.projects.get = vi.fn(async () => ({
-    ...project,
-    summary: options.syncAt
-      ? { ...project.summary, sync: { ...project.summary.sync, state: "ok" as const, at: options.syncAt } }
-      : project.summary,
-    config: {
-      ...project.config,
-      crawl: options.feedlessCollection ? { ...project.config.crawl, feed_url: "", auto_collect_products: true } : project.config.crawl,
-      sku_grouping: { enabled: options.groupingEnabled !== false, rule: { type: "regex" as const, value: "^(.+?)\\d{2}$" } },
-    },
-  }));
+  mockApi.projects.get = vi.fn(async () => {
+    await options.projectReady;
+    return {
+      ...project,
+      summary: options.syncAt
+        ? { ...project.summary, sync: { ...project.summary.sync, state: "ok" as const, at: options.syncAt } }
+        : project.summary,
+      config: {
+        ...project.config,
+        crawl: options.feedlessCollection ? { ...project.config.crawl, feed_url: "", auto_collect_products: true } : project.config.crawl,
+        sku_grouping: { enabled: options.groupingEnabled !== false, rule: { type: "regex" as const, value: "^(.+?)\\d{2}$" } },
+      },
+    };
+  });
   mockApi.products.list = vi.fn(async (_id: string, query: ListQuery<ProductFilters>) => {
     const rows = query.filters?.parent_only
       ? products.filter((product) => product.row_kind !== "child")
@@ -173,7 +179,7 @@ async function renderProductsPage(options: {
   });
   if (options.detail) mockApi.products.get = vi.fn(async () => options.detail!);
   setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback, apiErrorDetails: () => null });
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = options.queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   function CurrentLocation() {
     const location = useLocation();
     return <output data-testid="current-location">{location.pathname}{location.search}{location.hash}</output>;
@@ -202,6 +208,71 @@ function findCell(row: HTMLElement, headerName: string): string | undefined {
 }
 
 describe("产品页正价与来源库存口径", () => {
+  it("项目配置延迟返回时只初始化一次父 SKU 偏好", async () => {
+    let releaseProject!: () => void;
+    const projectReady = new Promise<void>((resolve) => { releaseProject = resolve; });
+    window.localStorage.setItem("siteindex.parentSku.demo", "false");
+    const mockApi = await renderProductsPage({ projectReady });
+    expect(screen.getByText("正在加载项目信息…")).toBeTruthy();
+    await act(async () => { releaseProject(); });
+    const row = await screen.findByText("虚构组合商品子款", { selector: "strong" });
+    expect(row).toBeTruthy();
+    expect(screen.getByRole("button", { name: "显示子 SKU" }).getAttribute("aria-pressed")).toBe("true");
+    expect(mockApi.products.list).toHaveBeenLastCalledWith("demo", expect.objectContaining({ filters: expect.objectContaining({ parent_only: undefined }) }));
+  });
+
+  it("后台项目配置重取与分组开关变化保留搜索、筛选、排序和选中抽屉", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const mockApi = await renderProductsPage({ queryClient });
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "显示子 SKU" }));
+    await screen.findByText("虚构组合商品子款", { selector: "strong" });
+    const input = screen.getByRole("searchbox", { name: "搜索产品与 SKU" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "虚构" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "仅关注分类" }));
+    const row = await screen.findByText("虚构组合商品子款", { selector: "strong" });
+    fireEvent.click(screen.getByRole("button", { name: "SKU" }));
+    const sortHeader = screen.getByRole("columnheader", { name: /SKU/ });
+    expect(sortHeader.getAttribute("aria-sort")).toBe("ascending");
+    const watched = screen.getByRole("checkbox", { name: "仅关注分类" });
+    fireEvent.click(row);
+    const drawer = await screen.findByRole("dialog");
+    const calls = vi.mocked(mockApi.products.list).mock.calls.length;
+    const project = await mockApi.projects.get("demo");
+    for (const enabled of [false, true]) {
+      let finishRefetch!: () => void;
+      const ready = new Promise<void>((resolve) => { finishRefetch = resolve; });
+      vi.mocked(mockApi.projects.get).mockImplementationOnce(async () => {
+        await ready;
+        return { ...project, config: { ...project.config, sku_grouping: { ...project.config.sku_grouping!, enabled } } };
+      });
+      let refetch!: Promise<void>;
+      await act(async () => { refetch = queryClient.invalidateQueries({ queryKey: projectQueryKeys.detail("demo") }); });
+      expect(input.isConnected).toBe(true);
+      expect(drawer.isConnected).toBe(true);
+      await act(async () => { finishRefetch(); await refetch; });
+      expect(input.value).toBe("虚构");
+      expect(watched.getAttribute("aria-checked")).toBe("true");
+      expect(sortHeader.getAttribute("aria-sort")).toBe("ascending");
+      expect(drawer.isConnected).toBe(true);
+      expect(screen.getByRole("dialog")).toBe(drawer);
+      expect(vi.mocked(mockApi.products.list).mock.calls.length).toBe(calls);
+    }
+  });
+
+  it("SKU 快捷复制保留完整值且不打开行抽屉", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const mockApi = await renderProductsPage();
+    const get = vi.spyOn(mockApi.products, "get");
+    fireEvent.click(await screen.findByRole("button", { name: "复制 SKU" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("DEMO001A"));
+    expect(await screen.findByText("已复制 SKU")).toBeTruthy();
+    expect(get).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it.each([
     [0, 0, "—"], [null, null, "—"], [undefined, undefined, "—"],
     [-1, 0, "—"], [NaN, Infinity, "—"], [39.99, 39.99, "39.99"],
