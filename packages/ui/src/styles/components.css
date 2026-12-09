@@ -24,6 +24,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visib
 .si-button-ghost:hover:not(:disabled), .si-button-quiet:hover:not(:disabled) { border-color: transparent; background: var(--color-neutral-soft); color: var(--color-ink); }
 .si-button-small { height: var(--control-height-compact); min-width: var(--control-min-width-compact); padding: 0 var(--space-2); font-size: var(--fs-body); }
 .si-button-icon { display: inline-grid; place-items: center; }
+.si-copyable-cell { display: flex; min-width: 0; max-width: 100%; align-items: center; gap: var(--gap-inline); }
+.si-copyable-cell-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.si-copyable-cell-button { flex: 0 0 var(--control-height-compact); width: var(--control-height-compact); min-width: var(--control-height-compact); padding: 0; opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+.si-copyable-cell:hover .si-copyable-cell-button,
+tr:hover .si-copyable-cell-button,
+.si-copyable-cell:focus-within .si-copyable-cell-button { opacity: 1; pointer-events: auto; }
+.si-copyable-cell-button[data-copied="true"] { color: var(--color-brand-strong); }
+.si-copyable-cell-fallback { position: fixed; inset: 0 auto auto 0; opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .si-copyable-cell-button { transition: none; } }
 .si-input-with-action { display: flex; min-width: 0; align-items: center; gap: var(--input-with-action-gap); }
 .si-input-with-action > input { width: 100%; min-width: 0; height: var(--control-height); flex: 1 1 auto; }
 .si-input-with-action-actions { display: flex; flex: none; align-items: center; gap: var(--input-with-action-gap); }

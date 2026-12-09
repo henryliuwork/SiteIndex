@@ -25,7 +25,7 @@ function CurrentPath() {
 describe("ProjectHeader compact layout", () => {
   it("uses one navigation/action row inside PageFrame without repeating project identity", () => {
     const { container } = render(<MemoryRouter><PageFrame kind="project" header={<ProjectHeader
-      project={{ ...project, storage_location: "known_cloud_sync" }} activeTab="products" hasTabPanel
+      project={{ ...project, storage_location: "known_cloud_sync", path: "C:/Projects/demo-store", attention_count: 5 }} activeTab="products" hasTabPanel
       status={<span>同步完成</span>} pageTitle="产品" pageMeta="数据日期：11-08 17:00"
       actions={<Button>导出 CSV</Button>}
     />}><p>内容</p></PageFrame></MemoryRouter>);
@@ -38,7 +38,9 @@ describe("ProjectHeader compact layout", () => {
     expect(header?.textContent).not.toContain("同步完成");
     expect(header?.textContent).not.toContain("11-08 17:00");
     expect(header?.querySelector(`#${projectTabId(project.id, "products")}`)).not.toBeNull();
-    expect(within(header as HTMLElement).getByRole("button", { name: /项目待办/ })).toBeTruthy();
+    expect(within(header as HTMLElement).queryByRole("button", { name: /项目待办/ })).toBeNull();
+    expect(within(header as HTMLElement).getByRole("button", { name: "打开项目文件夹" })).toBeTruthy();
+    expect(header?.querySelectorAll(".si-icon-circle-button")).toHaveLength(1);
     expect(within(header as HTMLElement).queryByRole("button", { name: /README/i })).toBeNull();
   });
 
@@ -50,19 +52,20 @@ describe("ProjectHeader compact layout", () => {
     const scoped = within(container);
 
     expect(PROJECT_TABS.map(({ value }) => value)).toEqual([
-      "overview", "products", "seo", "content", "edm", "design", "runs", "settings",
+      "overview", "products", "seo", "edm", "content", "design", "runs", "settings",
     ]);
 
     const destinations = [
       ["概览", "/p/demo-store"],
       ["产品", "/p/demo-store/products"],
       ["SEO", "/p/demo-store/seo"],
-      ["内容", "/p/demo-store/content"],
       ["EDM", "/p/demo-store/edm"],
+      ["内容", "/p/demo-store/content"],
       ["设计", "/p/demo-store/design"],
       ["运行", "/p/demo-store/runs"],
       ["设置", "/p/demo-store/settings/config"],
     ] as const;
+    expect(scoped.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(destinations.map(([label]) => label));
     for (const [label, path] of destinations) {
       fireEvent.click(scoped.getByRole("tab", { name: label }));
       expect(scoped.getByTestId("current-path").textContent).toBe(path);
