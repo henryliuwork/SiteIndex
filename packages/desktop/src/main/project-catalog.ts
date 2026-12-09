@@ -109,7 +109,21 @@ export function createProjectCatalog(
     const projectWatch: ProjectWatch = { entry, watcher, timer: null };
     watches.set(key, projectWatch);
 
-    watcher.on("all", () => {
+    watcher.on("all", (event, filePath) => {
+      if (event !== "add" && event !== "change" && event !== "unlink") return;
+      const relativePath = path.relative(entry.path, filePath).replace(/\\/g, "/").toLowerCase();
+      const name = path.posix.basename(relativePath);
+      if (name === "lock.json" || /\.(?:lock|tmp|part)(?:$|[-.])/.test(name) || name.endsWith("~")) return;
+      const internalData = [PATHS, pathsFor("workspace")].some((paths) => {
+        const todoDirectory = `${path.posix.dirname(paths.todos)}/`;
+        return relativePath === paths.todos
+          || relativePath.startsWith(`${paths.index}/runs/logs/`)
+          || relativePath.startsWith(`${paths.jobLogsDir}/`)
+          || (relativePath.startsWith(todoDirectory) && !name.startsWith("manual")
+            && relativePath.slice(todoDirectory.length).includes("scan"));
+      });
+      // 读盘扫描和原子写入的中间文件不应触发下一轮查询；业务数据仍走原有防抖。
+      if (internalData) return;
       if (projectWatch.timer) clearTimeout(projectWatch.timer);
       projectWatch.timer = setTimeout(() => {
         projectWatch.timer = null;
