@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Download, ExternalLink, FileText, Image as ImageIcon, MoreHorizontal, Plus, RefreshCw, Settings2, Tag, Trash2, TrendingUp, X } from "lucide-react";
@@ -8,7 +8,7 @@ import { EXIT, type HistoryRange, type InventorySummary, type InventoryTimelineR
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerKeyValueList, DrawerList, DrawerMetricGrid, DrawerSection, DrawerState, FilterBar, FilterCheckbox, formatDateTime, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, Select, SummaryLine, TableToolbar, useToast, stockTone } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, Drawer, DrawerKeyValueList, DrawerList, DrawerMetricGrid, DrawerSection, DrawerState, FilterBar, FilterCheckbox, formatDateTime, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, Select, SummaryLine, TableToolbar, useToast, stockTone } from "../components";
 import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
 import { formatInventoryDetailDuration, formatInventoryTableDuration, InventoryHistoryCell, InventoryRateCell } from "./inventory/table-cells";
 import { hasFeedlessProductCollection } from "./project-settings-config/product-source";
@@ -45,7 +45,7 @@ function initialQuery(): ProductManagementQuery { return { page: 1, pageSize: 50
 function productColumns(onOpen: (row: ProductManagementRow) => void, onOpenUrl: (url: string) => void): ColumnDef<ProductManagementRow, unknown>[] {
   return [
     { id: "sku", accessorFn: (row) => row.sku, header: "SKU", meta: { width: 150, grow: 0, minWidth: 120, sticky: "left", align: "start", text: "single" }, enableHiding: false, cell: ({ row }) =>
-      <code className={`si-product-sku${row.original.kind === "child" ? " is-child" : ""}`} title={row.original.sku ?? undefined}>{row.original.sku ?? "—"}</code>, enableSorting: true },
+      row.original.sku ? <CopyableCell value={row.original.sku} label="复制 SKU" toastMessage="已复制 SKU"><code className={`si-product-sku${row.original.kind === "child" ? " is-child" : ""}`}>{row.original.sku}</code></CopyableCell> : "—", enableSorting: true },
     { id: "product", accessorFn: (row) => row.product.title, header: "产品名称", meta: { width: 270, grow: 2, minWidth: 220, sticky: "left", align: "start", text: "single" }, enableHiding: false, cell: ({ row }) => {
       const product = row.original.product;
       return <span className="si-product-main-cell">
@@ -558,6 +558,7 @@ export function ProductsPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [query, setQuery] = useState<ProductManagementQuery>(initialQuery);
+  const parentPreferenceProject = useRef<string | null>(null);
   const [selectedRow, setSelectedRow] = useState<ProductManagementRow | null>(null);
   const [drawerSegment, setDrawerSegment] = useState<DrawerSegment>("overview");
   const [selectedHistorySku, setSelectedHistorySku] = useState("");
@@ -649,10 +650,17 @@ export function ProductsPage() {
   const drawerVariants = useMemo(() => detail ? buildDrawerVariants(detail, detailStockQuery.data?.rows ?? []) : [], [detail, detailStockQuery.data?.rows]);
 
   useEffect(() => {
-    const preferredParent = resolveParentSkuPreference(id, groupingEnabled, true);
-    setQuery({ ...initialQuery(), filters: { parent_only: preferredParent } });
+    parentPreferenceProject.current = null;
+    setQuery(initialQuery());
     setSelectedRow(null); setDrawerSegment("overview"); setSelectedHistorySku(""); setHistoryRange(30); setTrendSelection(null); setShowDefaultCategories(null); setCategoriesExpanded(false); setTrendDrawerOpen(false); setGroupingDrawerOpen(false); setTagDialogOpen(false); setReportOpen(false); setDeleteTag(null); setGuardAbortRunId(null);
-  }, [id, groupingEnabled]);
+  }, [id]);
+  useEffect(() => {
+    if (!projectQuery.data || parentPreferenceProject.current === id) return;
+    parentPreferenceProject.current = id;
+    const preferredParent = resolveParentSkuPreference(id, groupingEnabled, true);
+    setQuery((current) => current.filters?.parent_only === preferredParent ? current
+      : { ...current, filters: { ...current.filters, parent_only: preferredParent } });
+  }, [id, projectQuery.data, groupingEnabled]);
   useEffect(() => {
     if (!activeRunId) return;
     const unsubscribeProgress = api.jobs.onProgress((progress) => { if (progress.runId === activeRunId) setSyncMessage(progress.message); });

@@ -779,7 +779,7 @@ async function inspectPage(page: Page): Promise<{
     for (const target of clickTargets) {
       const rect = target.getBoundingClientRect();
       const style = getComputedStyle(target);
-      if (rect.width < 2 || rect.height < 2 || style.display === "none" || style.visibility === "hidden") continue;
+      if (rect.width < 2 || rect.height < 2 || style.display === "none" || style.visibility === "hidden" || (style.opacity === "0" && style.pointerEvents === "none")) continue;
       if (rect.bottom <= 0 || rect.top >= window.innerHeight || rect.right <= 0 || rect.left >= window.innerWidth) continue;
       let clip = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
       for (let ancestor = target.parentElement; ancestor && ancestor !== document.body; ancestor = ancestor.parentElement) {

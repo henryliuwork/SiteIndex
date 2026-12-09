@@ -44,6 +44,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetTestApiOverrides();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -68,7 +69,7 @@ function SearchProbe() {
   return <output data-testid="search-params">{location.search}</output>;
 }
 
-async function renderSeoPage(mockApi: ReturnType<typeof createMockApi>, route = "/p/demo/seo", pageTable = false) {
+async function renderSeoPage(mockApi: ReturnType<typeof createMockApi>, route = "/p/demo/seo", pageTable = false, onClick?: () => void) {
   if (!pageTable) delete mockApi.seo.listPageRows;
   setTestApiOverrides({
     api: mockApi,
@@ -79,14 +80,14 @@ async function renderSeoPage(mockApi: ReturnType<typeof createMockApi>, route = 
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={queryClient}>
+    <div onClick={onClick}><QueryClientProvider client={queryClient}>
       <ToastProvider>
         <MemoryRouter initialEntries={[route]}>
           <Routes><Route path="/p/:id/seo" element={<SeoPage />} /></Routes>
           <SearchProbe />
         </MemoryRouter>
       </ToastProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider></div>,
   );
   return queryClient;
 }
@@ -107,7 +108,7 @@ describe("SeoPage 问题处理", () => {
     ]);
     const page = await createMockApi().seo.listPageRows!("demo", { page: 1, pageSize: 50 });
     const onQueryChange = vi.fn();
-    render(<DataTable
+    render(<ToastProvider><DataTable
       tableId="seo.pageRows.sort-audit"
       rows={page.rows.slice(0, 2)}
       total={2}
@@ -117,7 +118,7 @@ describe("SeoPage 问题处理", () => {
       getRowId={(row) => row.url}
       height={300}
       showPagination={false}
-    />);
+    /></ToastProvider>);
 
     fireEvent.click(screen.getByRole("button", { name: "待处理问题" }));
     await waitFor(() => expect(onQueryChange).toHaveBeenCalledWith(expect.objectContaining({ sort: { field: "open_high", dir: "asc" } })));
@@ -392,6 +393,47 @@ describe("SeoPage 问题处理", () => {
 });
 
 describe("SeoPage 单页面表", () => {
+  it.each(["/p/demo/seo", "/p/demo/seo?tab=todos"])("%s 直接展示页面与问题，不渲染 SEO 待办子 Tab", async (route) => {
+    const mockApi = createMockApi();
+    const todos = vi.spyOn(mockApi.todos!, "list");
+    await renderSeoPage(mockApi, route, true);
+    expect(await screen.findByRole("table", { name: "seo.pageRows 数据表" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "SEO优化板块" })).toBeNull();
+    expect(screen.queryByText("SEO 待办")).toBeNull();
+    expect(screen.queryByRole("table", { name: "seo.todos 数据表" })).toBeNull();
+    expect(todos).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["aggregate", "https://other.example.test/products/a?color=red#details", "https://other.example.test/products/a?color=red#details"],
+    ["aggregate", "http://other.example.test/a", "http://other.example.test/a"],
+    ["aggregate", "/products/a?color=red", "https://demo-store.example.test/products/a?color=red"],
+    ["issues", "/products/a?color=red", "https://demo-store.example.test/products/a?color=red"],
+    ["pages", "products/a", "https://demo-store.example.test/products/a"],
+  ])("%s 表复制 %s 的绝对 URL 且不打开抽屉", async (view, url, expected) => {
+    const mockApi = createMockApi();
+    const project = await mockApi.projects.get("demo");
+    vi.spyOn(mockApi.projects, "get").mockResolvedValue({ ...project, config: { ...project.config, base_url: "https://demo-store.example.test" } });
+    const result = await mockApi.seo.listPageRows!("demo", { page: 1, pageSize: 50 });
+    mockApi.seo.listPageRows = vi.fn(async () => ({ ...result, rows: [{ ...result.rows[0]!, url }] }));
+    const issues = await mockApi.seo.listIssues("demo", { page: 1, pageSize: 50 });
+    vi.spyOn(mockApi.seo, "listIssues").mockResolvedValue({ ...issues, rows: [{ ...issues.rows[0]!, url }] });
+    const pages = await mockApi.seo.listPages("demo", { page: 1, pageSize: 50 });
+    vi.spyOn(mockApi.seo, "listPages").mockResolvedValue({ ...pages, rows: [{ ...pages.rows[0]!, url }] });
+    const getPage = vi.spyOn(mockApi.seo, "getPage");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const bubbled = vi.fn();
+    await renderSeoPage(mockApi, `/p/demo/seo?view=${view}`, view === "aggregate", bubbled);
+    const button = await screen.findByRole("button", { name: "复制 URL" });
+    fireEvent.click(button);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expected));
+    expect(await screen.findByText("已复制 URL")).toBeTruthy();
+    expect(bubbled).not.toHaveBeenCalled();
+    expect(getPage).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("页头批量与导出复用页面筛选并覆盖分页外结果", async () => {
     const api = createMockApi();
     const source = await api.seo.listPageRows!("demo", { page: 1, pageSize: 50 });
@@ -524,14 +566,13 @@ describe("SeoPage 单页面表", () => {
 });
 
 describe("SeoPage 概览跳转筛选", () => {
-  it.each(["partial", "failed", "not_run"] as const)("SEO 待办扫描 %s 时展示原因和重试而非空表", async (status) => {
+  it("旧待办链接在兼容版本也回落主表并保留问题筛选", async () => {
     const mockApi = createMockApi();
-    const list = vi.spyOn(mockApi.todos!, "list").mockResolvedValue({ items: [], scan: { status, evaluated_at: null } });
-    await renderSeoPage(mockApi, "/p/demo/seo?tab=todos");
-    expect(await screen.findByText("SEO 待办数据不可用或不完整")).toBeTruthy();
-    expect(screen.queryByRole("table", { name: "seo.todos 数据表" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "重试" }));
-    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    const list = vi.spyOn(mockApi.seo, "listIssues");
+    await renderSeoPage(mockApi, "/p/demo/seo?tab=todos&status=open&rule=desc_missing");
+    expect(await screen.findByRole("table", { name: "seo.issues.v2 数据表" })).toBeTruthy();
+    expect(screen.queryByText("SEO 待办")).toBeNull();
+    expect(list).toHaveBeenCalledWith("demo", expect.objectContaining({ filters: expect.objectContaining({ status: "open", rules: ["desc_missing"] }) }));
   });
   it("从 rule 和 status 参数恢复问题类型并在下拉中回显选中项", async () => {
     const mockApi = createMockApi();

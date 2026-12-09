@@ -8,6 +8,7 @@ import { api, apiErrorMessage } from "../../api";
 import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerFooter, DrawerSection, DrawerState, FilterBar, InfoTooltip, SearchInput, Select, SummaryLine, TableToolbar, formatDateTime, useToast } from "../../components";
 import { SeoFilterChip, SeoMultiFilter, SeoSingleFilter } from "./filters";
 import { searchTextFromSearchParams, seoRouteFiltersFromSearchParams, updateSeoSearchParams } from "./query-params";
+import { SeoUrlCell } from "./url-cell";
 
 const pageTypes: { value: PageType | "all"; label: string }[] = [
   { value: "all", label: "全部" }, { value: "home", label: "首页" }, { value: "collection", label: "分类" },
@@ -27,13 +28,13 @@ function path(url: string) {
   catch { return url; }
 }
 
-export function seoPageTableColumns(rows: readonly Pick<SeoPageTableRow, "links_internal_in" | "links_internal_out" | "last_issue_change_date">[] = []): ColumnDef<SeoPageTableRow, unknown>[] {
+export function seoPageTableColumns(rows: readonly Pick<SeoPageTableRow, "links_internal_in" | "links_internal_out" | "last_issue_change_date">[] = [], baseUrl?: string): ColumnDef<SeoPageTableRow, unknown>[] {
   const linksInEmpty = rows.length > 0 && rows.every((row) => row.links_internal_in == null);
   const linksOutEmpty = rows.length > 0 && rows.every((row) => row.links_internal_out == null);
   const issueDateEmpty = rows.length > 0 && rows.every((row) => row.last_issue_change_date == null);
   return [
     { id: "url", accessorKey: "url", header: "URL", meta: { width: 130, grow: 2, minWidth: 130, text: "single" }, enableHiding: false, cell: ({ row }) =>
-      <code className="si-seo-url" title={row.original.url}>{path(row.original.url)}</code>, enableSorting: true },
+      <SeoUrlCell url={row.original.url} baseUrl={baseUrl}><code className="si-seo-url" title={row.original.url}>{path(row.original.url)}</code></SeoUrlCell>, enableSorting: true },
     { id: "title", accessorKey: "title", header: "标题", meta: { width: 150, grow: 2, minWidth: 150, text: "single" }, enableHiding: false, cell: ({ row }) =>
       <span className="si-seo-page-title">{row.original.unindexed ? <Chip tone="neutral">未抓取</Chip> : row.original.title || "无 Title"}</span>, enableSorting: true },
     { id: "page_type", accessorKey: "page_type", header: "类型", meta: { width: 80, grow: 0, minWidth: 80, text: "single" }, cell: ({ row }) => pageTypeLabels[row.original.page_type], enableSorting: true },
@@ -57,7 +58,7 @@ export function queryFromUrl(params: URLSearchParams): SeoPageTableQuery {
       ...(summary && summaryFilters.has(summary) ? { summary: summary as NonNullable<SeoPageTableFilters["summary"]> } : {}) } };
 }
 
-export function SeoPageTable({ id, summary, onOpen, leading, query, setQuery }: { id: string; summary?: SeoSummary; onOpen: (url: string, unindexed?: boolean) => void; leading?: React.ReactNode; query: SeoPageTableQuery; setQuery: React.Dispatch<React.SetStateAction<SeoPageTableQuery>> }) {
+export function SeoPageTable({ id, summary, onOpen, baseUrl, query, setQuery }: { id: string; summary?: SeoSummary; onOpen: (url: string, unindexed?: boolean) => void; baseUrl?: string; query: SeoPageTableQuery; setQuery: React.Dispatch<React.SetStateAction<SeoPageTableQuery>> }) {
   const [, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -94,7 +95,7 @@ export function SeoPageTable({ id, summary, onOpen, leading, query, setQuery }: 
       }} />,
     };
   }, [selectedPageUrls, visibleRows]);
-  const defs = useMemo(() => [...(selectionColumn ? [selectionColumn] : []), ...seoPageTableColumns(visibleRows)], [selectionColumn, visibleRows]);
+  const defs = useMemo(() => [...(selectionColumn ? [selectionColumn] : []), ...seoPageTableColumns(visibleRows, baseUrl)], [selectionColumn, visibleRows, baseUrl]);
   const filters = query.filters ?? {};
   const write = (patch: Record<string, string | string[] | null>) =>
     setSearchParams((current) => updateSeoSearchParams(current, patch), { replace: true });
@@ -146,10 +147,9 @@ export function SeoPageTable({ id, summary, onOpen, leading, query, setQuery }: 
   };
 
   return <>
-    {(leading || pageSummary) && <div className="si-seo-top-row">
-      {leading}
-      {pageSummary && <SummaryLine items={summaryItems} ariaLabel="SEO 摘要"
-        timeNote={summary?.crawled_at ? `SEO 抓取于 ${formatDateTime(summary.crawled_at)}` : undefined} />}
+    {pageSummary && <div className="si-seo-top-row">
+      <SummaryLine items={summaryItems} ariaLabel="SEO 摘要"
+        timeNote={summary?.crawled_at ? `SEO 抓取于 ${formatDateTime(summary.crawled_at)}` : undefined} />
     </div>}
     {pageRows.isLoading && !pageRows.data ? <div className="si-query-loading" role="status">正在加载 SEO 页面…</div>
       : pageRows.isError && !pageRows.data ? <ApiErrorNotice label="SEO 页面列表加载失败。" error={pageRows.error} onRetry={() => void pageRows.refetch()} />

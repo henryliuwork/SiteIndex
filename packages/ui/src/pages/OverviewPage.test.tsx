@@ -45,6 +45,14 @@ async function renderOverview(mockApi: ReturnType<typeof createMockApi>) {
 }
 
 describe("OverviewPage 布局和操作", () => {
+  it("系统提醒中的 SEO 入口直接打开 SEO 主表，不携带旧待办 Tab", async () => {
+    await renderOverview(createMockApi());
+    const link = await screen.findByRole("link", { name: /^SEO 待办/ });
+    expect(link.getAttribute("href")).toBe("/p/demo/seo");
+    fireEvent.click(link);
+    expect(screen.getByTestId("current-location").textContent).toBe("/p/demo/seo");
+  });
+
   it("系统提醒标题直达 active 待办，单项携带稳定待办 key", async () => {
     await renderOverview(createMockApi());
     const module = await screen.findByRole("region", { name: "系统提醒" });
@@ -105,7 +113,7 @@ describe("OverviewPage 布局和操作", () => {
     await waitFor(() => expect(document.querySelectorAll(".si-overview-module-metric[href]").length).toBeGreaterThanOrEqual(8));
     const links = [...document.querySelectorAll<HTMLAnchorElement>(".si-overview-module-metric[href]")].slice(0, 8);
     expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
-      ["SEO 待办1", "/p/demo/seo?tab=todos"],
+      ["SEO 待办1", "/p/demo/seo"],
       ["在线率75%", "/p/demo/products?summary_metric=in_stock"],
       ["今日变化2", "/p/demo/products?summary_metric=changed"],
       ["长期缺货3", "/p/demo/products?summary_metric=out_of_stock_7d"],
