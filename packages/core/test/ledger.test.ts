@@ -22,6 +22,34 @@ afterEach(async () => {
 });
 
 describe("core ledger mutations", () => {
+  it.each(["legacy", "workspace"])("rejects invalid keyword batches before writing in %s layout without leaking values", async (layout) => {
+    const projectPath = await makeProject();
+    if (layout === "workspace") await rename(path.join(projectPath, "index"), path.join(projectPath, "_site-index"));
+    const filePath = path.join(projectPath, layout === "workspace" ? "_site-index/content/keywords.jsonl" : PATHS.keywords);
+    const original = await readFile(filePath);
+    const valid = {
+      keyword: "private-keyword-canary", target_url: "https://private.example/canary", role: "secondary",
+      intent: "commercial", cluster: "synthetic", status: "planned", updated_at: "2026-10-22",
+    };
+    for (const invalid of [
+      { keyword: valid.keyword, target_url: valid.target_url },
+      { ...valid, intent: "private-intent-canary" },
+      { ...valid, status: "private-status-canary" },
+      { ...valid, role: "private-role-canary" },
+      { ...valid, updated_at: "private-date-canary" },
+    ]) {
+      const result = upsertLedger(projectPath, "keywords", [
+        { keyword: "cardinal feeder", note: "must not commit" }, invalid,
+      ]);
+      await expect(result).rejects.toMatchObject({ code: "CONFIG_INVALID" });
+      await expect(result).rejects.toThrow(/role|cluster|intent|status|updated_at/u);
+      await result.catch((error: Error) => {
+        expect(error.message).not.toMatch(/private-|must not commit/u);
+      });
+      expect(await readFile(filePath)).toEqual(original);
+    }
+  }, 15_000);
+
   it("normalizes keyword and domain keys, merges only supplied fields and fills site-local dates", async () => {
     const projectPath = await makeProject();
     const now = new Date("2026-10-22T01:00:00.000Z");
@@ -121,13 +149,16 @@ describe("core ledger mutations", () => {
 
     const now = new Date("2026-10-22T01:00:00.000Z");
     await expect(upsertLedger(projectPath, "keywords", [{
-      keyword: " workspace keyword ", role: "secondary", intent: "commercial", cluster: "synthetic", status: "planned",
+      keyword: " workspace keyword ", target_url: null, role: "secondary", intent: "commercial", cluster: "synthetic", status: "planned",
+      observation: { clicks: 3 },
     }], { now })).resolves.toMatchObject({ added: 1, total: expect.any(Number) });
 
     const workspaceKeywords = path.join(projectPath, "_site-index/content/keywords.jsonl");
     expect(await readJsonl(workspaceKeywords)).toContainEqual(expect.objectContaining({
-      keyword: "workspace keyword", updated_at: "2026-10-21",
+      keyword: "workspace keyword", updated_at: "2026-10-21", observation: { clicks: 3 },
     }));
+    const report = await validateProjectFiles(projectPath, { selectedPath: "_site-index/content/keywords.jsonl", writeReport: false });
+    expect(report.summary.error).toBe(0);
     await expect(deleteLedger(projectPath, "keywords", ["workspace keyword"], { now }))
       .resolves.toMatchObject({ deleted: 1 });
     await expect(readJsonl(workspaceKeywords)).resolves.not.toContainEqual(expect.objectContaining({ keyword: "workspace keyword" }));
