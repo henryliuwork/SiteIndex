@@ -1,6 +1,6 @@
 ---
 name: blog-writer
-version: 1.1.0
+version: 1.1.1
 description: 基于项目品牌、关键词映射、博客索引与产品数据规划或撰写 SEO 博客，并在需要时登记关键词映射。
 reads:
   - README.md
@@ -33,4 +33,6 @@ writes:
 
 ## 写哪些台账
 
-仅在用户确认登记关键词映射时，按 keyword（小写）合并更新 index/content/keywords.jsonl。target_url 只使用用户给出的真实 URL；新选题未发布时可按 schema 使用 null。role、intent、cluster、status 必须反映用户确认的计划。按 DATA_SPEC §5.11 保留 schema 字段顺序、keyword 升序及 UTF-8 无 BOM、LF，并填写真实 updated_at；没有确认的主题不要先占用台账。
+仅在用户确认登记关键词映射时，经 `siteindex ledger upsert <project> keywords --rows <file|-> --json` 合并更新关键词台账（workspace 为 `_site-index/content/keywords.jsonl`）。命令不可用时保留待提交副本，不直接覆盖台账。
+
+新记录必填 `keyword`（小写）、`target_url`（真实 URL 或 null）、`role`（`primary`/`secondary`）、`intent`（`informational`/`commercial`/`transactional`/`navigational`）、`cluster`（字符串）、`status`（`planned`/`drafting`/`live`）及 `updated_at`（`YYYY-MM-DD`，CLI 可补当天日期）。这些业务字段必须反映用户确认的计划；没有确认的主题不要占用台账。观测状态与主题分类不能替代 intent/status 枚举。字段顺序、主键排序和编码由 CLI 维护，提交后按 siteindex-data 指引校验回读。

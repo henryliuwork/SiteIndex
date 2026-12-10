@@ -235,7 +235,7 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 `url`★ `slug`✓ `title`✓ `published_at`✓ `updated_at` `category` `author` `tags` `meta_description` `excerpt` `word_count` `reading_minutes` `outline` `has_faq` `faq_questions` `featured_image` `primary_keyword` `links_internal` `links_products` `links_in` `linked_out_of_stock` `last_crawled`✓
 
 ### 5.11 `content/keywords.jsonl`（★keyword · 台账）
-`keyword`★(小写) `target_url`✓(可 null) `role`✓(`primary`/`secondary`) `intent`✓ `cluster`✓ `status`✓(`planned`/`drafting`/`live`) `priority` `source` `note` `search_volume`(预留) `difficulty`(预留) `current_rank`(预留) `rank_checked_at`(预留) `updated_at`✓
+`keyword`★(小写) `target_url`✓(可 null) `role`✓(`primary`/`secondary`) `intent`✓(`informational`/`commercial`/`transactional`/`navigational`) `cluster`✓(字符串) `status`✓(`planned`/`drafting`/`live`) `priority` `source` `note` `search_volume`(预留) `difficulty`(预留) `current_rank`(预留) `rank_checked_at`(预留) `updated_at`✓(`YYYY-MM-DD`)
 
 ### 5.12 `ledgers/sku_media.csv`（★sku+image_role · 台账）
 `sku,image_role,image_url,alt_text,source,width,height,updated_at`

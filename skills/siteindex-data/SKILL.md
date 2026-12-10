@@ -1,6 +1,6 @@
 ---
 name: siteindex-data
-version: 1.1.0
+version: 1.1.1
 description: SiteIndex 项目数据目录、字段、查询命令与台账写入规则的基础参考。所有 SiteIndex 场景 skill 应先遵循本 skill。
 reads:
   - README.md
@@ -98,6 +98,16 @@ siteindex ledger delete <project> <ledger> <primary-key> --json
 ~~~~
 
 只向允许 agent/user 写入的台账提交变更：keywords、sku_media、sku_tags、edm_campaigns、outreach。写入前读取当前记录，按主键合并；先验证新增值来自用户、README 或可信的项目数据。命令不可用时，按下一节直接读写允许的台账文件。
+
+### 关键词台账必填字段与枚举
+
+`keywords` 必须经 `siteindex ledger upsert` 写入；命令不可用时保留待提交副本，不直接覆盖台账。workspace 对应 `_site-index/content/keywords.jsonl`。
+
+- 新记录必须包含 `keyword`（小写）、`target_url`（字符串或 null）、`role`、`intent`、`cluster`（字符串）、`status`；`updated_at` 为 `YYYY-MM-DD`，CLI 缺省按项目时区补当天日期。
+- `role` 仅 `primary` / `secondary`；同一目标 URL 只能有一个 `primary`。
+- `intent` 仅 `informational` / `commercial` / `transactional` / `navigational`。
+- `status` 仅 `planned` / `drafting` / `live`。观测状态、主题分类不能替代这些枚举；额外分析信息可保留在扩展字段中。
+- 不以 `checked_at` 替代 `updated_at`，不以 `notes` 替代 `note`；不确定的业务字段先保留待确认，不自行编造。部分更新保留已有字段；提交后运行 `siteindex validate <project> --file <台账相对路径> --json` 回读确认。
 
 ## 直接读写格式与排序
 

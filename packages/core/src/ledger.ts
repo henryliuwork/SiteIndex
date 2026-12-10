@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import Ajv2020, { type AnySchema } from "ajv/dist/2020.js";
 import { CSV_HEADERS, LEDGER_PATHS, pathsFor, type PathKey, type SiteIndexError } from "@siteindex/shared";
 import { parseCsv, writeCsv } from "./io/csv";
 import { readJsonl, type JsonRecord, writeJsonl } from "./io/jsonl";
@@ -207,6 +208,16 @@ async function mutateLedger(
   }
 
   const output = [...indexed.values()];
+  if (ledger === "keywords") {
+    // Validate the merged rows so partial updates remain valid and a bad batch never reaches disk.
+    const validate = new Ajv2020({ allErrors: true, strict: false }).compile(schema as AnySchema);
+    for (const [index, row] of output.entries()) {
+      if (!validate(row)) {
+        const details = (validate.errors ?? []).map((error) => `${error.instancePath || "/"} ${error.message}`).join("; ");
+        throw configError(`关键词台账第 ${index + 1} 行不符合 keyword.schema.json：${details}`);
+      }
+    }
+  }
   if (spec.format === "csv") {
     await writeCsv(filePath, output, spec.headers ?? [], primaryKey);
   } else {
