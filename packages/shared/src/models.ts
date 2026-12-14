@@ -503,6 +503,24 @@ export interface SkuMedia {
 
 export type EdmImageSource = "feed" | "manual";
 
+/** V3 台账中仅记录父 SKU 来源偏好的行；不代表存在手动图片或可上传媒体。 */
+export interface SkuMediaPreferenceRow {
+  sku: string;
+  image_role: "main";
+  image_url: null;
+  alt_text?: null;
+  source: null;
+  width?: null;
+  height?: null;
+  updated_at: ISODate;
+  media_id?: null;
+  source_hash?: null;
+  image_source_preference: EdmImageSource;
+}
+
+/** sku_media.csv 的可读行类型；普通图片行继续使用原 SkuMedia 类型。 */
+export type SkuMediaLedgerRow = SkuMedia | SkuMediaPreferenceRow;
+
 export interface SkuTags {
   sku: string;
   tags: string | null; // 小写，";" 分隔
