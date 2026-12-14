@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import type { EdmSkuIndexExportResult, JobProgress, JobResult, RunLog, SiteIndexApi, SkuImageRow } from "@siteindex/shared";
+import type { EdmCandidate, EdmSkuIndexExportResult, JobProgress, JobResult, RunLog, SiteIndexApi, SkuImageRow } from "@siteindex/shared";
 import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
 import { EdmPage } from "./EdmPage";
@@ -299,6 +299,43 @@ describe("EdmPage SKU 图集", () => {
     expect(within(dialog).queryByRole("region", { name: "已抓取图片" })).toBeNull();
     expect(within(dialog).getByRole("img", { name: row.sku + " 当前使用图片" })).toBeTruthy();
   }, 30_000);
+});
+
+describe("EdmPage Agent 选品交接", () => {
+  it("只复制所选 SKU，并从 Core EDM 候选数据带出家族价格与核验信息", async () => {
+    enableTableRows();
+    const rows = [mediaImageRow("DEMO-HANDOFF-A", null), mediaImageRow("DEMO-HANDOFF-B", null)];
+    const candidate: EdmCandidate = {
+      sku: rows[0]!.sku, title: rows[0]!.title, category: null, tags: [], stock_status: "in_stock",
+      stock_checked_at: "2026-12-10T08:30:00.000Z", price: 12, price_min: 12, price_max: 18,
+      representative_sku: "DEMO-HANDOFF-A-1", compare_at_price: null, currency: "USD",
+      image_url: "https://images.example.test/handoff-a.jpg", image_source: "feed", priority: null,
+      last_featured: null, exclude_edm: false, discount_tier: null,
+      product_url: "https://shop.example.test/products/handoff-a",
+    };
+    const candidates = vi.fn(async (_projectId: string, _query: Parameters<NonNullable<SiteIndexApi["edm"]["candidates"]>>[1]) => ({
+      data: { rows: [candidate], total: 1 },
+      metadata: { sources: [{ kind: "mock-index" }], collected_at: null, missing_fields: [], quality: "complete" as const, anomalies: [] },
+    }));
+    const { mockApi } = await renderEdmPage(false, true, rows, false, false, {
+      candidatesImplementation: candidates as NonNullable<SiteIndexApi["edm"]["candidates"]>,
+    });
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+
+    const table = await screen.findByRole("region", { name: "edm.images 数据表" });
+    fireEvent.click(within(table).getByRole("checkbox", { name: "选择第 1 行" }));
+    fireEvent.click(await screen.findByRole("button", { name: "复制本期选品给 Agent" }));
+
+    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
+    expect(candidates).toHaveBeenCalledWith("demo", { stock: "any", parent_only: false, include_excluded: true });
+    const copied = String(copyText.mock.calls[0]?.[0]);
+    expect(copied).toContain("DEMO-HANDOFF-A");
+    expect(copied).toContain("家族价格范围");
+    expect(copied).toContain("https://shop.example.test/products/handoff-a");
+    expect(copied).not.toContain("DEMO-HANDOFF-B");
+    expect(copied).not.toContain("虚构演示商品 DEMO-HANDOFF-B");
+    expect(await screen.findByText("已复制 1 个所选 SKU 的交接文本。")).toBeTruthy();
+  });
 });
 
 describe("EdmPage D-5", () => {

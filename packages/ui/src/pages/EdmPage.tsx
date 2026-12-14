@@ -18,6 +18,7 @@ import { getMediaRecoveryDisplay, getMediaRetryReviewSkus, mediaRecoveryErrorMes
 import { EDM_MEDIA_HISTORY_LIMIT, selectEdmMediaDisplay } from "./edm/media-history";
 import { EdmWorkflowPrototype } from "./edm/workflow-prototype";
 import { refreshEdmImageQueries, usedImageUrl } from "./edm/image-state";
+import { buildEdmAgentHandoff } from "./edm/agent-handoff";
 
 type ImageView = NonNullable<SkuImageFilters["view"]> | "all";
 function viewFromUrl(params: URLSearchParams): ImageView {
@@ -432,6 +433,23 @@ function EdmPageContent({
       }
     },
   });
+  const agentHandoffMutation = useMutation({
+    mutationFn: async (input: { projectId: string; projectName: string; rows: SkuImageRow[]; parentOnly: boolean }) => {
+      const candidatesQuery = api.edm.candidates;
+      if (!candidatesQuery) throw new Error("当前版本暂不支持读取 EDM 商品详情，未复制交接文本。");
+      const result = await candidatesQuery(input.projectId, {
+        stock: "any",
+        parent_only: input.parentOnly,
+        include_excluded: true,
+      });
+      if (!result.data) throw new Error("Core 暂无可用的 EDM 商品数据，未复制交接文本。");
+      const text = buildEdmAgentHandoff(input.projectName, input.rows, result.data.rows);
+      await api.shell.copyText(text);
+      return input.rows.length;
+    },
+    onSuccess: (count) => toast.success(`已复制 ${count} 个所选 SKU 的交接文本。`),
+    onError: (cause) => toast.error(apiErrorMessage(cause, "复制选品交接文本失败，剪贴板未更新。")),
+  });
   const startExport = () => {
     if (!exportCapability.available || !exportIndex || exportSafetyBlocked) return;
     const attemptId = beginEdmExportAttempt(id, exportCapability.reconciliationVerified);
@@ -746,6 +764,12 @@ function EdmPageContent({
       toolbar={selectedRows.length > 0 ? <div className="si-edm-selection-toolbar">
         <span>已选 {selectedRows.length} 个 SKU</span>
         <Button size="small" onClick={() => void copySelectedSkus()}>复制 SKU</Button>
+        <Button size="small" disabled={agentHandoffMutation.isPending} onClick={() => agentHandoffMutation.mutate({
+          projectId: id,
+          projectName: project.name,
+          rows: [...selectedRows],
+          parentOnly: Boolean(query.filters?.parent_only && groupingEnabled),
+        })}>{agentHandoffMutation.isPending ? "正在整理交接文本…" : "复制本期选品给 Agent"}</Button>
         {!isMockApi && mediaCapability.available && <Button size="small" variant="primary" disabled={mediaRunBusy || mediaHistoryCheckPending} onClick={requestMediaPreparation}>{mediaRunBusy ? "图片处理中…" : `获取图片 URL（${selectedRows.length}）`}</Button>}
         {isMockApi && mediaDemoOpen && <Button size="small" variant="primary" disabled={mediaDemoRunning} onClick={simulateMediaPreparation}>{mediaDemoRunning ? "模拟处理中…" : `模拟获取图片 URL（${selectedRows.length}）`}</Button>}
       </div> : <TableToolbar className="si-edm-toolbar"
