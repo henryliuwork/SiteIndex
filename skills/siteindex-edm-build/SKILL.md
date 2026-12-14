@@ -1,13 +1,17 @@
 ---
 name: siteindex-edm-build
-version: 1.0.0
-description: 根据项目数据制作 EDM 草稿。所有路径从 workspace.json 的逻辑键读取。
+version: 1.1.0
+description: 根据用户交接的选品资料与模板制作 EDM 草稿。所有路径从 workspace.json 的逻辑键读取。
 reads:
   - _site-index/workspace.json
   - edm.sku_index
   - edm.profile
+  - edm.templates
+  - edm.strategy
+  - edm.emails
 writes:
   - ledgers/edm_campaigns
+  - edm.emails
 ---
 
 # siteindex-edm-build
@@ -16,18 +20,24 @@ writes:
 
 - 首先读取 `_site-index/workspace.json`。所有板块和 EDM 文件路径必须按其中的逻辑键解析，不得硬编码目录名或根据旧项目习惯推断位置。
 - 商品清单使用 `edm.sku_index`；运行配置使用 `edm.profile`；邮件模板、策略和成品目录分别使用 `edm.templates`、`edm.strategy`、`edm.emails`。
-- 无法读取映射或配置缺失时先询问用户，不创建猜测的目录。
-- 缺少必要运行参数时先向用户提问，并将用户确认的信息写入 `edm.profile` 对应文件。
+- 映射缺失或逻辑键没有路径时先询问用户，不猜测路径；`edm.emails` 已映射但目录不存在时，按映射创建输出目录。
+- 只有旧的 campaign brief 流程确实缺少必需参数时才询问，并先读取映射到的 `edm.profile`；不得因本次草稿任务缺配置就自行创建或改写 profile。
 - 外部邮件服务和连接信息一律视为项目配置项；不记录账号、连接标识或受众 ID。
 - 运行结果写入 `ledgers/edm_campaigns` 台账；不得改写自动导出的 SKU 清单。
 
-产出 `*-draft.html`，校验通过后改名 `*-ready.html`，交给 `邮件或平台服务-edm-mc-send` 推 ESP。**不碰 ESP 接口**，不做排期发送。
-## 第 0 步（强制）：读项目配置
-```
-<project root>/_site-index/edm/edm-profile.md
-```
-需要拿到：品牌色值与字体、max-width 与断点、分类页 URL 表、SKU 形态与产品页 URL 形态、博客 sitemap 地址、UTM 约定、目录路径、邮件类型定义、CTA 配色规则。
-不存在 → 停下来向用户收集并生成该文件，不要凭记忆填。
+## 用户交接优先级（v1.1）
+
+当用户本次要求制作邮件草稿并已给出/复制选品资料或指定模板时，本节优先于下文旧模式中的强制资料收集、按主题重新选品、模板拆分/重建及自动转 ready 步骤：
+
+1. 通过 `_site-index/workspace.json` 读取 `edm.templates`。模板优先级为用户明确指定的模板，其次是唯一适用于本邮件类型的模板；没有唯一适用项或模板内容冲突时，才就这个歧义提问。
+2. 用户提供完整 HTML 时，将整份 HTML 作为草稿基础，不拆壳、不重建结构；用户提供片段时，可从 `edm.templates` 复用已有片段补齐。保留原有版式、CSS、响应式规则和已配置参数，只填充邮件所需内容。不得因此引入新渲染器或编辑器。
+3. 用户从 EDM 页面勾选并复制的选品资料直接用于填充，包括商品名称、链接、图片、价格与币种、库存状态和最后核验时间；不按旧的主题筛选规则重新选品、替换产品或要求逐项确认。其他产品事实只从映射的数据或用户材料读取，不得编造。
+4. 仅在模板选择确有歧义，或必填内容在用户材料、模板和已配置数据中都缺失/冲突时，提出针对缺项的简短问题；不要求用户重复已给材料，不为完整资料强制补写 `edm.profile`。
+5. 将结果写入映射的 `edm.emails`，文件名以 `-draft.html` 结尾。此交接流程只产出草稿，不自动改名为 `-ready.html`、不发送、不排期；校验/发送准备仅在用户另行要求时执行相应旧模式。
+
+## 旧模式准备步骤（用户交接优先级满足时跳过）
+
+仅当用户要求按 campaign brief 规划、维护模板或执行旧模式，而交接材料不足以完成时，读取 `workspace.json` 中 `edm.profile` 指向的配置。需要的品牌色值、字体、尺寸、链接形态和 CTA 规则以该文件为准；逻辑键不存在或必需参数缺失时，针对缺项询问，不猜测或擅自写入配置。
 ## 模式判定
 | 用户意图 | 模式 |
 |---|---|

@@ -157,8 +157,12 @@ describe("desktop skill service", () => {
     expect(skills).toHaveLength(11);
     expect(skills.every((skill) => skill.reads.length > 0)).toBe(true);
     expect(skills.find((skill) => skill.name === "siteindex-data")?.version).toBe("1.1.1");
-    for (const name of ["siteindex-edm-plan", "siteindex-edm-build", "siteindex-edm-mc-send"]) {
-      expect(skills.find((skill) => skill.name === name)?.version).toBe("1.0.0");
+    for (const [name, version] of [
+      ["siteindex-edm-plan", "1.0.0"],
+      ["siteindex-edm-build", "1.1.0"],
+      ["siteindex-edm-mc-send", "1.0.0"],
+    ]) {
+      expect(skills.find((skill) => skill.name === name)?.version).toBe(version);
     }
     expect(skills.find((skill) => skill.name === "siteindex-edm-manual-image")?.version).toBe("1.0.0");
     expect(skills.find((skill) => skill.name === "sku-media-enrich")?.version).toBe("1.2.0");
