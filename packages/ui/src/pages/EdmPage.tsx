@@ -256,10 +256,17 @@ function ImageSourceCell({ projectId, row }: { projectId: string; row: SkuImageR
   const queryClient = useQueryClient();
   const toast = useToast();
   const sourceApi = api.edm;
-  const options = [
+  const preferred = preferredImageSource(row);
+  const availableOptions = [
     ...(row.feed_image_url ? [{ value: "feed", label: "抓取首图" }] : []),
     ...(row.manual_image_url ? [{ value: "manual", label: "手动首图" }] : []),
   ];
+  const options = preferred && availableOptions.length > 0 && !availableOptions.some((option) => option.value === preferred)
+    ? [{ value: preferred, label: `${preferred === "feed" ? "抓取首图" : "手动首图"}（当前缺图）`, disabled: true }, ...availableOptions]
+    : availableOptions;
+  const hasAlternativeSource = preferred
+    ? availableOptions.some((option) => option.value !== preferred)
+    : availableOptions.length > 1;
   const mutation = useMutation({
     mutationFn: (source: "feed" | "manual") => {
       if (typeof sourceApi.setImageSource !== "function") throw new Error("当前桌面版暂不支持切换 Agent 使用的图片来源。");
@@ -272,17 +279,18 @@ function ImageSourceCell({ projectId, row }: { projectId: string; row: SkuImageR
     },
     onError: (cause) => toast.error(apiErrorMessage(cause, "图片来源切换失败。")),
   });
-  if (row.used === "none") return <Chip tone="danger">缺图</Chip>;
   if (options.length === 0) return <Chip tone="danger">缺图</Chip>;
+  if (row.used === "none" && !preferred) return <Chip tone="danger">缺图</Chip>;
   if (typeof sourceApi.setImageSource !== "function") {
+    if (row.used === "none") return <Chip tone="danger">缺图</Chip>;
     return <Chip tone={row.used === "manual" ? "info" : "ok"}>{row.used === "manual" ? "手动首图" : "抓取首图"}</Chip>;
   }
-  const value = preferredImageSource(row) ?? (options[0]!.value as "feed" | "manual");
+  const value = preferred ?? (options[0]!.value as "feed" | "manual");
   return <Select
     ariaLabel={`${row.sku} Agent 使用图片来源`}
     value={value}
     options={options}
-    disabled={mutation.isPending || options.length < 2}
+    disabled={mutation.isPending || !hasAlternativeSource}
     onValueChange={(next) => {
       if ((next === "feed" || next === "manual") && next !== value) mutation.mutate(next);
     }}

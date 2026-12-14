@@ -495,6 +495,34 @@ describe("EdmPage D-5", () => {
     expect(await screen.findByText("手动首图")).toBeTruthy();
   }, 15_000);
 
+  it("抓取首图偏好失效但手动首图仍有效时允许切回，并复制时不回退", async () => {
+    enableTableRows();
+    const manualUrl = "https://images.example.test/demo/saved-manual.jpg";
+    const row: SkuImageRow = {
+      ...mediaImageRow("DEMO-SOURCE-RECOVERY", null, manualUrl),
+      used: "none",
+      preferred_source: "feed",
+    };
+    const { mockApi } = await renderEdmPage(true, true, [row]);
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+    const sourceApi = mockApi.edm as typeof mockApi.edm & { setImageSource: (id: string, sku: string, source: "feed" | "manual") => Promise<SkuImageRow> };
+    const setImageSource = vi.fn(async () => ({ ...row, used: "manual" as const, preferred_source: "manual" as const }));
+    sourceApi.setImageSource = setImageSource;
+    const table = await screen.findByRole("region", { name: "edm.images 数据表" });
+
+    expect(within(table).getByRole("combobox", { name: `${row.sku} Agent 使用图片来源` }).textContent).toContain("抓取首图（当前缺图）");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制图片 URL" }));
+    expect(copyText).not.toHaveBeenCalled();
+    expect(await screen.findByText("所选 1 个 SKU 均没有当前可用图片，剪贴板未更改。")).toBeTruthy();
+
+    fireEvent.click(within(table).getByRole("combobox", { name: `${row.sku} Agent 使用图片来源` }));
+    const unavailable = await screen.findByRole("option", { name: "抓取首图（当前缺图）" });
+    expect(unavailable.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("option", { name: "手动首图" }));
+    await waitFor(() => expect(setImageSource).toHaveBeenCalledWith("demo", row.sku, "manual"));
+  }, 15_000);
+
   it("移除折扣档位列及说明", async () => {
     await renderEdmPage(true, false, undefined, false, false, { discountTiers: [] });
     expect(await screen.findByRole("button", { name: "列设置" })).toBeTruthy();
