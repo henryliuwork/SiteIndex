@@ -39,13 +39,6 @@ function preferredImageSource(row: SkuImageRow): "feed" | "manual" | null {
   return row.preferred_source ?? (row.used === "none" ? null : row.used);
 }
 
-function wordpressOrigin(siteUrl: string): string | null {
-  try {
-    const url = new URL(siteUrl);
-    return url.protocol === "https:" ? url.origin : null;
-  } catch { return null; }
-}
-
 type MediaDemoStatus = "queued" | MediaPrepareSkuResult["status"] | "unresolved" | MediaRecoveryRowStatus;
 type MediaDemoRowState = { status: MediaDemoStatus; reason?: string };
 type MediaDemoOutcome = "complete" | "WP_AUTH_FAILED" | "WP_FORBIDDEN";
@@ -438,11 +431,10 @@ function EdmPageContent({
     return api.edm.listImages(id, imageRequest);
   }, placeholderData: keepPreviousData });
   const wpCredentials = typeof window === "undefined" ? undefined : (window as SiteIndexWindowWithWordPress).siteindexWindow?.wordpressCredentials;
-  const wpOrigin = wordpressOrigin(siteUrl);
   const wordpressCredentialQuery = useQuery({
-    queryKey: ["edm", "wordpress-credential-status", wpOrigin],
-    queryFn: () => wpCredentials!.status!(wpOrigin!),
-    enabled: wordpressImageHost && Boolean(wpOrigin) && typeof wpCredentials?.status === "function",
+    queryKey: ["edm", "wordpress-credential-status", siteUrl],
+    queryFn: () => wpCredentials!.status!(siteUrl),
+    enabled: wordpressImageHost && Boolean(siteUrl) && typeof wpCredentials?.status === "function",
     retry: false,
   });
   const canUploadToWordPress = wordpressImageHost && wordpressCredentialQuery.data?.state === "configured";

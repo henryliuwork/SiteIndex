@@ -76,6 +76,7 @@ type EdmPageTestOptions = {
   discountTiers?: number[];
   mediaPrepareError?: unknown;
   wordpressCredentialState?: "configured" | "not_configured" | "needs_reentry" | "unavailable";
+  wordpressBaseUrl?: string;
   imageSourceMissing?: boolean;
   queryStaleTime?: number;
   summaryImplementation?: SiteIndexApi["edm"]["summary"];
@@ -98,6 +99,7 @@ async function renderEdmPage(groupingEnabled: boolean, mockMode = true, imageRow
     summary: { ...project.summary, id: projectId },
     config: {
       ...project.config,
+      ...(options.wordpressBaseUrl ? { base_url: options.wordpressBaseUrl } : {}),
       edm: { ...project.config.edm, ...(mediaReady ? { image_host: { type: "wordpress" as const } } : {}), ...(options.discountTiers ? { discount_tiers: options.discountTiers } : {}) },
       sku_grouping: {
         enabled: groupingEnabled,
@@ -722,10 +724,11 @@ describe("EdmPage media preparation prototype", () => {
     expect(await screen.findByRole("button", { name: "上传图片到 WordPress（1）" })).toBeTruthy();
   });
 
-  it("本机 WordPress 凭据未配置时保持普通未使用状态且不展示上传入口", async () => {
-    const { mediaPrepare, credentialStatus } = await renderEdmPage(true, false, [mediaImageRow("DEMO-WP-UNUSED-001", "https://demo-store.example.test/demo/main.webp")], true, false, { wordpressCredentialState: "not_configured" });
+  it.each(["not_configured", "unavailable"] as const)("WordPress 状态为 %s 时不展示上传入口，且按项目地址查询", async (state) => {
+    const projectAddress = "http://127.0.0.1:4173";
+    const { mediaPrepare, credentialStatus } = await renderEdmPage(true, false, [mediaImageRow("DEMO-WP-UNUSED-001", "https://demo-store.example.test/demo/main.webp")], true, false, { wordpressCredentialState: state, wordpressBaseUrl: projectAddress });
     await screen.findByRole("button", { name: "打开项目文件夹" });
-    await waitFor(() => expect(credentialStatus).toHaveBeenCalled());
+    await waitFor(() => expect(credentialStatus).toHaveBeenCalledWith(projectAddress));
     expect(screen.queryByRole("button", { name: /上传图片到 WordPress/ })).toBeNull();
     expect(screen.queryByText(/WordPress.*未配置/)).toBeNull();
     expect(mediaPrepare).not.toHaveBeenCalled();
