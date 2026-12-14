@@ -866,7 +866,7 @@ function EdmPageContent({
         </>}
         right={<>
           {missingImageCount !== undefined && <div className="si-edm-summary">
-            <span className="si-edm-info-item"><span>首图</span><InfoTooltip label="首图选择规则" content="优先使用有效手动首图，其次使用有效抓取图（Feed 或图集）；无有效图片时待补图。修改父图不会覆盖子 SKU。" /></span>
+            <span className="si-edm-info-item"><span>首图</span><InfoTooltip label="首图选择规则" content="按“Agent 使用”的选择取图；未选择时优先使用已保存的手动首图。无有效图片时待补图，修改父图不会覆盖子 SKU。" /></span>
           </div>}
           <FilterCheckbox label="仅展示父 SKU" checked={Boolean(query.filters?.parent_only && groupingEnabled)} onCheckedChange={onParentOnlyChange} />
           <span className="si-table-result-count">显示 {listQuery.data?.rows.length ?? 0} / {listQuery.data?.total ?? 0} 条</span>
