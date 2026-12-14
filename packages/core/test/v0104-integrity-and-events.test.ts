@@ -76,11 +76,13 @@ describe("v0.10.4 integrity and events", () => {
     const initial = await readCsv(mediaPath);
     await api.edm.setManualImage("fixture", "NEW", `${base}/new.jpg`);
     let saved = await readCsv(mediaPath);
-    expect(saved.filter((row) => row.sku !== "NEW")).toEqual(initial);
-    expect((await readFile(mediaPath, "utf8")).split("\n")[0]).toBe(CSV_HEADERS.skuMediaV2.join(","));
+    for (const row of initial) expect(saved.find((item) => item.sku === row.sku)).toMatchObject(row);
+    expect((await readFile(mediaPath, "utf8")).split("\n")[0]).toBe(CSV_HEADERS.skuMediaV3.join(","));
 
     await api.edm.setManualImage("fixture", "P", `${base}/P.jpg`);
-    expect((await readCsv(mediaPath)).find((row) => row.sku === "P")).toEqual(initial.find((row) => row.sku === "P"));
+    expect((await readCsv(mediaPath)).find((row) => row.sku === "P")).toMatchObject({
+      ...initial.find((row) => row.sku === "P"), image_source_preference: "manual", updated_at: expect.any(String),
+    });
     const nonTargets = saved.filter((row) => row.sku !== "P");
     await api.edm.setManualImage("fixture", "P", `${base}/replacement.jpg`);
     saved = await readCsv(mediaPath);
@@ -89,8 +91,12 @@ describe("v0.10.4 integrity and events", () => {
       image_url: `${base}/replacement.jpg`, media_id: null, source_hash: null,
     });
     await api.edm.setManualImage("fixture", "P", null);
-    expect(await readCsv(mediaPath)).toEqual(nonTargets);
-    expect((await readFile(mediaPath, "utf8")).split("\n")[0]).toBe(CSV_HEADERS.skuMediaV2.join(","));
+    saved = await readCsv(mediaPath);
+    expect(saved.filter((row) => row.sku !== "P")).toEqual(nonTargets);
+    expect(saved.find((row) => row.sku === "P")).toMatchObject({
+      image_role: "main", image_url: null, source: null, image_source_preference: "feed",
+    });
+    expect((await readFile(mediaPath, "utf8")).split("\n")[0]).toBe(CSV_HEADERS.skuMediaV3.join(","));
   });
 
   it("records weekly stock changes, preserves past stock and immediately updates blog links", async () => {

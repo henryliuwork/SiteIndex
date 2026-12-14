@@ -117,6 +117,25 @@ describe("EDM SKU index rendering", () => {
     expect(fallbackLine).toContain("| 20.00 |");
   });
 
+  it("renders a virtual parent's explicitly selected family image", async () => {
+    const input = await fixtureInput("legacy", "sku-media-legacy.csv");
+    const result = renderEdmSkuIndex({
+      ...input,
+      grouping: undefined,
+      stock: input.stock.map((row) => row.sku.startsWith("DEMO-GROUP") ? { ...row, parent_sku: "DEMO-GROUP" } : row),
+      skus: input.skus.map((sku) => sku.sku === "DEMO-GROUP02"
+        ? { ...sku, image_url: "https://images.example.test/feed-blue.jpg" } : sku),
+      skuMedia: [...input.skuMedia, {
+        sku: "DEMO-GROUP", image_role: "main", image_url: null, source: null,
+        updated_at: "2026-11-12", image_source_preference: "feed",
+      }],
+    });
+    const line = result.content.split("\n").find((row) => row.startsWith("| DEMO-GROUP |"));
+    expect(line).toContain("https://images.example.test/feed-blue.jpg");
+    expect(line).toContain("| 20.00 |");
+    expect(line).not.toContain("synthetic-cdn.invalid/manual/demo-group-02.jpg");
+  });
+
   it("uses each canonical row's configured tier and never inherits a child tier for its parent", async () => {
     const input = await fixtureInput("legacy", "sku-media-legacy.csv");
     const skus = input.skus.map((sku) => sku.sku.startsWith("DEMO-GROUP") ? { ...sku, price: 19.94 } : sku);

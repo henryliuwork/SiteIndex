@@ -34,12 +34,13 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-it.each([{ headers: CSV_HEADERS.skuMedia }, { headers: CSV_HEADERS.skuMediaV2 }])("validates media headers and preserves V2 metadata when tidying (%j)", async ({ headers }) => {
+it.each([{ headers: CSV_HEADERS.skuMedia }, { headers: CSV_HEADERS.skuMediaV2 }, { headers: CSV_HEADERS.skuMediaV3 }])("validates V1/V2/V3 media headers and preserves metadata when tidying (%j)", async ({ headers }) => {
   const { project } = await setup();
   const mediaPath = path.join(project, PATHS.skuMedia);
   const sku = (await readJsonl(path.join(project, PATHS.skus)))[0]!.sku;
   const media = { sku, image_role: "main", image_url: "https://example.test/main.jpg", source: "cdn",
-    width: 800, height: 600, updated_at: "2026-12-08", media_id: "synthetic-media-id", source_hash: "synthetic-source-hash" };
+    width: 800, height: 600, updated_at: "2026-12-08", media_id: "synthetic-media-id", source_hash: "synthetic-source-hash",
+    image_source_preference: "manual" };
   await writeCsv(mediaPath, [media], headers, ["sku", "image_role"]);
   const before = await readFile(mediaPath, "utf8");
   const report = await validateProjectFiles(project);
@@ -48,12 +49,32 @@ it.each([{ headers: CSV_HEADERS.skuMedia }, { headers: CSV_HEADERS.skuMediaV2 }]
   ]);
   expect(await readFile(mediaPath, "utf8")).toBe(before);
   await repairProjectFile(project, PATHS.skuMedia, "autofix", repairOptions);
-  expect((await readFile(mediaPath, "utf8")).split("\n")[0]).toBe(CSV_HEADERS.skuMediaV2.join(","));
+  expect((await readFile(mediaPath, "utf8")).split("\n")[0]).toBe(CSV_HEADERS.skuMediaV3.join(","));
   expect((await readCsv(mediaPath))[0]).toMatchObject({
     sku: media.sku, image_url: media.image_url,
-    media_id: headers === CSV_HEADERS.skuMediaV2 ? media.media_id : null,
-    source_hash: headers === CSV_HEADERS.skuMediaV2 ? media.source_hash : null,
+    media_id: headers !== CSV_HEADERS.skuMedia ? media.media_id : null,
+    source_hash: headers !== CSV_HEADERS.skuMedia ? media.source_hash : null,
+    image_source_preference: headers === CSV_HEADERS.skuMediaV3 ? media.image_source_preference : null,
   });
+});
+
+it("accepts and preserves a V3 preference-only media row", async () => {
+  const { project } = await setup();
+  const mediaPath = path.join(project, PATHS.skuMedia);
+  const sku = (await readJsonl(path.join(project, PATHS.skus)))[0]!.sku;
+  const marker = { sku, image_role: "main", image_url: null, alt_text: null, source: null,
+    width: null, height: null, updated_at: "2026-12-08", media_id: null, source_hash: null,
+    image_source_preference: "feed" };
+  await writeCsv(mediaPath, [marker], CSV_HEADERS.skuMediaV3, ["sku", "image_role"]);
+  const before = await readFile(mediaPath, "utf8");
+  const report = await validateProjectFiles(project);
+  expect(report.files.filter((file) => file.path === PATHS.skuMedia)).toEqual([
+    expect.objectContaining({ status: "ok", records: 1, repair: "autofix" }),
+  ]);
+  expect(await readFile(mediaPath, "utf8")).toBe(before);
+  await repairProjectFile(project, PATHS.skuMedia, "autofix", repairOptions);
+  expect((await readCsv(mediaPath))[0]).toMatchObject(marker);
+  expect((await readFile(mediaPath, "utf8")).split("\n")[0]).toBe(CSV_HEADERS.skuMediaV3.join(","));
 });
 
 it("keeps unknown media headers intact and backs up current bytes before archive restoration", async () => {

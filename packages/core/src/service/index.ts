@@ -205,8 +205,9 @@ export interface CoreService {
     listPageRows: NonNullable<SiteIndexApi["seo"]["listPageRows"]>;
   };
   content: SiteIndexApi["content"];
-  edm: Omit<SiteIndexApi["edm"], "setDiscountTier" | "candidates" | "mediaGaps" | "campaignSafety"> & {
+  edm: Omit<SiteIndexApi["edm"], "setDiscountTier" | "setImageSource" | "candidates" | "mediaGaps" | "campaignSafety"> & {
     setDiscountTier: NonNullable<SiteIndexApi["edm"]["setDiscountTier"]>;
+    setImageSource: NonNullable<SiteIndexApi["edm"]["setImageSource"]>;
     candidates: NonNullable<SiteIndexApi["edm"]["candidates"]>;
     mediaGaps: NonNullable<SiteIndexApi["edm"]["mediaGaps"]>;
     campaignSafety: NonNullable<SiteIndexApi["edm"]["campaignSafety"]>;
@@ -3129,18 +3130,26 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         const targetSet = new Set(targetSkus);
         const previousMain = new Map(snapshot.skuMedia.filter((row) => row.image_role === "main").map((row) => [row.sku, row]));
         const rows = snapshot.skuMedia.filter((row) => !(targetSet.has(String(row.sku ?? "")) && row.image_role === "main"));
-        if (normalizedUrl) for (const targetSku of targetSkus) {
-          const previous = previousMain.get(targetSku);
-          if (previous?.image_url === normalizedUrl) {
-            rows.push({ ...previous, updated_at: updatedAt, image_source_preference: "manual" });
-          } else {
-            rows.push({
-              sku: targetSku, image_role: "main", image_url: normalizedUrl, alt_text: null,
-              source: /mailchimp|mcusercontent\.com/i.test(normalizedUrl) ? "mailchimp" : "cdn",
-              width: null, height: null, updated_at: updatedAt, media_id: null, source_hash: null,
-              image_source_preference: "manual",
-            });
+        if (normalizedUrl) {
+          for (const targetSku of targetSkus) {
+            const previous = previousMain.get(targetSku);
+            if (previous?.image_url === normalizedUrl) {
+              rows.push({ ...previous, updated_at: updatedAt, image_source_preference: "manual" });
+            } else {
+              rows.push({
+                sku: targetSku, image_role: "main", image_url: normalizedUrl, alt_text: null,
+                source: /mailchimp|mcusercontent\.com/i.test(normalizedUrl) ? "mailchimp" : "cdn",
+                width: null, height: null, updated_at: updatedAt, media_id: null, source_hash: null,
+                image_source_preference: "manual",
+              });
+            }
           }
+        } else {
+          for (const targetSku of targetSkus) rows.push({
+            sku: targetSku, image_role: "main", image_url: null, alt_text: null, source: null,
+            width: null, height: null, updated_at: updatedAt, media_id: null, source_hash: null,
+            image_source_preference: "feed",
+          });
         }
         await writeCsv(await projectFilePath(projectPath, PATHS.skuMedia), rows, CSV_HEADERS.skuMediaV3, ["sku", "image_role"]);
         await buildViews(projectPath, { date: snapshot.asOf });
@@ -3170,14 +3179,20 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         if (!record && !parentGroup) throw siteError("UNKNOWN", "找不到指定 SKU。", sku);
         const currentMedia = latestLedgerRows(snapshot.skuMedia.filter((row) => row.image_role === "main"), "sku");
         const currentRow = currentMedia.get(sku);
-        if (source === "manual" && !sanitizeProductImageUrl(currentRow?.image_url)) {
+        const skuById = new Map(activeSkus.map((row) => [row.sku, row]));
+        const currentLatest = new Map(snapshot.latest.map((row) => [row.sku, row]));
+        const currentImages = resolveEdmImages(parentGroup ? [sku, ...parentGroup.children] : [sku], skuById,
+          currentMedia, snapshot.productDetails, currentLatest);
+        if (source === "manual" && !currentImages.manual_image_url) {
           throw siteError("UNKNOWN", "请先为该 SKU 设置有效的手动图片地址。", sku);
         }
-        let changed = false;
-        const rows = snapshot.skuMedia.map((row) => {
-          if (row.sku !== sku || row.image_role !== "main" || row.image_source_preference === source) return row;
-          changed = true;
-          return { ...row, image_source_preference: source };
+        const changed = currentRow?.image_source_preference !== source;
+        const rows = snapshot.skuMedia.map((row) => row.sku === sku && row.image_role === "main" && changed
+          ? { ...row, image_source_preference: source } : row);
+        if (!currentRow && changed) rows.push({
+          sku, image_role: "main", image_url: null, alt_text: null, source: null,
+          width: null, height: null, updated_at: localDate(snapshot.config.timezone), media_id: null,
+          source_hash: null, image_source_preference: source,
         });
         if (changed) {
           await writeCsv(await projectFilePath(projectPath, PATHS.skuMedia), rows, CSV_HEADERS.skuMediaV3, ["sku", "image_role"]);

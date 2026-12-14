@@ -486,9 +486,27 @@ describe("siteindex CLI", () => {
     expect(await main(["ledger", "delete", projectPath, "keywords", "new keyword", "--json"], t.io)).toBe(EXIT.OK);
     expect((await readFile(path.join(projectPath, PATHS.keywords), "utf8")).toLowerCase()).not.toContain("new keyword");
 
-    const csvInput = "sku,image_role,image_url,alt_text,source,width,height,updated_at\nTEST-CLI,main,https://example.test/image.jpg,Test,cdn,640,480,2026-10-26\n";
+    const mediaPath = path.join(projectPath, PATHS.skuMedia);
+    await writeCsv(mediaPath, [{ sku: "TEST-CLI", image_role: "main", image_url: "https://example.test/image.jpg",
+      alt_text: "Initial", source: "cdn", width: 640, height: 480, updated_at: "2026-10-26",
+      media_id: "synthetic-media-42", source_hash: "synthetic-hash-42" }], CSV_HEADERS.skuMediaV2, ["sku", "image_role"]);
+    const csvInput = "sku,image_role,image_url,alt_text,source,width,height,updated_at,image_source_preference\n"
+      + "TEST-CLI,main,https://example.test/image.jpg,Updated,cdn,640,480,2026-10-27,manual\n";
     expect(await main(["ledger", "upsert", projectPath, "sku_media", "--rows", "-", "--json"], { ...t.io, stdin: async () => csvInput })).toBe(EXIT.OK);
-    expect((await readFile(path.join(projectPath, PATHS.skuMedia), "utf8")).toLowerCase()).toContain("test-cli");
+    let mediaText = await readFile(mediaPath, "utf8");
+    expect(mediaText.split("\n", 1)[0]).toBe(CSV_HEADERS.skuMediaV3.join(","));
+    expect((await readCsv(mediaPath))[0]).toMatchObject({
+      image_source_preference: "manual", media_id: "synthetic-media-42", source_hash: "synthetic-hash-42",
+    });
+    const partialUpdate = "sku,image_role,image_url,updated_at\nTEST-CLI,main,https://example.test/updated.jpg,2026-10-28\n";
+    expect(await main(["ledger", "upsert", projectPath, "sku_media", "--rows", "-", "--json"], {
+      ...t.io, stdin: async () => partialUpdate,
+    })).toBe(EXIT.OK);
+    mediaText = await readFile(mediaPath, "utf8");
+    expect(mediaText).toContain("https://example.test/updated.jpg");
+    expect((await readCsv(mediaPath))[0]).toMatchObject({
+      image_source_preference: "manual", media_id: "synthetic-media-42", source_hash: "synthetic-hash-42",
+    });
     expect(await main(["ledger", "delete", projectPath, "sku_media", "TEST-CLI", "main", "--json"], t.io)).toBe(EXIT.OK);
   }, 30_000);
 

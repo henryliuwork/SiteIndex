@@ -968,7 +968,7 @@ describe("media Core Job", () => {
     const { projectPath: legacyProject } = await makeProject({
       wordpressOrigin: "https://wordpress.example.test",
       sourceImageUrl: "https://cdn.example.test/new-main.png",
-      skuIds: ["SYN-B001", "SYN-C001", "DEMO001A"],
+      skuIds: ["SYN-B001", "SYN-C001", "DEMO001A", "DEMO003"],
       mediaLedgerFixturePath: legacyPath,
     });
     const before = await readFile(path.join(legacyProject, PATHS.skuMedia));
@@ -982,9 +982,23 @@ describe("media Core Job", () => {
       projectPath: legacyProject, job: "media", trigger: "manual", date: "2026-11-11", skus: ["DEMO001A"],
     }, () => undefined);
     expect(firstWrite.media_results).toMatchObject([{ sku: "DEMO001A", status: "recorded" }]);
-    const migrated = await readFile(path.join(legacyProject, PATHS.skuMedia), "utf8");
-    expect(migrated.split(/\r?\n/u)[0]).toBe(CSV_HEADERS.skuMediaV2.join(","));
+    const mediaPath = path.join(legacyProject, PATHS.skuMedia);
+    const migrated = await readFile(mediaPath, "utf8");
+    expect(migrated.split(/\r?\n/u)[0]).toBe(CSV_HEADERS.skuMediaV3.join(","));
     expect(migrated).toContain("SYN-B001,main,https://synthetic-cdn.invalid/images/syn-b001.jpg,Synthetic B main,mailchimp,800,600,2026-11-11,,");
     expect(migrated).toContain("SYN-C001,lifestyle,https://synthetic-cdn.invalid/images/syn-c001-life.png,Synthetic C lifestyle,cdn,640,480,2026-11-11,,");
+
+    await writeCsv(mediaPath, [...await readCsv(mediaPath), {
+      sku: "DEMO003", image_role: "main", image_url: null, alt_text: null, source: null,
+      width: null, height: null, updated_at: "2026-11-11", media_id: null, source_hash: null,
+      image_source_preference: "feed",
+    }], CSV_HEADERS.skuMediaV3, ["sku", "image_role"]);
+    const preferenceUpload = await service(legacyProject).runJob({
+      projectPath: legacyProject, job: "media", trigger: "manual", date: "2026-11-11", skus: ["DEMO003"],
+    }, () => undefined);
+    expect(preferenceUpload.media_results).toMatchObject([{ sku: "DEMO003", status: "recorded" }]);
+    expect((await readCsv(mediaPath)).find((row) => row.sku === "DEMO003")).toMatchObject({
+      image_source_preference: "feed", image_url: expect.any(String),
+    });
   });
 });

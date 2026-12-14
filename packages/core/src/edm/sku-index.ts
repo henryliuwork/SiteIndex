@@ -144,26 +144,25 @@ export function resolveEdmImages(ids: readonly string[], skus: ReadonlyMap<strin
   const manualBySku = new Map(ids.map((id) => [id, normalizeEdmImageUrl(media.get(id)?.image_url)]));
   const feed = ids.map((id) => feedBySku.get(id) ?? null).find((url) => url !== null) ?? null;
   const manual = ids.map((id) => manualBySku.get(id) ?? null).find((url) => url !== null) ?? null;
-  const selectedPreferred = ids.flatMap((id): Array<{ url: string; source: EdmImageSource }> => {
-    const preference = edmImageSourcePreference(media.get(id));
-    if (!preference) return [];
-    const url = preference === "feed" ? feedBySku.get(id) : manualBySku.get(id);
-    return url ? [{ url, source: preference }] : [];
-  })[0];
-  const unconfiguredIds = ids.filter((id) => !edmImageSourcePreference(media.get(id)));
-  const selectedLegacyManual = unconfiguredIds.flatMap((id) => {
+  const preference = edmImageSourcePreference(media.get(ids[0]!));
+  const preferredUrl = preference === "feed"
+    ? feedBySku.get(ids[0]!) ?? (ids.length > 1 ? feed : null)
+    : preference === "manual" ? manualBySku.get(ids[0]!) ?? (ids.length > 1 ? manual : null) : null;
+  const selectedPreferred = preference && preferredUrl ? { url: preferredUrl, source: preference } : null;
+  const selectedLegacyManual = ids.flatMap((id) => {
     const url = manualBySku.get(id);
     return url ? [{ url, source: "manual" as const }] : [];
   })[0];
-  const selectedLegacyFeed = unconfiguredIds.flatMap((id) => {
+  const selectedLegacyFeed = ids.flatMap((id) => {
     const url = feedBySku.get(id);
     return url ? [{ url, source: "feed" as const }] : [];
   })[0];
-  const selected: { url: string; source: "feed" | "manual" } | null = selectedPreferred ?? selectedLegacyManual ?? selectedLegacyFeed ?? null;
+  const selected: { url: string; source: "feed" | "manual" } | null = preference
+    ? selectedPreferred : selectedLegacyManual ?? selectedLegacyFeed ?? null;
   const feedImage = selected?.source === "feed" ? selected.url : feed;
   const manualImage = selected?.source === "manual" ? selected.url : manual;
   return { feed_image_url: feedImage, manual_image_url: manualImage, image_url: selected?.url ?? null,
-    image_source: selected?.source ?? "none", preferred_source: edmImageSourcePreference(media.get(ids[0]!)) };
+    image_source: selected?.source ?? "none", preferred_source: preference };
 }
 
 function markdownCell(value: string | number | null | undefined): string {
