@@ -16,7 +16,7 @@
       ]
     },
     "image_url": {
-      "type": "string",
+      "type": ["string", "null"],
       "pattern": "^https?://"
     },
     "image_source_preference": {
@@ -31,7 +31,9 @@
     "source": {
       "enum": [
         "mailchimp",
-        "cdn"
+        "cdn",
+        "wordpress",
+        null
       ]
     },
     "width": { "type": ["integer", "null"], "minimum": 0 },
@@ -41,6 +43,28 @@
       "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "image_url": { "type": "null" } },
+        "required": ["image_url"]
+      },
+      "then": {
+        "required": ["image_source_preference"],
+        "properties": {
+          "image_role": { "const": "main" },
+          "source": { "type": "null" },
+          "image_source_preference": { "enum": ["feed", "manual"] }
+        }
+      },
+      "else": {
+        "properties": {
+          "image_url": { "type": "string", "pattern": "^https?://" },
+          "source": { "enum": ["mailchimp", "cdn", "wordpress"] }
+        }
+      }
+    }
+  ],
   "required": [
     "sku",
     "image_role",
