@@ -219,6 +219,7 @@ describe("ContentPage DataTable 列契约", () => {
     });
     const api = createMockApi();
     const post = { ...(await api.content.listBlog("demo", { page: 1, pageSize: 1 })).rows[0]!, title: "合成文章", has_article_schema: true, has_faq: false, links_products: ["SKU-001"], linked_out_of_stock: ["SKU-002"] };
+    const copyText = vi.spyOn(api.shell, "copyText");
     api.content.listBlog = vi.fn(async () => ({ rows: [post], total: 1 }));
     setTestApiOverrides({ api, apiErrorMessage: (_error, fallback) => fallback });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -237,6 +238,9 @@ describe("ContentPage DataTable 列契约", () => {
     const drawer = await screen.findByRole("dialog");
     expect(await within(drawer).findByText("有文章 Schema")).toBeTruthy();
     expect(within(drawer).getByRole("link", { name: "SKU-002" }).getAttribute("href")).toBe("/p/demo/products?q=SKU-002&sku=SKU-002");
+    fireEvent.click(within(drawer).getByRole("button", { name: "复制内容更新简报" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(expect.stringContaining(`页面 URL：${post.url}`)));
+    expect(copyText.mock.calls[0]?.[0]).toContain("在本地起草更新稿");
     client.setQueryData(["content", "blogs-calendar", "demo"], { rows: [{ ...post, title: "刷新后的文章", has_article_schema: false }], total: 1 });
     expect(await within(drawer).findByText("缺少文章 Schema")).toBeTruthy();
     expect(within(drawer).getByRole("heading", { name: "刷新后的文章" })).toBeTruthy();
