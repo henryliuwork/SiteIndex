@@ -305,7 +305,7 @@ describe("EdmPage Agent 选品交接", () => {
   it("只复制所选 SKU，并从 Core EDM 候选数据带出家族价格与核验信息", async () => {
     enableTableRows();
     const rows = [mediaImageRow("DEMO-HANDOFF-A", null), mediaImageRow("DEMO-HANDOFF-B", null)];
-    const candidate: EdmCandidate & { product_url?: string | null } = {
+    const candidate: EdmCandidate = {
       sku: rows[0]!.sku, title: rows[0]!.title, category: null, tags: [], stock_status: "in_stock",
       stock_checked_at: "2026-12-10T08:30:00.000Z", price: 12, price_min: 12, price_max: 18,
       representative_sku: "DEMO-HANDOFF-A-1", compare_at_price: null, currency: "USD",

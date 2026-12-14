@@ -2,8 +2,6 @@ import type { EdmCandidate, SkuImageRow } from "@siteindex/shared";
 import { formatDateTime } from "../../components";
 import { isPositivePrice } from "../products/merged-rows";
 
-type HandoffCandidate = EdmCandidate & { product_url?: string | null };
-
 const stockLabels: Record<EdmCandidate["stock_status"], string> = {
   in_stock: "有货",
   out_of_stock: "缺货",
@@ -11,13 +9,11 @@ const stockLabels: Record<EdmCandidate["stock_status"], string> = {
   unknown: "未知",
 };
 
-function productUrl(candidate: HandoffCandidate | undefined): string {
-  if (!candidate || !("product_url" in candidate)) return "未提供";
-  const value: unknown = candidate.product_url;
-  return typeof value === "string" && value.trim() ? value.trim() : "未提供";
+function productUrl(candidate: EdmCandidate | undefined): string {
+  return candidate?.product_url?.trim() || "未提供";
 }
 
-function priceText(candidate: HandoffCandidate | undefined): string {
+function priceText(candidate: EdmCandidate | undefined): string {
   if (!candidate) return "未提供";
   const min = isPositivePrice(candidate.price_min) ? candidate.price_min
     : isPositivePrice(candidate.price) ? candidate.price : null;
@@ -45,7 +41,7 @@ function safeText(value: string): string {
 export function buildEdmAgentHandoff(
   projectName: string,
   selectedRows: readonly SkuImageRow[],
-  candidates: readonly HandoffCandidate[],
+  candidates: readonly EdmCandidate[],
 ): string {
   const candidatesBySku = new Map(candidates.map((candidate) => [candidate.sku, candidate]));
   const items = selectedRows.map((row) => {

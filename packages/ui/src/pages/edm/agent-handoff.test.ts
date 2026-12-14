@@ -13,7 +13,7 @@ const candidates: EdmCandidate[] = [
     sku: "DEMO001-A", title: "演示商品 A", category: null, tags: [], stock_status: "in_stock", stock_checked_at: "2026-12-10T08:30:00.000Z",
     price: 12, price_min: 12, price_max: 18, representative_sku: "DEMO001-A1", compare_at_price: null, currency: "USD",
     image_url: "https://images.example.test/demo-a.jpg", image_source: "manual", priority: null, last_featured: null, exclude_edm: false, discount_tier: null,
-    ...{ product_url: "https://shop.example.test/products/demo-a" },
+    product_url: "https://shop.example.test/products/demo-a",
   },
 ];
 
