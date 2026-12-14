@@ -89,12 +89,37 @@ describe("EDM parent-only image rows", () => {
     })).rows.map((row) => row.sku)).toEqual(["DEMO001A", "DEMO003C01"]);
     expect((await api.edm.listImages("fixture", { page: 1, pageSize: 0, filters: { parent_only: false } })).total).toBe(fixture.rows.length);
 
+    let ledger = await readCsv(path.join(projectPath, PATHS.skuMedia));
+    const childImagesBefore = ledger.filter((row) => ["DEMO001A01", "DEMO001A02"].includes(String(row.sku)))
+      .map((row) => ({ sku: row.sku, image_url: row.image_url }));
+    const feedPreference = await api.edm.setImageSource("fixture", "DEMO001A", "feed");
+    expect(feedPreference).toMatchObject({ sku: "DEMO001A", preferred_source: "feed", used: "feed",
+      feed_image_url: "https://images.example.test/feed-a01.jpg" });
+    ledger = await readCsv(path.join(projectPath, PATHS.skuMedia));
+    expect(ledger.find((row) => row.sku === "DEMO001A")).toMatchObject({
+      image_role: "main", image_url: null, source: null, image_source_preference: "feed",
+    });
+    expect(ledger.filter((row) => ["DEMO001A01", "DEMO001A02"].includes(String(row.sku)))
+      .map((row) => ({ sku: row.sku, image_url: row.image_url }))).toEqual(childImagesBefore);
+
+    const manualPreference = await api.edm.setImageSource("fixture", "DEMO001A", "manual");
+    expect(manualPreference).toMatchObject({ sku: "DEMO001A", preferred_source: "manual", used: "manual",
+      manual_image_url: "https://images.example.test/manual-a02.jpg" });
+
     const updated = await api.edm.setManualImage("fixture", "DEMO001A", "https://images.example.test/parent.jpg");
     expect(updated).toMatchObject({ sku: "DEMO001A", manual_image_url: "https://images.example.test/parent.jpg" });
-    const ledger = await readCsv(path.join(projectPath, PATHS.skuMedia));
+    ledger = await readCsv(path.join(projectPath, PATHS.skuMedia));
     expect(ledger.filter((row) => ["DEMO001A01", "DEMO001A02"].includes(String(row.sku))).map((row) => row.image_url))
       .toEqual(["https://images.example.test/manual-a02.jpg"]);
     expect(ledger.find((row) => row.sku === "DEMO001A")?.image_url).toBe("https://images.example.test/parent.jpg");
+
+    const cleared = await api.edm.setManualImage("fixture", "DEMO001A", null);
+    expect(cleared).toMatchObject({ sku: "DEMO001A", preferred_source: "feed", used: "feed",
+      feed_image_url: "https://images.example.test/feed-a01.jpg" });
+    ledger = await readCsv(path.join(projectPath, PATHS.skuMedia));
+    expect(ledger.find((row) => row.sku === "DEMO001A")).toMatchObject({
+      image_url: null, source: null, image_source_preference: "feed",
+    });
 
     site.sku_grouping.rule.parent_source = "feed";
     await writeFile(sitePath, JSON.stringify(site));

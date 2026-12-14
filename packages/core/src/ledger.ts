@@ -35,9 +35,16 @@ interface LedgerSpec {
   acceptedHeaders?: readonly (readonly string[])[];
 }
 
+const LEGACY_SKU_MEDIA_HEADERS = ["sku", "image_role", "image_url", "alt_text", "source", "updated_at"] as const;
+
 const LEDGER_SPECS: Record<LedgerName, LedgerSpec> = {
   keywords: { schema: "keyword", format: "jsonl" },
-  sku_media: { schema: "sku_media", format: "csv", headers: CSV_HEADERS.skuMedia },
+  sku_media: {
+    schema: "sku_media",
+    format: "csv",
+    headers: CSV_HEADERS.skuMediaV3,
+    acceptedHeaders: [LEGACY_SKU_MEDIA_HEADERS, CSV_HEADERS.skuMedia, CSV_HEADERS.skuMediaV2, CSV_HEADERS.skuMediaV3],
+  },
   // 早期模板只有六列；这些字段均保留在后续表头中，可安全升级到 V2。
   sku_tags: {
     schema: "sku_tags",

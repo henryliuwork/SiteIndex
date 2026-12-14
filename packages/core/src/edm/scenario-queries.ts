@@ -258,7 +258,7 @@ async function readEdmSources(projectPath: string): Promise<EdmSources> {
   const [skus, stock, media, tags, campaigns, site, runs, latest, details] = await Promise.all([
     readJsonlSource(projectPath, paths.skus, "catalog.skus", "商品 SKU 目录", isSku),
     readJsonlSource(projectPath, paths.skuStockView, "views.sku_stock", "SKU 库存视图", isStock),
-    readCsvSource(projectPath, paths.skuMedia, "ledgers.sku_media", "SKU 图片台账", [CSV_HEADERS.skuMedia, CSV_HEADERS.skuMediaV2]),
+    readCsvSource(projectPath, paths.skuMedia, "ledgers.sku_media", "SKU 图片台账", [CSV_HEADERS.skuMedia, CSV_HEADERS.skuMediaV2, CSV_HEADERS.skuMediaV3]),
     readCsvSource(projectPath, paths.skuTags, "ledgers.sku_tags", "SKU EDM 标签台账", [CSV_HEADERS.skuTags, CSV_HEADERS.skuTagsV2]),
     readJsonlSource(projectPath, paths.edmCampaigns, "ledgers.edm_campaigns", "EDM 活动台账", isCampaign),
     readSiteSource(projectPath, paths.site),

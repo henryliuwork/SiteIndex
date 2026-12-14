@@ -205,8 +205,9 @@ export interface CoreService {
     listPageRows: NonNullable<SiteIndexApi["seo"]["listPageRows"]>;
   };
   content: SiteIndexApi["content"];
-  edm: Omit<SiteIndexApi["edm"], "setDiscountTier" | "candidates" | "mediaGaps" | "campaignSafety"> & {
+  edm: Omit<SiteIndexApi["edm"], "setDiscountTier" | "setImageSource" | "candidates" | "mediaGaps" | "campaignSafety"> & {
     setDiscountTier: NonNullable<SiteIndexApi["edm"]["setDiscountTier"]>;
+    setImageSource: NonNullable<SiteIndexApi["edm"]["setImageSource"]>;
     candidates: NonNullable<SiteIndexApi["edm"]["candidates"]>;
     mediaGaps: NonNullable<SiteIndexApi["edm"]["mediaGaps"]>;
     campaignSafety: NonNullable<SiteIndexApi["edm"]["campaignSafety"]>;
@@ -1214,30 +1215,22 @@ function aggregateTags(skus: readonly SkuRecord[], tagRows: readonly CsvRow[], h
   return { tags: [...tags].sort(codeUnitCompare), priority, exclude_edm: excludeEdm };
 }
 
-function selectedImageSource(
-  feedImage: string | null,
-  manualImage: string | null,
-  priority: readonly ("feed" | "manual")[],
-): SkuImageRow["used"] {
-  return priority.find((source) => source === "feed" ? Boolean(feedImage) : Boolean(manualImage)) ?? "none";
-}
-
 function imageRowForSku(
   sku: SkuRecord,
   latestBySku: ReadonlyMap<string, InventoryLatest>,
-  manualBySku: ReadonlyMap<string, string | null>,
-  priority: readonly ("feed" | "manual")[],
+  mediaBySku: ReadonlyMap<string, CsvRow>,
+  details: readonly Pick<ProductDetails, "handle" | "gallery">[] = [],
 ): SkuImageRow {
-  const feedImage = sanitizeProductImageUrl(sku.image_url);
-  const manualImage = sanitizeProductImageUrl(manualBySku.get(sku.sku));
+  const images = resolveEdmImages([sku.sku], new Map([[sku.sku, sku]]), mediaBySku, details, latestBySku);
   return {
     sku: sku.sku,
     title: sku.title,
     variant_title: sku.variant_title,
     stock_status: latestBySku.get(sku.sku)?.stock_status ?? "unknown",
-    feed_image_url: feedImage,
-    manual_image_url: manualImage,
-    used: selectedImageSource(feedImage, manualImage, priority),
+    feed_image_url: images.feed_image_url,
+    manual_image_url: images.manual_image_url,
+    used: images.image_source,
+    preferred_source: images.preferred_source,
   };
 }
 
@@ -1246,8 +1239,8 @@ function parentImageRow(
   children: readonly string[],
   skuById: ReadonlyMap<string, SkuRecord>,
   latestBySku: ReadonlyMap<string, InventoryLatest>,
-  manualBySku: ReadonlyMap<string, string | null>,
-  priority: readonly ("feed" | "manual")[],
+  mediaBySku: ReadonlyMap<string, CsvRow>,
+  details: readonly Pick<ProductDetails, "handle" | "gallery">[] = [],
 ): SkuImageRow | null {
   const imageSkus = [parent, ...children];
   const representative = imageSkus.flatMap((sku) => {
@@ -1259,16 +1252,16 @@ function parentImageRow(
   const stockStatus: StockStatus = statuses.includes("in_stock") ? "in_stock"
     : statuses.length > 0 && statuses.every((status) => status === "out_of_stock") ? "out_of_stock"
       : statuses.includes("preorder") ? "preorder" : "unknown";
-  const feedImage = imageSkus.map((sku) => sanitizeProductImageUrl(skuById.get(sku)?.image_url)).find((value) => value !== null) ?? null;
-  const manualImage = imageSkus.map((sku) => sanitizeProductImageUrl(manualBySku.get(sku))).find((value) => value !== null) ?? null;
+  const images = resolveEdmImages(imageSkus, skuById, mediaBySku, details, latestBySku);
   return {
     sku: parent,
     title: representative.title,
     variant_title: null,
     stock_status: stockStatus,
-    feed_image_url: feedImage,
-    manual_image_url: manualImage,
-    used: selectedImageSource(feedImage, manualImage, priority),
+    feed_image_url: images.feed_image_url,
+    manual_image_url: images.manual_image_url,
+    used: images.image_source,
+    preferred_source: images.preferred_source,
   };
 }
 
@@ -3076,25 +3069,24 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       const activeSkus = snapshot.skus.filter((sku) => sku.status === "active");
       const skuById = new Map(activeSkus.map((sku) => [sku.sku, sku]));
       const latestBySku = new Map(snapshot.latest.map((row) => [row.sku, row]));
-      const manualBySku = new Map(snapshot.skuMedia.filter((row) => row.image_role === "main")
-        .map((row) => [String(row.sku ?? ""), typeof row.image_url === "string" ? row.image_url : null]));
       const families = edmFamilies(activeSkus, snapshot.config.sku_grouping);
       const parentOnly = query.filters?.parent_only !== false;
       const childrenByParent = new Map(families.map((group) => [group.parent, group.children]));
       const media = latestLedgerRows(snapshot.skuMedia.filter((row) => row.image_role === "main"), "sku");
       let sourceRows: SkuImageRow[];
-      const imageRow = (sku: SkuRecord) => imageRowForSku(sku, latestBySku, manualBySku, ["manual", "feed"]);
+      const imageRow = (sku: SkuRecord) => imageRowForSku(sku, latestBySku, media, snapshot.productDetails);
       if (parentOnly) {
         const grouped = new Set(families.flatMap((group) => [group.parent, ...group.children]));
         sourceRows = [...families.flatMap(({ parent, children }) => {
-          const row = parentImageRow(parent, children, skuById, latestBySku, manualBySku, ["manual", "feed"]);
+          const row = parentImageRow(parent, children, skuById, latestBySku, media, snapshot.productDetails);
           return row ? [row] : [];
         }), ...activeSkus.filter((sku) => !grouped.has(sku.sku)).map(imageRow)];
       } else sourceRows = activeSkus.map(imageRow);
       sourceRows = sourceRows.map((row) => {
         const ids = [row.sku, ...(parentOnly ? childrenByParent.get(row.sku) ?? [] : [])];
         const images = resolveEdmImages(ids, skuById, media, snapshot.productDetails, latestBySku);
-        return { ...row, feed_image_url: images.feed_image_url, manual_image_url: images.manual_image_url, used: images.image_source };
+        return { ...row, feed_image_url: images.feed_image_url, manual_image_url: images.manual_image_url,
+          used: images.image_source, preferred_source: images.preferred_source };
       }).sort((a, b) => compareKeys(a.sku, b.sku));
       const galleries = new Map(snapshot.productDetails.map((detail) => [detail.handle, detail.gallery]));
       const tagsBySku = latestLedgerRows(snapshot.skuTags, "sku");
@@ -3137,33 +3129,88 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         const updatedAt = localDate(snapshot.config.timezone);
         const targetSet = new Set(targetSkus);
         const previousMain = new Map(snapshot.skuMedia.filter((row) => row.image_role === "main").map((row) => [row.sku, row]));
-        const rows = snapshot.skuMedia.filter((row) => !(targetSet.has(String(row.sku ?? "")) && row.image_role === "main")
-          || (normalizedUrl !== null && row.image_url === normalizedUrl));
-        if (normalizedUrl) for (const targetSku of targetSkus) {
-          if (previousMain.get(targetSku)?.image_url === normalizedUrl) continue;
-          rows.push({
-            sku: targetSku, image_role: "main", image_url: normalizedUrl, alt_text: null,
-            source: /mailchimp|mcusercontent\.com/i.test(normalizedUrl) ? "mailchimp" : "cdn",
+        const rows = snapshot.skuMedia.filter((row) => !(targetSet.has(String(row.sku ?? "")) && row.image_role === "main"));
+        if (normalizedUrl) {
+          for (const targetSku of targetSkus) {
+            const previous = previousMain.get(targetSku);
+            if (previous?.image_url === normalizedUrl) {
+              rows.push({ ...previous, updated_at: updatedAt, image_source_preference: "manual" });
+            } else {
+              rows.push({
+                sku: targetSku, image_role: "main", image_url: normalizedUrl, alt_text: null,
+                source: /mailchimp|mcusercontent\.com/i.test(normalizedUrl) ? "mailchimp" : "cdn",
+                width: null, height: null, updated_at: updatedAt, media_id: null, source_hash: null,
+                image_source_preference: "manual",
+              });
+            }
+          }
+        } else {
+          for (const targetSku of targetSkus) rows.push({
+            sku: targetSku, image_role: "main", image_url: null, alt_text: null, source: null,
             width: null, height: null, updated_at: updatedAt, media_id: null, source_hash: null,
+            image_source_preference: "feed",
           });
         }
-        await writeCsv(await projectFilePath(projectPath, PATHS.skuMedia), rows, CSV_HEADERS.skuMediaV2, ["sku", "image_role"]);
+        await writeCsv(await projectFilePath(projectPath, PATHS.skuMedia), rows, CSV_HEADERS.skuMediaV3, ["sku", "image_role"]);
         await buildViews(projectPath, { date: snapshot.asOf });
         invalidate(projectPath);
         const after = await load(projectPath);
-        const afterManual = new Map(after.skuMedia.filter((row) => row.image_role === "main")
-          .map((row) => [String(row.sku ?? ""), typeof row.image_url === "string" ? row.image_url : null]));
-        const afterPriority: readonly ("feed" | "manual")[] = ["manual", "feed"];
+        const afterMedia = latestLedgerRows(after.skuMedia.filter((row) => row.image_role === "main"), "sku");
         if (parentGroup) {
           const afterSkuById = new Map(after.skus.filter((row) => row.status === "active").map((row) => [row.sku, row]));
           const afterLatestBySku = new Map(after.latest.map((row) => [row.sku, row]));
-          const parentRow = parentImageRow(parentGroup.parent, parentGroup.children, afterSkuById, afterLatestBySku, afterManual, afterPriority);
+          const parentRow = parentImageRow(parentGroup.parent, parentGroup.children, afterSkuById, afterLatestBySku, afterMedia, after.productDetails);
           if (parentRow) return parentRow;
         }
         const afterRecord = after.skus.find((row) => row.sku === sku);
         if (!afterRecord) throw siteError("UNKNOWN", "找不到指定 SKU。", sku);
-        return imageRowForSku(afterRecord, new Map(after.latest.map((row) => [row.sku, row])), afterManual, afterPriority);
+        return imageRowForSku(afterRecord, new Map(after.latest.map((row) => [row.sku, row])), afterMedia, after.productDetails);
       }, { deviceId: ctx.deviceId, deviceName: ctx.deviceName, job: "edm-set-manual-image" });
+    },
+    setImageSource: async (id, sku, source) => {
+      const projectPath = resolve(id);
+      return withLock(projectPath, async () => {
+        await recoverDailyOutputTransaction(projectPath, pathsFor(await resolveProjectLayout(projectPath)));
+        if (source !== "feed" && source !== "manual") throw siteError("UNKNOWN", "图片来源必须是 feed 或 manual。", String(source));
+        const snapshot = await load(projectPath);
+        const record = snapshot.skus.find((row) => row.sku === sku);
+        const activeSkus = snapshot.skus.filter((row) => row.status === "active");
+        const parentGroup = edmFamilies(activeSkus, snapshot.config.sku_grouping).find((group) => group.parent === sku);
+        if (!record && !parentGroup) throw siteError("UNKNOWN", "找不到指定 SKU。", sku);
+        const currentMedia = latestLedgerRows(snapshot.skuMedia.filter((row) => row.image_role === "main"), "sku");
+        const currentRow = currentMedia.get(sku);
+        const skuById = new Map(activeSkus.map((row) => [row.sku, row]));
+        const currentLatest = new Map(snapshot.latest.map((row) => [row.sku, row]));
+        const currentImages = resolveEdmImages(parentGroup ? [sku, ...parentGroup.children] : [sku], skuById,
+          currentMedia, snapshot.productDetails, currentLatest);
+        if (source === "manual" && !currentImages.manual_image_url) {
+          throw siteError("UNKNOWN", "请先为该 SKU 设置有效的手动图片地址。", sku);
+        }
+        const changed = currentRow?.image_source_preference !== source;
+        const rows = snapshot.skuMedia.map((row) => row.sku === sku && row.image_role === "main" && changed
+          ? { ...row, image_source_preference: source } : row);
+        if (!currentRow && changed) rows.push({
+          sku, image_role: "main", image_url: null, alt_text: null, source: null,
+          width: null, height: null, updated_at: localDate(snapshot.config.timezone), media_id: null,
+          source_hash: null, image_source_preference: source,
+        });
+        if (changed) {
+          await writeCsv(await projectFilePath(projectPath, PATHS.skuMedia), rows, CSV_HEADERS.skuMediaV3, ["sku", "image_role"]);
+          await buildViews(projectPath, { date: snapshot.asOf });
+          invalidate(projectPath);
+        }
+        const after = changed ? await load(projectPath) : snapshot;
+        const afterMedia = latestLedgerRows(after.skuMedia.filter((row) => row.image_role === "main"), "sku");
+        if (parentGroup) {
+          const afterSkuById = new Map(after.skus.filter((row) => row.status === "active").map((row) => [row.sku, row]));
+          const afterLatestBySku = new Map(after.latest.map((row) => [row.sku, row]));
+          const parentRow = parentImageRow(parentGroup.parent, parentGroup.children, afterSkuById, afterLatestBySku, afterMedia, after.productDetails);
+          if (parentRow) return parentRow;
+        }
+        const afterRecord = after.skus.find((row) => row.sku === sku);
+        if (!afterRecord) throw siteError("UNKNOWN", "找不到指定 SKU。", sku);
+        return imageRowForSku(afterRecord, new Map(after.latest.map((row) => [row.sku, row])), afterMedia, after.productDetails);
+      }, { deviceId: ctx.deviceId, deviceName: ctx.deviceName, job: "edm-set-image-source" });
     },
     buildCommand: async (id, input: EdmCommandInput) => {
       const projectPath = resolve(id);

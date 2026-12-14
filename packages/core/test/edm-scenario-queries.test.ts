@@ -35,6 +35,7 @@ interface SyntheticMedia {
   sku: string;
   image_role: "main";
   image_url: string;
+  image_source_preference?: "feed" | "manual" | null;
 }
 
 async function makeProject(layout: ProjectLayout = "legacy", options: { grouping?: boolean } = {}) {
@@ -112,10 +113,13 @@ async function populate(
       run_id: "synthetic-daily", job: "daily", started_at: "2026-11-12T08:00:00.000Z",
       finished_at: COLLECTED_AT, status: "ok",
     }]),
-    writeCsv(projectPath, paths.skuMedia, CSV_HEADERS.skuMediaV2, (options.media ?? []).map((row) => ({
+    writeCsv(projectPath, paths.skuMedia,
+      (options.media ?? []).some((row) => row.image_source_preference !== undefined) ? CSV_HEADERS.skuMediaV3 : CSV_HEADERS.skuMediaV2,
+      (options.media ?? []).map((row) => ({
       sku: row.sku, image_role: row.image_role, image_url: row.image_url,
       alt_text: null, source: "cdn", width: null, height: null, updated_at: "2026-11-12",
-    }))),
+      media_id: null, source_hash: null, image_source_preference: row.image_source_preference ?? null,
+      }))),
     writeCsv(projectPath, paths.skuTags, CSV_HEADERS.skuTagsV2, (options.tags ?? []).map((row) => ({
       sku: row.sku, tags: row.tags ?? null, priority: row.priority ?? null,
       exclude_edm: row.exclude_edm ?? null, email_blurb: null, season: null, note: null,
@@ -204,6 +208,36 @@ describe("EDM scenario queries", () => {
     const result = await service(projectPath).edm.candidates("synthetic", { parent_only: true, stock: "any" });
     expect(result.data?.rows.map((row) => row.sku)).toEqual(["DEMO-PARENT", "DEMOSINGLE"]);
     expect(result.data?.rows[0]).toMatchObject({ stock_status: "in_stock", price: 20, tags: ["blue", "summer"] });
+  });
+
+  it("uses a virtual parent's explicit image source consistently in image rows and candidates", async () => {
+    const { projectPath, paths } = await makeProject("legacy", { grouping: true });
+    await populate(projectPath, paths, {
+      skus: [
+        { sku: "DEMO-FAMILY-RED", image_url: "https://images.example.test/feed-red.jpg" },
+        { sku: "DEMO-FAMILY-BLUE", image_url: "https://images.example.test/feed-blue.jpg" },
+      ],
+      stock: [
+        { sku: "DEMO-FAMILY-RED", stock_status: "in_stock" },
+        { sku: "DEMO-FAMILY-BLUE", stock_status: "out_of_stock" },
+      ],
+      media: [
+        { sku: "DEMO-FAMILY-RED", image_role: "main", image_url: "https://images.example.test/manual-red.jpg" },
+        { sku: "DEMO-FAMILY-BLUE", image_role: "main", image_url: "https://images.example.test/manual-blue.jpg" },
+      ],
+    });
+    const edm = service(projectPath).edm;
+
+    const selected = await edm.setImageSource("synthetic", "DEMO-FAMILY", "feed");
+    expect(selected).toMatchObject({ sku: "DEMO-FAMILY", preferred_source: "feed", used: "feed",
+      feed_image_url: "https://images.example.test/feed-red.jpg" });
+    const imageRow = (await edm.listImages("synthetic", { page: 1, pageSize: 0, filters: { parent_only: true } }))
+      .rows.find((row) => row.sku === "DEMO-FAMILY");
+    const candidates = await edm.candidates("synthetic", { parent_only: true, stock: "any" });
+    const candidate = candidates.data?.rows.find((row) => row.sku === "DEMO-FAMILY");
+    expect(imageRow).toMatchObject({ used: "feed", preferred_source: "feed",
+      feed_image_url: "https://images.example.test/feed-red.jpg" });
+    expect(candidate).toMatchObject({ image_source: "feed", image_url: imageRow?.feed_image_url });
   });
 
   it.each([["legacy", "feed"], ["workspace", "feed"], ["legacy", "auto"], ["workspace", "auto"]] as const)("keeps a real parent once in %s/%s queries", async (layout, parent_source) => {
