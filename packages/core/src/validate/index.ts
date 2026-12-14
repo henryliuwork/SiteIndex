@@ -56,7 +56,7 @@ function specsFor(paths: ProjectPaths): FileSpec[] {
     { path: paths.blogIndex, kind: "sync", format: "jsonl", schema: "blog_post", repair: "regenerate:weekly.blog" },
     { path: paths.keywords, kind: "ledger", format: "jsonl", schema: "keyword", repair: "autofix" },
     { path: paths.skuMedia, kind: "ledger", format: "csv", schema: "sku_media", headers: CSV_HEADERS.skuMedia,
-      alternateHeaders: [CSV_HEADERS.skuMediaV2], writeHeaders: CSV_HEADERS.skuMediaV2, key: ["sku", "image_role"], repair: "autofix" },
+      alternateHeaders: [CSV_HEADERS.skuMediaV2, CSV_HEADERS.skuMediaV3], writeHeaders: CSV_HEADERS.skuMediaV3, key: ["sku", "image_role"], repair: "autofix" },
     { path: paths.skuTags, kind: "ledger", format: "csv", schema: "sku_tags", headers: CSV_HEADERS.skuTags,
       alternateHeaders: [["sku", "tags", "priority", "exclude_edm", "note", "updated_at"], CSV_HEADERS.skuTagsV2],
       writeHeaders: CSV_HEADERS.skuTagsV2, key: ["sku"], repair: "autofix" },

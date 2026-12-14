@@ -718,8 +718,12 @@ async function upsertMediaLedger(
   ]));
   const key = String(row.sku) + "|" + String(row.image_role);
   const rows = new Map(current.map((item) => [String(item.sku ?? "") + "|" + String(item.image_role ?? ""), item]));
+  const existing = rows.get(key);
+  if (existing && !Object.hasOwn(row, "image_source_preference")) {
+    normalized.image_source_preference = existing.image_source_preference ?? null;
+  }
   rows.set(key, normalized);
-  await writeCsv(ledgerPath, [...rows.values()], CSV_HEADERS.skuMediaV2, ["sku", "image_role"]);
+  await writeCsv(ledgerPath, [...rows.values()], CSV_HEADERS.skuMediaV3, ["sku", "image_role"]);
   current.splice(0, current.length, ...rows.values());
 }
 

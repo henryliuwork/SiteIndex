@@ -37,7 +37,12 @@ interface LedgerSpec {
 
 const LEDGER_SPECS: Record<LedgerName, LedgerSpec> = {
   keywords: { schema: "keyword", format: "jsonl" },
-  sku_media: { schema: "sku_media", format: "csv", headers: CSV_HEADERS.skuMedia },
+  sku_media: {
+    schema: "sku_media",
+    format: "csv",
+    headers: CSV_HEADERS.skuMediaV3,
+    acceptedHeaders: [CSV_HEADERS.skuMedia, CSV_HEADERS.skuMediaV2, CSV_HEADERS.skuMediaV3],
+  },
   // 早期模板只有六列；这些字段均保留在后续表头中，可安全升级到 V2。
   sku_tags: {
     schema: "sku_tags",

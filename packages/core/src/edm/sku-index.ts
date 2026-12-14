@@ -5,6 +5,7 @@ import type {
   ProjectLayout,
   ProductView,
   ProductDetails,
+  EdmImageSource,
   SkuRecord,
   SkuStockView,
   StockStatus,
@@ -118,19 +119,51 @@ export function normalizeEdmImageUrl(value: unknown): string | null {
   return supportedImageUrl(value).url;
 }
 
+export function edmImageSourcePreference(row: CsvRow | undefined): EdmImageSource | null {
+  const value = row?.image_source_preference;
+  return value === "feed" || value === "manual" ? value : null;
+}
+
 /** Same family ordering at every EDM exit: parent first, then deterministic child fallback. */
 export function resolveEdmImages(ids: readonly string[], skus: ReadonlyMap<string, SkuRecord>,
   media: ReadonlyMap<string, CsvRow>, details: readonly Pick<ProductDetails, "handle" | "gallery">[] = [],
-  stock: ReadonlyMap<string, { stock_status: StockStatus }> = new Map()) {
+  stock: ReadonlyMap<string, { stock_status: StockStatus }> = new Map()): {
+    feed_image_url: string | null;
+    manual_image_url: string | null;
+    image_url: string | null;
+    image_source: "feed" | "manual" | "none";
+    preferred_source: EdmImageSource | null;
+  } {
   ids = [ids[0]!, ...ids.slice(1).sort((a, b) => Number(stock.get(b)?.stock_status === "in_stock")
     - Number(stock.get(a)?.stock_status === "in_stock") || compareKeys(a, b))];
   const galleries = new Map(details.map((row) => [row.handle, row.gallery]));
-  const feed = ids.map((id) => { const sku = skus.get(id);
-    return productSourceImage(sku?.image_url, galleries.get(sku?.handle ?? ""), normalizeEdmImageUrl);
-  }).find((url) => url !== null) ?? null;
-  const manual = ids.map((id) => normalizeEdmImageUrl(media.get(id)?.image_url)).find((url) => url !== null) ?? null;
-  return { feed_image_url: feed, manual_image_url: manual, image_url: manual ?? feed,
-    image_source: manual ? "manual" as const : feed ? "feed" as const : "none" as const };
+  const feedBySku = new Map(ids.map((id) => {
+    const sku = skus.get(id);
+    return [id, productSourceImage(sku?.image_url, galleries.get(sku?.handle ?? ""), normalizeEdmImageUrl)] as const;
+  }));
+  const manualBySku = new Map(ids.map((id) => [id, normalizeEdmImageUrl(media.get(id)?.image_url)]));
+  const feed = ids.map((id) => feedBySku.get(id) ?? null).find((url) => url !== null) ?? null;
+  const manual = ids.map((id) => manualBySku.get(id) ?? null).find((url) => url !== null) ?? null;
+  const selectedPreferred = ids.flatMap((id): Array<{ url: string; source: EdmImageSource }> => {
+    const preference = edmImageSourcePreference(media.get(id));
+    if (!preference) return [];
+    const url = preference === "feed" ? feedBySku.get(id) : manualBySku.get(id);
+    return url ? [{ url, source: preference }] : [];
+  })[0];
+  const unconfiguredIds = ids.filter((id) => !edmImageSourcePreference(media.get(id)));
+  const selectedLegacyManual = unconfiguredIds.flatMap((id) => {
+    const url = manualBySku.get(id);
+    return url ? [{ url, source: "manual" as const }] : [];
+  })[0];
+  const selectedLegacyFeed = unconfiguredIds.flatMap((id) => {
+    const url = feedBySku.get(id);
+    return url ? [{ url, source: "feed" as const }] : [];
+  })[0];
+  const selected: { url: string; source: "feed" | "manual" } | null = selectedPreferred ?? selectedLegacyManual ?? selectedLegacyFeed ?? null;
+  const feedImage = selected?.source === "feed" ? selected.url : feed;
+  const manualImage = selected?.source === "manual" ? selected.url : manual;
+  return { feed_image_url: feedImage, manual_image_url: manualImage, image_url: selected?.url ?? null,
+    image_source: selected?.source ?? "none", preferred_source: edmImageSourcePreference(media.get(ids[0]!)) };
 }
 
 function markdownCell(value: string | number | null | undefined): string {

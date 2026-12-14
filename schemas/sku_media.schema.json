@@ -19,6 +19,9 @@
       "type": "string",
       "pattern": "^https?://"
     },
+    "image_source_preference": {
+      "enum": ["feed", "manual", null]
+    },
     "alt_text": {
       "type": [
         "string",
