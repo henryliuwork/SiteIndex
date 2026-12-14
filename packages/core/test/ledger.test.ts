@@ -2,7 +2,7 @@ import { access, cp, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/pr
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { PATHS } from "@siteindex/shared";
+import { CSV_HEADERS, PATHS } from "@siteindex/shared";
 import { deleteLedger, readCsv, readJsonl, upsertLedger } from "../src";
 import { repairProjectFile, validateProjectFiles } from "../src/validate";
 
@@ -120,6 +120,30 @@ describe("core ledger mutations", () => {
     expect(media.added).toBe(1);
     await expect(deleteLedger(projectPath, "sku_media", [["NEW-SKU", "main"]], { now }))
       .resolves.toMatchObject({ deleted: 1, total: expect.any(Number) });
+  }, 15_000);
+
+  it("migrates the exact legacy media header and protects unrecognized media columns", async () => {
+    const projectPath = await makeProject();
+    const filePath = path.join(projectPath, PATHS.skuMedia);
+    const legacy = "sku,image_role,image_url,alt_text,source,updated_at\n"
+      + "DEMO-KEEP,main,https://example.test/keep.jpg,Keep,cdn,2026-10-22\n";
+    await writeFile(filePath, legacy, "utf8");
+
+    await expect(upsertLedger(projectPath, "sku_media", [
+      { sku: "DEMO-NEW", image_role: "main", image_url: "https://example.test/new.jpg", source: "cdn" },
+    ])).resolves.toMatchObject({ added: 1, total: 2 });
+    expect((await readFile(filePath, "utf8")).split("\n", 1)[0]).toBe(CSV_HEADERS.skuMediaV3.join(","));
+    expect((await readCsv(filePath)).find((row) => row.sku === "DEMO-KEEP")).toMatchObject({
+      image_url: "https://example.test/keep.jpg", source: "cdn",
+    });
+
+    const unknown = "sku,image_role,image_url,alt_text,source,updated_at,custom_column\n"
+      + "DEMO-KEEP,main,https://example.test/keep.jpg,Keep,cdn,2026-10-22,preserve-me\n";
+    await writeFile(filePath, unknown, "utf8");
+    await expect(upsertLedger(projectPath, "sku_media", [
+      { sku: "DEMO-NEW", image_role: "main", image_url: "https://example.test/new.jpg", source: "cdn" },
+    ])).rejects.toMatchObject({ code: "CONFIG_INVALID", message: expect.stringContaining("表头无法识别") });
+    expect(await readFile(filePath, "utf8")).toBe(unknown);
   }, 15_000);
 
   it("refuses to rewrite an unrecognized sku_tags header", async () => {
