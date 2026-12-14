@@ -261,3 +261,7 @@
 
 - [x] A1：daily 移除比例保护失败在 JobResult、最终进度与 runs.jsonl 中保留具体中文原因和结构化 `exit_code`；force 仍为单次请求且未改变阈值
 - [x] A2：regex 分组支持可选 `case_insensitive`（默认 false）；唯一真实父 SKU 保留 feed 拼写，大小写候选歧义输出 collisions；配置 schema、产品场景与 EDM 读取均保留该字段
+
+### v0.11.0 · EDM 商品页链接
+
+- [x] `edm.candidates` 返回受现有安全规则清理的 `product_url`：单品用自身链接，家族优先真实父链接、否则用有效代表 SKU 链接；未知或不安全链接返回 `null`

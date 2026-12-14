@@ -93,6 +93,11 @@ function normalizePublicUrl(value: unknown, variantSkus: readonly string[] = [])
   return { url: url.href, needsReview: false };
 }
 
+/** Sanitizes a public product page URL without fetching it or exposing opaque query values. */
+export function normalizeEdmProductUrl(value: unknown, variantSkus: readonly string[] = []): string | null {
+  return normalizePublicUrl(value, variantSkus).url;
+}
+
 function supportedImageUrl(value: unknown): PublicUrlResult {
   const normalized = normalizePublicUrl(value);
   if (!normalized.url) return normalized;

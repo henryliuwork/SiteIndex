@@ -29,7 +29,7 @@ import { pathsForProject } from "../io/project-layout";
 import { edmFamilies } from "./families";
 import { isValidPrice } from "../products/price";
 import { sanitizeProductImageUrl } from "../products/image-url";
-import { normalizeEdmImageSourceUrl, normalizeEdmImageUrl, resolveEdmImages } from "./sku-index";
+import { normalizeEdmImageSourceUrl, normalizeEdmImageUrl, normalizeEdmProductUrl, resolveEdmImages } from "./sku-index";
 
 type SourceState = "ok" | "missing" | "invalid" | "unreadable";
 
@@ -465,6 +465,7 @@ function baseCandidateRows(sources: EdmSources, featuredThrough?: string): Candi
     return {
       candidate: {
         sku: sku.sku,
+        product_url: normalizeEdmProductUrl(sku.url, [sku.sku]),
         title: sku.title,
         category: sku.category ? normalized(sku.category) : null,
         tags: parseTags(tag?.tags),
@@ -526,6 +527,7 @@ function aggregateParent(parentSku: string, children: readonly CandidateRow[], p
   return {
     candidate: {
       sku: parentSku,
+      product_url: realParent?.candidate.product_url ?? representative?.product_url ?? null,
       title: realParent?.candidate.title ?? candidates[0]!.title,
       skus: children.map((row) => row.candidate.sku),
       category: commonCategory(categories),
