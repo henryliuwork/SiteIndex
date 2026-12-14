@@ -10,6 +10,7 @@ import type {
   BlogPost,
   CategoryMode,
   DesignTokens,
+  EdmImageSource,
   EdmSkuIndexExportResult,
   FileCheck,
   HistoryRange,
@@ -601,6 +602,8 @@ export interface SkuImageRow {
   /** 商品页或 Store API 抓取的完整图集；旧项目可省略。 */
   gallery_urls?: string[];
   used: "feed" | "manual" | "none";
+  /** 已保存的 EDM 首图来源偏好；缺失或 null 表示旧的自动选择逻辑。 */
+  preferred_source?: EdmImageSource | null;
   /** 已配置且有效的折扣百分比；未配置、未选择或旧台账缺列时为空。 */
   discount_tier?: number | null;
 }
@@ -1047,6 +1050,8 @@ export interface SiteIndexApi {
     /** Read-only local product-data preflight; never schedules, sends, or claims to validate ESP/content safety. */
     campaignSafety?(id: ProjectId, query: EdmCampaignSafetyQuery): Promise<ScenarioQueryResult<EdmCampaignSafetyData>>;
     setManualImage(id: ProjectId, sku: string, url: string | null): Promise<SkuImageRow>;
+    /** 只切换指定 SKU 的 EDM 首图来源，不覆盖另一来源的图片；旧 bridge 可不提供。 */
+    setImageSource?(id: ProjectId, sku: string, source: EdmImageSource): Promise<SkuImageRow>;
     /** 按 canonical 导出行键（真实 SKU 或当前规则生成的父 SKU）设置折扣档位，不向父子行传播；仅接受 site.json.edm.discount_tiers 中的百分比，null 清除。旧 bridge 可不提供。 */
     setDiscountTier?(id: ProjectId, sku: string, discountTier: number | null): Promise<{ sku: string; discount_tier: number | null }>;
     buildCommand(id: ProjectId, input: EdmCommandInput): Promise<string>;

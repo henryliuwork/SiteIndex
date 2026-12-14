@@ -172,6 +172,20 @@ export const CSV_HEADERS = {
     "media_id",
     "source_hash",
   ],
+  /** EDM 图片来源偏好版本；保留 V2 的 WordPress 媒体 ID 与来源指纹字段。 */
+  skuMediaV3: [
+    "sku",
+    "image_role",
+    "image_url",
+    "alt_text",
+    "source",
+    "width",
+    "height",
+    "updated_at",
+    "media_id",
+    "source_hash",
+    "image_source_preference",
+  ],
   /** 旧读取/校验表头；旧 sku_tags.csv 缺少折扣档位列时按未选择处理。 */
   skuTags: ["sku", "tags", "priority", "exclude_edm", "email_blurb", "season", "note", "updated_at"],
   /** 新写入表头只在旧表尾追加折扣档位列。 */

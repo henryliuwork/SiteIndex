@@ -497,7 +497,11 @@ export interface SkuMedia {
   media_id?: number | null;
   /** 原始图片内容指纹；重试遇到同一 SKU 和指纹时应复用仍可用的已上传媒体。 */
   source_hash?: string | null;
+  /** EDM 首图来源的显式偏好；缺失或 null 表示沿用旧的自动选择逻辑。 */
+  image_source_preference?: EdmImageSource | null;
 }
+
+export type EdmImageSource = "feed" | "manual";
 
 export interface SkuTags {
   sku: string;
