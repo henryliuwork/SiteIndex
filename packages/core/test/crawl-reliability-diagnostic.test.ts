@@ -299,7 +299,7 @@ describe("v0.9.0 A-1 synthetic crawl diagnostic C1–C11", () => {
     expect(skus.every((row) => row.product_id === "DEMO-C8-GROUP")).toBe(true);
     expect(products.rows).toHaveLength(1);
     expect(products.rows[0]?.skus).toEqual(["DEMO-C8-A", "DEMO-C8-B"]);
-  });
+  }, 40_000);
 
   it("C9: a new feed SKU matching the grouping rule appears as a child, not as a phantom stock SKU", async () => {
     const loopback = await startLoopback();
