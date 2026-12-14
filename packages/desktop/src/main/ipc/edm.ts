@@ -24,6 +24,14 @@ export function createEdmHandlers(context: IpcContext): IpcHandlerImplementation
       context.withProject(args[0], (id) =>
         context.core.edm.setManualImage(id, args[1] as string, args[2] as string | null),
       ),
+    "edm.setImageSource": (...args) =>
+      context.withProject(args[0], (id) =>
+        context.core.edm.setImageSource(
+          id,
+          args[1] as Parameters<typeof context.core.edm.setImageSource>[1],
+          args[2] as Parameters<typeof context.core.edm.setImageSource>[2],
+        ),
+      ),
     "edm.setDiscountTier": (...args) =>
       context.withProject(args[0], (id) =>
         context.core.edm.setDiscountTier(id, args[1] as string, args[2] as number | null),

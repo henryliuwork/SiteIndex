@@ -8,7 +8,7 @@ import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
 import { EdmPage } from "./EdmPage";
 import { ToastProvider } from "../components";
-import { resetEdmMediaJobMonitorForTest } from "./edm/media-job-monitor";
+import { edmMediaJobMonitor, resetEdmMediaJobMonitorForTest } from "./edm/media-job-monitor";
 import { resetEdmExportRetryStateForTest } from "./edm/export-retry-state";
 
 const pendingHandlersBox = vi.hoisted(() => ({
@@ -76,6 +76,7 @@ type EdmPageTestOptions = {
   discountTiers?: number[];
   mediaPrepareError?: unknown;
   wordpressCredentialState?: "configured" | "not_configured" | "needs_reentry" | "unavailable";
+  wordpressBaseUrl?: string;
   imageSourceMissing?: boolean;
   queryStaleTime?: number;
   summaryImplementation?: SiteIndexApi["edm"]["summary"];
@@ -98,6 +99,7 @@ async function renderEdmPage(groupingEnabled: boolean, mockMode = true, imageRow
     summary: { ...project.summary, id: projectId },
     config: {
       ...project.config,
+      ...(options.wordpressBaseUrl ? { base_url: options.wordpressBaseUrl } : {}),
       edm: { ...project.config.edm, ...(mediaReady ? { image_host: { type: "wordpress" as const } } : {}), ...(options.discountTiers ? { discount_tiers: options.discountTiers } : {}) },
       sku_grouping: {
         enabled: groupingEnabled,
@@ -722,10 +724,11 @@ describe("EdmPage media preparation prototype", () => {
     expect(await screen.findByRole("button", { name: "上传图片到 WordPress（1）" })).toBeTruthy();
   });
 
-  it("本机 WordPress 凭据未配置时保持普通未使用状态且不展示上传入口", async () => {
-    const { mediaPrepare, credentialStatus } = await renderEdmPage(true, false, [mediaImageRow("DEMO-WP-UNUSED-001", "https://demo-store.example.test/demo/main.webp")], true, false, { wordpressCredentialState: "not_configured" });
+  it.each(["not_configured", "unavailable"] as const)("WordPress 状态为 %s 时不展示上传入口，且按项目地址查询", async (state) => {
+    const projectAddress = "http://127.0.0.1:4173";
+    const { mediaPrepare, credentialStatus } = await renderEdmPage(true, false, [mediaImageRow("DEMO-WP-UNUSED-001", "https://demo-store.example.test/demo/main.webp")], true, false, { wordpressCredentialState: state, wordpressBaseUrl: projectAddress });
     await screen.findByRole("button", { name: "打开项目文件夹" });
-    await waitFor(() => expect(credentialStatus).toHaveBeenCalled());
+    await waitFor(() => expect(credentialStatus).toHaveBeenCalledWith(projectAddress));
     expect(screen.queryByRole("button", { name: /上传图片到 WordPress/ })).toBeNull();
     expect(screen.queryByText(/WordPress.*未配置/)).toBeNull();
     expect(mediaPrepare).not.toHaveBeenCalled();
@@ -1144,6 +1147,25 @@ describe("EdmPage media preparation prototype", () => {
     expect(await screen.findByRole("list", { name: "最近任务逐 SKU 恢复结果" })).toBeTruthy();
     expect(screen.getByText("DEMO-PERSISTED-HISTORY-001")).toBeTruthy();
     expect(screen.getByText("虚构 IPC 启动失败")).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "最近图片任务结果" })).getByRole("button", { name: "关闭抽屉" }));
+    expect(screen.getByRole("button", { name: "关闭提示" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
+    expect(screen.queryByText("最近一次图片任务启动失败")).toBeNull();
+    await openMediaHistory();
+    expect(await screen.findByRole("list", { name: "最近任务逐 SKU 恢复结果" })).toBeTruthy();
+    expect(screen.getByText("DEMO-PERSISTED-HISTORY-001")).toBeTruthy();
+
+    cleanup();
+    resetEdmMediaJobMonitorForTest();
+    const staleCredentialError = "本机尚未配置 WordPress 凭据，任务未启动。请在软件设置的 WordPress 凭据区配置后重试。";
+    const activation = edmMediaJobMonitor.begin("demo", "演示项目", ["DEMO-START-FAIL-001"]);
+    act(() => edmMediaJobMonitor.fail(activation, staleCredentialError));
+    await renderEdmPage(true, false, rows, false, false, { history: [historicalRun] });
+    expect(screen.queryByText(staleCredentialError)).toBeNull();
+    expect(screen.queryByText("最近一次图片任务启动失败")).toBeNull();
+    await openMediaHistory();
+    expect(await screen.findByRole("list", { name: "最近任务逐 SKU 恢复结果" })).toBeTruthy();
+    expect(screen.getByText("DEMO-PERSISTED-HISTORY-001")).toBeTruthy();
   });
 
   it("切换项目后只恢复新项目自己的媒体历史", async () => {
