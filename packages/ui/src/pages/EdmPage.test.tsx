@@ -8,7 +8,7 @@ import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
 import { EdmPage } from "./EdmPage";
 import { ToastProvider } from "../components";
-import { resetEdmMediaJobMonitorForTest } from "./edm/media-job-monitor";
+import { edmMediaJobMonitor, resetEdmMediaJobMonitorForTest } from "./edm/media-job-monitor";
 import { resetEdmExportRetryStateForTest } from "./edm/export-retry-state";
 
 const pendingHandlersBox = vi.hoisted(() => ({
@@ -1147,6 +1147,25 @@ describe("EdmPage media preparation prototype", () => {
     expect(await screen.findByRole("list", { name: "最近任务逐 SKU 恢复结果" })).toBeTruthy();
     expect(screen.getByText("DEMO-PERSISTED-HISTORY-001")).toBeTruthy();
     expect(screen.getByText("虚构 IPC 启动失败")).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "最近图片任务结果" })).getByRole("button", { name: "关闭抽屉" }));
+    expect(screen.getByRole("button", { name: "关闭提示" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
+    expect(screen.queryByText("最近一次图片任务启动失败")).toBeNull();
+    await openMediaHistory();
+    expect(await screen.findByRole("list", { name: "最近任务逐 SKU 恢复结果" })).toBeTruthy();
+    expect(screen.getByText("DEMO-PERSISTED-HISTORY-001")).toBeTruthy();
+
+    cleanup();
+    resetEdmMediaJobMonitorForTest();
+    const staleCredentialError = "本机尚未配置 WordPress 凭据，任务未启动。请在软件设置的 WordPress 凭据区配置后重试。";
+    const activation = edmMediaJobMonitor.begin("demo", "演示项目", ["DEMO-START-FAIL-001"]);
+    act(() => edmMediaJobMonitor.fail(activation, staleCredentialError));
+    await renderEdmPage(true, false, rows, false, false, { history: [historicalRun] });
+    expect(screen.queryByText(staleCredentialError)).toBeNull();
+    expect(screen.queryByText("最近一次图片任务启动失败")).toBeNull();
+    await openMediaHistory();
+    expect(await screen.findByRole("list", { name: "最近任务逐 SKU 恢复结果" })).toBeTruthy();
+    expect(screen.getByText("DEMO-PERSISTED-HISTORY-001")).toBeTruthy();
   });
 
   it("切换项目后只恢复新项目自己的媒体历史", async () => {

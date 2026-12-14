@@ -536,9 +536,13 @@ function EdmPageContent({
   const mediaRunProgress = mediaSnapshotActive ? mediaRunSnapshot.progress : "";
   const mediaRunMessage = displayedMediaSnapshot?.state === "failed" ? displayedMediaSnapshot.error ?? "图片处理任务启动失败。"
     : displayedMediaSnapshot?.result ? summarizeMediaRun(displayedMediaSnapshot.skus, displayedMediaSnapshot.result) : "";
-  const failedMediaErrorKey = displayedMediaSnapshot?.state === "failed" && !displayedMediaSnapshot.runId
-    ? `${displayedMediaSnapshot.projectId}\0${displayedMediaSnapshot.startedAt}\0${displayedMediaSnapshot.error ?? ""}` : "";
-  const visibleMediaRunMessage = mediaRunMessage && (!failedMediaErrorKey || failedMediaErrorKey !== dismissedMediaErrorKey) ? mediaRunMessage : "";
+  const failedMediaErrorKey = mediaRunSnapshot?.state === "failed" && !mediaRunSnapshot.runId
+    ? `${mediaRunSnapshot.projectId}\0${mediaRunSnapshot.startedAt}\0${mediaRunSnapshot.error ?? ""}` : "";
+  const showFailedMediaStartError = Boolean(failedMediaErrorKey
+    && failedMediaErrorKey !== dismissedMediaErrorKey
+    && !(mediaRunSnapshot?.error?.startsWith("本机尚未配置 WordPress 凭据") && !canUploadToWordPress));
+  const visibleMediaRunMessage = mediaRunMessage && (!failedMediaErrorKey || showFailedMediaStartError) ? mediaRunMessage : "";
+  const historyHasStartupFailure = mediaDisplaySelection.kind === "history" && mediaRunSnapshot?.state === "failed" && !mediaRunSnapshot.runId;
   const mediaRunRecovery = displayedMediaSnapshot?.result ? getMediaRecoveryDisplay(displayedMediaSnapshot.result, displayedMediaSnapshot.skus) : null;
   const mediaRunTone = displayedMediaSnapshot?.state === "failed" || displayedMediaSnapshot?.result?.status === "failed" || mediaRunRecovery?.errorCode ? "error"
     : displayedMediaSnapshot?.result?.status === "partial" || mediaRunRecovery?.kind === "invalid" || mediaRunRecovery?.kind === "legacy" || (mediaRunRecovery?.kind === "available" && mediaRunRecovery.batchState !== "complete") ? "warn" : "info";
@@ -554,7 +558,7 @@ function EdmPageContent({
   const showStatusArea = (exportCapability.available && (exportSafetyBlocked || Boolean(currentExportFeedback)))
     || (mediaHistoryQuery.isError && !mediaSnapshotActive)
     || mediaDisplaySelection.kind === "history-truncated"
-    || (mediaDisplaySelection.kind === "history" && mediaRunSnapshot?.state === "failed" && !mediaRunSnapshot.runId)
+    || (historyHasStartupFailure && showFailedMediaStartError)
     || (isMockApi ? mediaDemoOpen : canUploadToWordPress && (mediaRunBusy || Boolean(visibleMediaRunMessage)));
   const groupingRule: SkuGroupingRule = skuGrouping?.rule ?? { type: "separator", value: "-" };
   const summary = summaryQuery.data;
@@ -805,7 +809,7 @@ function EdmPageContent({
         </Notice>}
       </div>}
       {mediaHistoryQuery.isError && !mediaSnapshotActive && <ApiErrorNotice label="最近 100 条任务记录加载失败，无法核对最新媒体任务。" error={mediaHistoryQuery.error} onRetry={() => void mediaHistoryQuery.refetch()} />}
-      {mediaDisplaySelection.kind === "history" && mediaRunSnapshot?.state === "failed" && !mediaRunSnapshot.runId && <Notice tone="error" title="最近一次图片任务启动失败">{mediaRunSnapshot.error ?? "任务未能启动。"}</Notice>}
+      {historyHasStartupFailure && showFailedMediaStartError && <Notice tone="error" title="最近一次图片任务启动失败" onDismiss={() => setDismissedMediaErrorKey(failedMediaErrorKey)}>{mediaRunSnapshot.error ?? "任务未能启动。"}</Notice>}
       {mediaDisplaySelection.kind === "history-truncated" && <Notice tone="warn" title="无法确认最近媒体任务">
         页面保留的媒体快照早于最近 100 条任务记录范围；为避免显示过期结果，此处不展示它。请在运行页查找更早记录。
       </Notice>}
