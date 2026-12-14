@@ -637,6 +637,8 @@ export interface EdmCandidatesQuery {
 /** A factual product row for local EDM planning; it is not an AI-generated recommendation. */
 export interface EdmCandidate {
   sku: string;
+  /** 已知的公开商品页链接；缺失或未知时为 null/省略。 */
+  product_url?: string | null;
   title: string;
   category: string | null;
   tags: string[];

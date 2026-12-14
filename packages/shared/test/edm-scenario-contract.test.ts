@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type {
   EdmCampaignSafetyData,
   EdmCampaignSafetyQuery,
+  EdmCandidate,
   EdmCandidatesData,
   EdmCandidatesQuery,
   EdmMediaGapsData,
@@ -35,24 +36,25 @@ describe("EDM scenario query contract", () => {
       include_excluded: false,
       limit: 20,
     };
+    const legacyCandidate: EdmCandidate = {
+      sku: "DEMO-EDM-001",
+      title: "Synthetic summer product",
+      category: "Demo",
+      tags: ["summer"],
+      stock_status: "in_stock",
+      price: 24,
+      compare_at_price: 30,
+      currency: "USD",
+      image_url: "https://assets.example.test/demo-001.jpg",
+      image_source: "feed",
+      priority: 2,
+      last_featured: null,
+      exclude_edm: false,
+      discount_tier: null,
+    };
     const result: ScenarioQueryResult<EdmCandidatesData> = {
       data: {
-        rows: [{
-          sku: "DEMO-EDM-001",
-          title: "Synthetic summer product",
-          category: "Demo",
-          tags: ["summer"],
-          stock_status: "in_stock",
-          price: 24,
-          compare_at_price: 30,
-          currency: "USD",
-          image_url: "https://assets.example.test/demo-001.jpg",
-          image_source: "feed",
-          priority: 2,
-          last_featured: null,
-          exclude_edm: false,
-          discount_tier: null,
-        }],
+        rows: [legacyCandidate],
         total: 1,
       },
       metadata: {
@@ -66,6 +68,20 @@ describe("EDM scenario query contract", () => {
 
     expect(JSON.parse(JSON.stringify(query))).toEqual(query);
     expect(JSON.parse(JSON.stringify(result))).toEqual(result);
+    expect(legacyCandidate).not.toHaveProperty("product_url");
+
+    const candidateWithProductUrl: EdmCandidate = {
+      ...legacyCandidate,
+      product_url: "https://store.example.test/products/demo-edm-001",
+    };
+    const candidateWithUnknownProductUrl: EdmCandidate = {
+      ...legacyCandidate,
+      product_url: null,
+    };
+    expect(JSON.parse(JSON.stringify([candidateWithProductUrl, candidateWithUnknownProductUrl]))).toEqual([
+      candidateWithProductUrl,
+      candidateWithUnknownProductUrl,
+    ]);
   });
 
   it("represents media gaps and campaign checks as read-only local findings", () => {
