@@ -1,8 +1,37 @@
 import type { EdmCommandInput, EdmCampaignSafetyFinding, ListQuery, SkuImageFilters, SiteIndexApi } from "@siteindex/shared";
 import { edmImageRows, fixtures, manualImages, mockFeedImageUrl, mockGalleryUrls, projectConfigs, projectKey, recordsByProject, reply, rowsByProject, selectRows } from "./context";
 
-function imageRowsForQuery(id: Parameters<SiteIndexApi["edm"]["listImages"]>[0], parentOnly: boolean) {
-  const rows = edmImageRows(id);
+type PreferredSource = "feed" | "manual";
+type MockSkuImageRow = import("@siteindex/shared").SkuImageRow;
+
+function sourcePreferences(id: string): Record<string, PreferredSource> {
+  try {
+    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(`siteindex.mock.edm-image-source.${id}`) ?? "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, PreferredSource] => entry[1] === "feed" || entry[1] === "manual"));
+    }
+  } catch { /* mock storage is optional */ }
+  return {};
+}
+
+function saveSourcePreference(id: string, sku: string, source: PreferredSource | null): void {
+  try {
+    const preferences = sourcePreferences(id);
+    if (source) preferences[sku] = source;
+    else delete preferences[sku];
+    globalThis.localStorage?.setItem(`siteindex.mock.edm-image-source.${id}`, JSON.stringify(preferences));
+  } catch { /* keep the mock usable if local storage is unavailable */ }
+}
+
+function imageRowsForQuery(id: Parameters<SiteIndexApi["edm"]["listImages"]>[0], parentOnly: boolean): { rows: MockSkuImageRow[]; childrenByParent: Map<string, string[]> } {
+  const preferences = sourcePreferences(id);
+  const rows = edmImageRows(id).map((row) => {
+    const preferred = preferences[row.sku];
+    const preferredUrl = preferred === "manual" ? row.manual_image_url : row.feed_image_url;
+    const fallbackUrl = preferred === "manual" ? row.feed_image_url : row.manual_image_url;
+    const used: MockSkuImageRow["used"] = preferredUrl ? preferred ?? "feed" : fallbackUrl ? preferred === "manual" ? "feed" : "manual" : "none";
+    return { ...row, preferred_source: preferred ?? null, used };
+  });
   const childrenByParent = new Map<string, string[]>();
   const key = projectKey(id);
   if (!parentOnly || !projectConfigs[key].sku_grouping?.enabled) return { rows, childrenByParent };
@@ -67,6 +96,7 @@ export function createEdmMock(): SiteIndexApi["edm"] {
       for (const target of targets) {
         if (url) manualImages.set(id + ":" + target, url);
         else manualImages.delete(id + ":" + target);
+        saveSourcePreference(id, target, url ? "manual" : null);
       }
       const parent = targets.length > 0 ? imageRowsForQuery(id, true).rows.find((row) => row.sku === sku) : undefined;
       if (parent) return parent;
@@ -78,8 +108,16 @@ export function createEdmMock(): SiteIndexApi["edm"] {
         sku, title: currentRecord?.title ?? sku, variant_title: currentRecord?.variant_title ?? null,
         stock_status: stock?.stock_status ?? "unknown", feed_image_url: feed,
         manual_image_url: url, gallery_urls: mockGalleryUrls(sku, index),
-        used: url ? "manual" : feed ? "feed" : "none",
+        used: url ? "manual" : feed ? "feed" : "none", preferred_source: url ? "manual" : null,
       };
+    }),
+    setImageSource: (id, sku, source) => reply(() => {
+      const row = imageRowsForQuery(id, false).rows.find((item) => item.sku === sku);
+      const available = source === "manual" ? row?.manual_image_url : row?.feed_image_url;
+      if (!row || !available) throw new Error("所选图片来源当前没有可用图片。");
+      saveSourcePreference(id, sku, source);
+      const updated = imageRowsForQuery(id, false).rows.find((item) => item.sku === sku);
+      return updated!;
     }),
     buildCommand: (id, input: EdmCommandInput) => reply(() => {
       const skus = input.skus?.length ? input.skus.join(", ") : "按有货可推广商品筛选";
@@ -119,7 +157,7 @@ export function createEdmMock(): SiteIndexApi["edm"] {
       return { data: { rows: rows.slice(0, query.limit ?? rows.length), total: rows.length }, metadata };
     }),
     campaignSafety: (id, query) => reply(() => {
-      const images = new Map(imageRowsForQuery(id, true).rows.concat(edmImageRows(id)).map((row) => [row.sku, row]));
+      const images = new Map([...imageRowsForQuery(id, true).rows, ...edmImageRows(id)].map((row) => [row.sku, row]));
       const seen = new Set<string>();
       const findings: EdmCampaignSafetyFinding[] = [];
       for (const sku of query.skus) {

@@ -29,6 +29,7 @@ vi.mock("@siteindex/shared", async (importOriginal) => {
 beforeEach(() => {
   window.localStorage.clear();
   window.history.replaceState(null, "", "/");
+  delete (window as Window & { siteindexWindow?: { wordpressCredentials?: unknown } }).siteindexWindow;
   vi.stubGlobal("ResizeObserver", class {
     observe(): void {}
     unobserve(): void {}
@@ -40,6 +41,7 @@ afterEach(() => {
   cleanup();
   window.localStorage.clear();
   window.history.replaceState(null, "", "/");
+  delete (window as Window & { siteindexWindow?: { wordpressCredentials?: unknown } }).siteindexWindow;
   pendingHandlersBox.value.splice(0, pendingHandlersBox.value.length, ...pendingHandlersBox.defaults);
   resetEdmMediaJobMonitorForTest();
   resetEdmExportRetryStateForTest();
@@ -73,6 +75,8 @@ type EdmPageTestOptions = {
   pendingHandlers?: readonly string[];
   discountTiers?: number[];
   mediaPrepareError?: unknown;
+  wordpressCredentialState?: "configured" | "not_configured" | "needs_reentry" | "unavailable";
+  imageSourceMissing?: boolean;
   queryStaleTime?: number;
   summaryImplementation?: SiteIndexApi["edm"]["summary"];
   listImagesImplementation?: SiteIndexApi["edm"]["listImages"];
@@ -83,13 +87,18 @@ type EdmPageTestOptions = {
 
 async function renderEdmPage(groupingEnabled: boolean, mockMode = true, imageRows?: SkuImageRow[], mediaReady = false, deferredMediaPrepare = false, options: EdmPageTestOptions = {}) {
   const mockApi = createMockApi();
+  if (options.imageSourceMissing) delete (mockApi.edm as typeof mockApi.edm & { setImageSource?: unknown }).setImageSource;
   const project = await mockApi.projects.get("demo");
+  const credentialStatus = vi.fn(async () => ({ state: options.wordpressCredentialState ?? (mediaReady ? "configured" : "not_configured") }));
+  (window as Window & { siteindexWindow?: { wordpressCredentials?: { status: typeof credentialStatus } } }).siteindexWindow = {
+    wordpressCredentials: { status: credentialStatus },
+  };
   mockApi.projects.get = vi.fn(async (projectId) => ({
     ...project,
     summary: { ...project.summary, id: projectId },
     config: {
       ...project.config,
-      edm: { ...project.config.edm, ...(options.discountTiers ? { discount_tiers: options.discountTiers } : {}) },
+      edm: { ...project.config.edm, ...(mediaReady ? { image_host: { type: "wordpress" as const } } : {}), ...(options.discountTiers ? { discount_tiers: options.discountTiers } : {}) },
       sku_grouping: {
         enabled: groupingEnabled,
         rule: project.config.sku_grouping?.rule ?? { type: "separator", value: "-" },
@@ -187,7 +196,7 @@ async function renderEdmPage(groupingEnabled: boolean, mockMode = true, imageRow
   );
   const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
   return {
-    mockApi, queryClient, summary, listImages, previewGrouping, setManualImage, mediaPrepare, exportIndex, invalidateQueries,
+    mockApi, queryClient, summary, listImages, previewGrouping, setManualImage, mediaPrepare, exportIndex, invalidateQueries, credentialStatus,
     resolveExport: (result = defaultExportResult, requestIndex = 0) => pendingExports[requestIndex]?.resolve(result),
     rejectExport: (error: unknown, requestIndex = 0) => pendingExports[requestIndex]?.reject(error),
     emitMediaProgress: (progress: JobProgress) => onMediaProgress?.(progress),
@@ -426,6 +435,66 @@ describe("EdmPage D-5", () => {
     expect(await screen.findByText("已复制 2 个 SKU。")).toBeTruthy();
   }, 15_000);
 
+  it("复制当前生效图片 URL，多行换行且不查询 WordPress 凭据", async () => {
+    const rows = [
+      mediaImageRow("DEMO-COPY-MANUAL", "https://images.example.test/demo/feed.jpg", "https://images.example.test/demo/manual.jpg"),
+      mediaImageRow("DEMO-COPY-FEED", "https://images.example.test/demo/other.jpg"),
+    ];
+    const { mockApi, credentialStatus } = await renderEdmPage(true, true, rows);
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
+    fireEvent.click(await screen.findByRole("button", { name: "复制图片 URL" }));
+
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith([
+      "https://images.example.test/demo/manual.jpg",
+      "https://images.example.test/demo/other.jpg",
+    ].join("\n")));
+    expect(credentialStatus).not.toHaveBeenCalled();
+    expect(await screen.findByText("已复制 2 个图片 URL。")).toBeTruthy();
+  }, 15_000);
+
+  it("部分缺图时仅复制有图项并报告数量，全缺图时不改剪贴板", async () => {
+    enableTableRows();
+    const rows = [
+      mediaImageRow("DEMO-COPY-AVAILABLE", "https://images.example.test/demo/available.jpg"),
+      mediaImageRow("DEMO-COPY-MISSING-A", null),
+      mediaImageRow("DEMO-COPY-MISSING-B", null),
+    ];
+    const { mockApi } = await renderEdmPage(true, true, rows);
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "选择第 1 行" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择第 2 行" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制图片 URL" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("https://images.example.test/demo/available.jpg"));
+    expect(await screen.findByText("已复制 1 个图片 URL；另有 1 个 SKU 缺少当前图片。")).toBeTruthy();
+  }, 15_000);
+
+  it("全部缺图时不写剪贴板", async () => {
+    const rows = [mediaImageRow("DEMO-COPY-MISSING-A", null), mediaImageRow("DEMO-COPY-MISSING-B", null)];
+    const { mockApi } = await renderEdmPage(true, true, rows);
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制图片 URL" }));
+    expect(copyText).not.toHaveBeenCalled();
+    expect(await screen.findByText("所选 2 个 SKU 均没有当前可用图片，剪贴板未更改。")).toBeTruthy();
+  }, 15_000);
+
+  it("行内来源下拉调用可选 IPC，并在旧版接口缺失时展示只读状态", async () => {
+    enableTableRows();
+    const row = mediaImageRow("DEMO-SOURCE-001", "https://images.example.test/demo/feed.jpg", "https://images.example.test/demo/manual.jpg");
+    const { mockApi } = await renderEdmPage(true, true, [row]);
+    const sourceApi = mockApi.edm as typeof mockApi.edm & { setImageSource: (id: string, sku: string, source: "feed" | "manual") => Promise<SkuImageRow> };
+    const setImageSource = vi.fn(async () => ({ ...row, used: "feed" as const }));
+    sourceApi.setImageSource = setImageSource;
+    fireEvent.click(await screen.findByRole("combobox", { name: "DEMO-SOURCE-001 Agent 使用图片来源" }));
+    fireEvent.click(await screen.findByRole("option", { name: "抓取首图" }));
+    await waitFor(() => expect(setImageSource).toHaveBeenCalledWith("demo", row.sku, "feed"));
+
+    cleanup();
+    await renderEdmPage(true, true, [row], false, false, { imageSourceMissing: true });
+    expect(await screen.findByText("手动首图")).toBeTruthy();
+  }, 15_000);
+
   it("移除折扣档位列及说明", async () => {
     await renderEdmPage(true, false, undefined, false, false, { discountTiers: [] });
     expect(await screen.findByRole("button", { name: "列设置" })).toBeTruthy();
@@ -622,20 +691,35 @@ describe("EdmPage media preparation prototype", () => {
 
     expect(screen.queryByText("图片准备暂未开放", { selector: "strong" })).toBeNull();
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
-    expect(await screen.findByRole("button", { name: "获取图片 URL（1）" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "上传图片到 WordPress（1）" })).toBeTruthy();
   });
 
-  it("本机 WordPress 凭据未配置时说明任务未启动且不显示错误详情", async () => {
+  it("本机 WordPress 凭据未配置时保持普通未使用状态且不展示上传入口", async () => {
+    const { mediaPrepare, credentialStatus } = await renderEdmPage(true, false, [mediaImageRow("DEMO-WP-UNUSED-001", "https://demo-store.example.test/demo/main.webp")], true, false, { wordpressCredentialState: "not_configured" });
+    await screen.findByRole("button", { name: "打开项目文件夹" });
+    await waitFor(() => expect(credentialStatus).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: /上传图片到 WordPress/ })).toBeNull();
+    expect(screen.queryByText(/WordPress.*未配置/)).toBeNull();
+    expect(mediaPrepare).not.toHaveBeenCalled();
+  });
+
+  it("图片准备未启动错误可关闭，后续新错误仍会显示", async () => {
     const sku = "DEMO-NO-CREDENTIAL-001";
     const error = Object.assign(new Error("凭据不可用"), { code: "WP_NOT_CONFIGURED", detail: "applicationPassword=fixture-secret" });
     const { mediaPrepare } = await renderEdmPage(true, false, [mediaImageRow(sku, "https://demo-store.example.test/demo/main.webp")], true, false, { mediaPrepareError: error });
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
-    fireEvent.click(await screen.findByRole("button", { name: "获取图片 URL（1）" }));
+    fireEvent.click(await screen.findByRole("button", { name: "上传图片到 WordPress（1）" }));
 
     expect(await screen.findByText("图片准备未启动", { selector: "strong" })).toBeTruthy();
     expect(await screen.findAllByText(/本机尚未配置 WordPress 凭据，任务未启动/)).toHaveLength(2);
     expect(screen.queryByText(/fixture-secret|applicationPassword/)).toBeNull();
     expect(mediaPrepare).toHaveBeenCalledWith({ project: "demo", skus: [sku] });
+    const currentError = screen.getByText("图片准备未启动", { selector: "strong" }).closest(".si-notice") as HTMLElement;
+    fireEvent.click(within(currentError).getByRole("button", { name: "关闭提示" }));
+    expect(screen.queryByText("图片准备未启动", { selector: "strong" })).toBeNull();
+    mediaPrepare.mockRejectedValueOnce(Object.assign(new Error("凭据状态已变化"), { code: "WP_NOT_CONFIGURED" }));
+    fireEvent.click(await screen.findByRole("button", { name: "上传图片到 WordPress（1）" }));
+    expect(await screen.findByText("图片准备未启动", { selector: "strong" })).toBeTruthy();
   });
 
   it("所选 SKU 上次结果未知时先要求核对，不直接重跑", async () => {
@@ -646,7 +730,7 @@ describe("EdmPage media preparation prototype", () => {
     }];
     const { mediaPrepare } = await renderEdmPage(true, false, [mediaImageRow(sku, "https://demo-store.example.test/demo/main.webp")], true, false, { history });
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
-    fireEvent.click(await screen.findByRole("button", { name: "获取图片 URL（1）" }));
+    fireEvent.click(await screen.findByRole("button", { name: "上传图片到 WordPress（1）" }));
 
     const dialog = await screen.findByRole("dialog", { name: "请先核对图片处理结果" });
     expect(within(dialog).getByText(new RegExp(sku))).toBeTruthy();
@@ -666,7 +750,7 @@ describe("EdmPage media preparation prototype", () => {
     }));
     const { mediaPrepare } = await renderEdmPage(true, false, [mediaImageRow(sku, "https://demo-store.example.test/demo/main.webp")], true, false, { history });
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
-    fireEvent.click(await screen.findByRole("button", { name: "获取图片 URL（1）" }));
+    fireEvent.click(await screen.findByRole("button", { name: "上传图片到 WordPress（1）" }));
 
     const dialog = await screen.findByRole("dialog", { name: "请先核对图片处理结果" });
     expect(within(dialog).getByText(/最近任务查询已达到 100 条上限/)).toBeTruthy();
@@ -1026,7 +1110,7 @@ describe("EdmPage media preparation prototype", () => {
     const rows = [mediaImageRow("DEMO-START-FAIL-001", "https://demo-store.example.test/demo/item.webp")];
     await renderEdmPage(true, false, rows, true, false, { history: [historicalRun], mediaPrepareError: new Error("虚构 IPC 启动失败") });
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
-    fireEvent.click(await screen.findByRole("button", { name: "获取图片 URL（1）" }));
+    fireEvent.click(await screen.findByRole("button", { name: "上传图片到 WordPress（1）" }));
 
     await openMediaHistory();
     expect(await screen.findByRole("list", { name: "最近任务逐 SKU 恢复结果" })).toBeTruthy();
@@ -1061,7 +1145,7 @@ describe("EdmPage media preparation prototype", () => {
     ];
     const { mediaPrepare, invalidateQueries, emitMediaProgress, emitMediaFinished } = await renderEdmPage(true, false, rows, true);
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
-    const button = await screen.findByRole("button", { name: "获取图片 URL（3）" });
+    const button = await screen.findByRole("button", { name: "上传图片到 WordPress（3）" });
     fireEvent.click(button);
 
     await waitFor(() => expect(mediaPrepare).toHaveBeenCalledWith({ project: "demo", skus: ["DEMO-REAL-JPG-001", "DEMO-REAL-WEBP-001", "DEMO-REAL-WEBP-002"] }));
@@ -1093,7 +1177,7 @@ describe("EdmPage media preparation prototype", () => {
     const rows = [mediaImageRow("DEMO-RACE-001", "https://demo-store.example.test/demo/main.webp")];
     const { mediaPrepare, resolveMediaPrepare, emitMediaFinished } = await renderEdmPage(true, false, rows, true, true);
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
-    fireEvent.click(await screen.findByRole("button", { name: "获取图片 URL（1）" }));
+    fireEvent.click(await screen.findByRole("button", { name: "上传图片到 WordPress（1）" }));
     await waitFor(() => expect(mediaPrepare).toHaveBeenCalled());
 
     emitMediaFinished({
@@ -1108,14 +1192,14 @@ describe("EdmPage media preparation prototype", () => {
 
     const results = await screen.findByRole("list", { name: "图片准备逐 SKU 结果" });
     expect(within(results).getByText("已上传")).toBeTruthy();
-    await waitFor(() => expect(screen.getByRole("button", { name: "获取图片 URL（1）" }).hasAttribute("disabled")).toBe(false));
+    await waitFor(() => expect(screen.getByRole("button", { name: "上传图片到 WordPress（1）" }).hasAttribute("disabled")).toBe(false));
   }, 15_000);
 
   it("切换项目后旧任务结果不显示在新项目，也只刷新原项目缓存", async () => {
     const rows = [mediaImageRow("DEMO-OLD-PROJECT-001", "https://demo-store.example.test/demo/main.webp")];
     const { mediaPrepare, invalidateQueries, emitMediaFinished } = await renderEdmPage(true, false, rows, true);
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
-    fireEvent.click(await screen.findByRole("button", { name: "获取图片 URL（1）" }));
+    fireEvent.click(await screen.findByRole("button", { name: "上传图片到 WordPress（1）" }));
     await waitFor(() => expect(mediaPrepare).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "切换项目" }));
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/p/other/edm"));
@@ -1142,7 +1226,7 @@ describe("EdmPage media preparation prototype", () => {
     ];
     const { mediaPrepare, invalidateQueries, emitMediaProgress, emitMediaFinished, activeSubscriptions } = await renderEdmPage(true, false, rows, true);
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
-    fireEvent.click(await screen.findByRole("button", { name: "获取图片 URL（2）" }));
+    fireEvent.click(await screen.findByRole("button", { name: "上传图片到 WordPress（2）" }));
     await waitFor(() => expect(mediaPrepare).toHaveBeenCalledWith({ project: "demo", skus: ["DEMO-BACKGROUND-001", "DEMO-BACKGROUND-002"] }));
     expect(activeSubscriptions()).toEqual({ progress: 1, finished: 1 });
 
@@ -1387,7 +1471,7 @@ describe("EdmPage media preparation prototype", () => {
     const historyByProject: Record<string, RunLog[]> = { demo: [], other: [] };
     const { mediaPrepare, emitMediaFinished } = await renderEdmPage(true, false, rows, true, false, { historyByProject });
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
-    fireEvent.click(await screen.findByRole("button", { name: "获取图片 URL（1）" }));
+    fireEvent.click(await screen.findByRole("button", { name: "上传图片到 WordPress（1）" }));
     await waitFor(() => expect(mediaPrepare).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "离开 EDM" }));
     expect(await screen.findByText("运行页面")).toBeTruthy();
@@ -1443,7 +1527,7 @@ describe("EdmPage media preparation prototype", () => {
     const rows = [mediaImageRow("DEMO-ACTIVE-001", "https://demo-store.example.test/demo/active.webp")];
     const { mediaPrepare, emitMediaProgress, setHistoryData } = await renderEdmPage(true, false, rows, true);
     fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
-    const button = await screen.findByRole("button", { name: "获取图片 URL（1）" });
+    const button = await screen.findByRole("button", { name: "上传图片到 WordPress（1）" });
     fireEvent.click(button);
     await waitFor(() => expect(mediaPrepare).toHaveBeenCalledWith({ project: "demo", skus: ["DEMO-ACTIVE-001"] }));
     emitMediaProgress({ runId: "demo-media-run", projectPath: "C:/fake/demo", job: "media", pct: 40, level: "info", message: "活动任务仍在处理虚构 SKU", at: new Date().toISOString() });
@@ -1519,7 +1603,8 @@ describe("EdmPage DataTable 列契约", () => {
     const { mockApi } = await renderEdmPage(false, false, [row]);
     mockApi.shell.openExternal = vi.fn(async () => {});
     const table = await screen.findByRole("region", { name: "edm.images 数据表" });
-    expect(within(table).getByText(used === "manual" ? "手动首图" : used === "feed" ? "抓取首图" : "缺图", { selector: ".si-chip" })).toBeTruthy();
+    if (used === "none") expect(within(table).getByText("缺图", { selector: ".si-chip" })).toBeTruthy();
+    else expect(within(table).getByRole("combobox", { name: `${row.sku} Agent 使用图片来源` }).textContent).toContain(used === "manual" ? "手动首图" : "抓取首图");
     fireEvent.click(within(table).getByText(row.title));
     const dialog = screen.getByRole("dialog");
     const image = within(dialog).getByRole("img", { name: row.sku + " 当前使用图片" });
