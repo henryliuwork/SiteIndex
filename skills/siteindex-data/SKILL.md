@@ -1,6 +1,6 @@
 ---
 name: siteindex-data
-version: 1.1.1
+version: 1.2.0
 description: SiteIndex 项目数据目录、字段、查询命令与台账写入规则的基础参考。所有 SiteIndex 场景 skill 应先遵循本 skill。
 reads:
   - README.md
@@ -65,7 +65,7 @@ writes:
 | index/seo/links.jsonl | from + to + anchor | to_type、nofollow |
 | index/content/blog_index.jsonl | url | slug、title、published_at、category、tags、meta_description、excerpt（正文首段摘要 ≤240 字）、word_count、outline、has_faq、faq_questions（FAQ 问题列表 ≤10 条）、primary_keyword、links_internal、links_products、links_in、linked_out_of_stock |
 | index/content/keywords.jsonl | keyword（小写） | target_url、role、intent、cluster、status、priority、source、note、updated_at；搜索量、难度、排名字段为预留 |
-| index/ledgers/sku_media.csv | sku + image_role | image_url、alt_text、source、width、height、updated_at、media_id、source_hash |
+| index/ledgers/sku_media.csv | sku + image_role | image_url、alt_text、source、width、height、updated_at、media_id、source_hash、image_source_preference |
 | index/ledgers/sku_tags.csv | sku | tags、priority、exclude_edm、email_blurb、season、note、updated_at、discount_tier |
 | index/ledgers/edm_campaigns.jsonl | campaign_id | date、theme、status、subject、preheader、handles、promo_code、send_date、mailchimp_campaign_id |
 | index/ledgers/outreach.jsonl | domain（小写） | added_at、status、linkflow_id、topic、note、target_url、live_link |
@@ -75,6 +75,8 @@ writes:
 | index/logs/validation.json | 不适用（报告） | checked_at、trigger、summary、files[].path、kind、status、rule、message、line、repair |
 | index/design/tokens.json、index/design/brand.md | 不适用 | colors、typography、spacing、radius、buttons、email_safe 及面向 Agent 的视觉与 EDM 邮件安全内联样式规范手册 |
 | index/site/sitemaps.json、index/site/tech.json | 不适用 | sitemap 与全站技术/政策档案（`key_pages`、`policies` 免邮/退换/保修、`contact` 客服邮箱电话、`social_links`、`trust_badges`） |
+
+`sku_media.csv` 的 `image_source_preference` 是可选的逐 SKU 来源偏好：`feed` 或 `manual`。空值/缺失表示沿用自动选图；父 SKU 的偏好不传播给子 SKU。`products.jsonl` 的 `image_source` 与 `image_url` 表示当前实际解析出的来源与图片地址。
 
 ## 查询与台账命令
 

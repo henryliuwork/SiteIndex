@@ -1,6 +1,6 @@
 ---
 name: sku-media-enrich
-version: 1.2.0
+version: 1.3.0
 description: 维护产品标签与 EDM 优先级；商品手动首图交给 siteindex-edm-manual-image。
 reads:
   - README.md
@@ -13,7 +13,7 @@ writes:
 
 # sku-media-enrich
 
-先遵循 siteindex-data 的数据格式与不编造规则。本 Skill 只维护产品标签、优先级等标签台账字段。收到“设置/更换商品首图”请求时，使用 `siteindex-edm-manual-image`；不得在本 Skill 中直接写入 `sku_media.csv`。
+先遵循 siteindex-data 的数据格式与不编造规则。本 Skill 只维护产品标签、优先级等标签台账字段，不更改逐 SKU 图片来源偏好，也不上传图片。收到“设置/更换商品首图”请求时，使用 `siteindex-edm-manual-image`；不得在本 Skill 中直接写入 `sku_media.csv`。WordPress 上传是独立可选操作，只有用户明确要求时才转入上传流程。
 
 ## 读哪些数据
 

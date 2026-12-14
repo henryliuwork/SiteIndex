@@ -156,16 +156,19 @@ describe("desktop skill service", () => {
     const skills = await service.list();
     expect(skills).toHaveLength(11);
     expect(skills.every((skill) => skill.reads.length > 0)).toBe(true);
-    expect(skills.find((skill) => skill.name === "siteindex-data")?.version).toBe("1.1.1");
     for (const [name, version] of [
-      ["siteindex-edm-plan", "1.0.0"],
-      ["siteindex-edm-build", "1.1.0"],
+      ["siteindex-data", "1.2.0"],
+      ["siteindex-edm-plan", "1.1.0"],
+      ["siteindex-edm-build", "1.2.0"],
       ["siteindex-edm-mc-send", "1.0.0"],
+      ["siteindex-edm-manual-image", "1.1.0"],
+      ["sku-media-enrich", "1.3.0"],
+      ["blog-writer", "1.2.0"],
     ]) {
       expect(skills.find((skill) => skill.name === name)?.version).toBe(version);
     }
-    expect(skills.find((skill) => skill.name === "siteindex-edm-manual-image")?.version).toBe("1.0.0");
-    expect(skills.find((skill) => skill.name === "sku-media-enrich")?.version).toBe("1.2.0");
+    expect(skills.find((skill) => skill.name === "siteindex-edm-manual-image")?.version).toBe("1.1.0");
+    expect(skills.find((skill) => skill.name === "sku-media-enrich")?.version).toBe("1.3.0");
     expect(skills.find((skill) => skill.name === "stock-report")?.writes).toEqual([]);
     expect(skills.some((skill) => skill.name === "edm-builder")).toBe(false);
     await expect(service.get("edm-builder")).rejects.toMatchObject({ code: "CONFIG_INVALID" });
@@ -186,7 +189,7 @@ describe("desktop skill service", () => {
     expect(image.info.reads).toContain("index/catalog/skus.jsonl");
     expect(image.info.writes).toContain("index/ledgers/sku_media.csv");
     expect(image.body).toContain("siteindex edm set-image <项目路径> --sku <sku> --url");
-    expect(image.body).toContain("--only-child");
+    expect(image.body).toContain("CLI 默认扩展到整组时，不得用它代替逐 SKU 操作。");
     expect(image.body).toContain("siteindex views <项目路径>");
     expect(image.body).toContain("多个商品");
     expect(image.body).toContain("签名或到期参数");
