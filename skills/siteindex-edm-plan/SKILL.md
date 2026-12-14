@@ -1,6 +1,6 @@
 ---
 name: siteindex-edm-plan
-version: 1.0.0
+version: 1.1.0
 description: 规划 EDM 活动计划。所有路径从 workspace.json 的逻辑键读取。
 reads:
   - _site-index/workspace.json
@@ -102,6 +102,7 @@ Week 1: 11/04 (Wed Edu) + 11/07 (Sat Promo)
 4. 同等条件下优先评价数多的
 5. Promo 每封 2–4 个产品；Edu 每封 1–2 个软提及
 6. 推荐品缺货时，同品类内替换并说明理由
+7. 如本期商品已有逐 SKU 图片来源选择，原样写入给 build 阶段的说明；不要因为图片托管在外部邮件平台而要求改传 WordPress。只有用户明确要求上传时才把 WP 上传列为独立可选步骤。
 ## B4. 逐封生成细节
 - **Theme**：一句话主题
 - **Subject Line**：3 个选项（A 主推 / B 备选 / C 好奇心角度），目标 **35–50 字符**（移动端不截断），硬上限 70；带折扣时把折扣写进主题

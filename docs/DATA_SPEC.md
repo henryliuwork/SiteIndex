@@ -86,10 +86,10 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 - shared 的 `isValidMediaSkuRecoveryPartition(value)` 直接接收 `JobResult` 或 `RunLog` 原对象，并读取 `media_requested_skus`、`media_batch_state`、`media_results`、`media_unknown_skus`、`media_not_started_skus`，调用方无需改名映射；缺少字段的旧记录返回 `false`。验证器只检查对象/数组/字段类型、枚举和 SKU 分区结构，不证明外部操作的真实结果，也不证明 `reason` / `image_url` 已脱敏，脱敏责任仍在产生实时结果与历史记录的实现层。
 - `reason`、`errors`、`summary` 不得包含 WordPress 用户名/口令、Authorization、凭据、原始认证响应或本机绝对路径。`image_url` 仅返回无 userinfo 和凭据参数的 HTTP(S) 地址；无法确认安全时省略。脱敏必须同时覆盖实时事件和持久历史。
 
-### 3.3 EDM 与 Agent 数据可信度（v0.10.4）
+### 3.3 EDM 与 Agent 数据可信度（v0.12.0）
 
 - **A1 · 选品粒度**：EDM 与下游 Agent（含 mausbot）默认按父商品/家族去重，并保留可追溯子 SKU 列表（复用 `ProductView.skus` 与家族查询）；仅明确变体定向活动逐子 SKU 选品。代表 SKU 必须是可追溯真实 SKU；父键不创建虚拟库存，也不使家族重复计数。
-- **A2 · 首图**：EDM 表格、候选查询、Markdown 导出、邮件草稿渲染共用同一有效图口径：当前父商品/真实 SKU 键的手动首图优先，其次抓取图（feed 首图，再回退 `product_details.gallery`）。所有候选经 `sanitizeProductImageUrl` 过滤占位图，并通过 EDM 图片格式校验；无效手动图不得阻断有效抓取图回退。media Job 同样接入此来源解析和 gallery 回退，转换结果仍须满足 EDM 格式要求。修改父图只修改父键，不隐式写入或覆盖子 SKU；批量覆盖子 SKU 必须为显式独立操作。
+- **A2 · 首图**：EDM 表格、候选查询、Markdown 导出、邮件草稿渲染共用同一有效图口径：显式逐 SKU 来源偏好 `manual` / `feed` 优先；偏好缺失/null 时沿用既有自动顺序：有效手动首图优先，其次抓取图（feed 首图，再回退 `product_details.gallery`）。所有候选经 `sanitizeProductImageUrl` 过滤占位图，并通过 EDM 图片格式校验；无效手动图不得阻断有效抓取图回退。media Job 同样接入此来源解析和 gallery 回退，转换结果仍须满足 EDM 格式要求。修改父图只修改父键，不隐式写入或覆盖子 SKU；批量覆盖子 SKU 必须为显式独立操作。
 - **A3 · 价格**：沿用 §5.16 有效正价聚合，数据层保留 `price_min` / `price_max` 与 `representative_sku`；同价可用单价，异价邮件模板必须展示「起价」（如 `From $30.00`），不得把父零价或最低子价包装为全家族固定成交价。Markdown 保留既有列结构与金额格式，但代表 SKU 的价格不能被解释为全家族固定价；区间与代表关系须可通过场景/家族数据追溯。无正价不生成 `0` / `0.00` 原价或折扣价。
 - **A4 · 准入与健康**：无有效正价、库存未知或过期的商品进入「待补全」，与可直接制作/发送的 EDM 候选集合分离。库存是否过期须依据最后有效核验时间和可解释的新鲜度规则判断；缺失核验证据不得视为新鲜。Agent 返回底层真实 `stock_status` 与 `stock_checked_at`，不能套用产品页将 `unknown` 显示为缺货的界面映射；项目运行时间不能替代逐 SKU 核验时间。家族准入须有对应有效价格与库存证据，不得拼接一个子 SKU 的低价和另一个的有货状态来声称该低价可成交。
 - **可选候选契约**：`EdmCandidate` 增加 `price_min?: number | null`、`price_max?: number | null`、`representative_sku?: string | null`、`stock_checked_at?: string | null`、`edm_ready?: boolean`、`readiness_issues?: string[]`。`stock_checked_at` 为 ISO 8601 最后有效核验时间，无证据为 null；家族时间须能追溯到支撑其准入的真实 SKU。`edm_ready=true` 仅表示通过本地商品数据准入，不证明邮件受众、同意或 ESP 状态；省略字段表示旧结果未提供该判断，不能默认当作 true。待补全原因用 `readiness_issues` 解释，不以空数组代替未完成检查。
@@ -132,7 +132,7 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 | `edm.platform` | string | | `mailchimp` / `wordpress` / `other` |
 | `edm.max_products` / `edm.cooldown_days` | int | | 6 / 21 |
 | `edm.utm` | object | | `{source, medium}` |
-| `edm.image_priority` | string[] | | 历史配置兼容保留；v0.10.4 EDM 与 Agent 统一有效手动图 → 抓取图（feed/gallery），旧配置不得使抓取图压过有效手动图，见 §3.3 |
+| `edm.image_priority` | string[] | | 历史配置兼容保留；仅当逐 SKU 来源偏好缺失/null 时沿用自动选图顺序，显式偏好优先，见 §3.3 |
 | ~~`workspace_folders`~~ | — | | 已废弃：读取时忽略，写回时去掉 |
 | `schedule` | object | ✓ | 见 4.2 |
 | `integrations.linkflow` | object | | `{mcp_server, create_tool, project}` |
@@ -238,12 +238,12 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 `keyword`★(小写) `target_url`✓(可 null) `role`✓(`primary`/`secondary`) `intent`✓(`informational`/`commercial`/`transactional`/`navigational`) `cluster`✓(字符串) `status`✓(`planned`/`drafting`/`live`) `priority` `source` `note` `search_volume`(预留) `difficulty`(预留) `current_rank`(预留) `rank_checked_at`(预留) `updated_at`✓(`YYYY-MM-DD`)
 
 ### 5.12 `ledgers/sku_media.csv`（★sku+image_role · 台账）
-`sku,image_role,image_url,alt_text,source,width,height,updated_at`
+`sku,image_role,image_url,alt_text,source,width,height,updated_at,media_id,source_hash,image_source_preference`
 - **手动首图** = `image_role=main` 的行；EDM 页"手动输入的首图 URL"读写这里
 - `source`：`mailchimp`（域名含 mcusercontent.com / mailchimp）、`cdn` 或 `wordpress`
-- **V1/V2 校验兼容（v0.10.5）**：读取与文件校验必须同时接受上述 8 列 V1 精确表头，以及末尾追加 `media_id,source_hash` 的 10 列 V2 精确表头（`skuMediaV2`）；合法 V2 不得被报为表头错误或引导从归档恢复旧表。读取旧台账时不改写文件；首次写入时才把表头扩展为 `sku,image_role,image_url,alt_text,source,width,height,updated_at,media_id,source_hash`，保留所有旧列值，新列对旧行留空。
+- **V1/V2 校验兼容（v0.12.0）**：读取与文件校验必须接受 8 列 V1、既有 10 列 V2，以及末尾追加 `image_source_preference` 的 11 列扩展 V2 精确表头；合法旧/扩展 V2 不得被报为表头错误或引导从归档恢复旧表。读取旧台账时不改写文件；首次写入时才把表头扩展为 `sku,image_role,image_url,alt_text,source,width,height,updated_at,media_id,source_hash,image_source_preference`，保留所有旧列值，新列对旧行留空。
 - `media_id` 为 WordPress 媒体 ID；`source_hash` 为原始图片内容指纹，用于同 SKU、同源图的重试去重。凭据不得写入此台账。
-- **V2 字段保护（v0.10.4）**：任何写入入口（包括手动保存首图、media Job、台账 upsert/删除重写及整理）必须输出上述 10 列 V2 表头；不得退回旧 8 列。修改一行不得丢弃其他行的 `media_id`、`source_hash` 或其他已有字段；目标行未修改的字段也须保留，只有显式替换原图使旧媒体关联失效时才可按操作语义更新其 ID/指纹。未知表头报错并保留原文件，不得靠丢列完成写入。父键图片与子 SKU 图片独立，覆盖范围遵循 §3.3 A2。
+- **V2 字段保护（v0.12.0）**：任何写入入口（包括手动保存首图、media Job、台账 upsert/删除重写及整理）必须输出 11 列扩展 V2 表头；不得退回旧表头。修改一行不得丢弃其他行的 `media_id`、`source_hash`、`image_source_preference` 或其他已有字段；目标行未修改的字段也须保留，只有显式替换原图使旧媒体关联失效时才可按操作语义更新其 ID/指纹。`image_source_preference` 可为 `feed` 或 `manual`；未设置/null 时按 §3.3 A2 自动选择，且只对当前 SKU 生效。写入有效手动 URL 时偏好设为 `manual`；清空手动 URL 时恢复 `feed`。未知表头报错并保留原文件，不得靠丢列完成写入。父键图片与子 SKU 图片独立，覆盖范围遵循 §3.3 A2。
 
 ### 5.13 `ledgers/sku_tags.csv`（★sku · 台账）
 旧表头为 `sku,tags,priority,exclude_edm,email_blurb,season,note,updated_at`；V2 表头只在末尾追加 `discount_tier`。读取与校验必须接受这两个精确表头；旧表头等价于每行 `discount_tier=null`。`discount_tier` 为可选整数 `1..99`，并且在该项目 `edm.discount_tiers` 中配置。任何新建或修改写入（包括 upsert、删除后重写、autofix 整理）均输出 V2，保留已存在的档位值；从旧表升级时末列为空。不能识别的表头应报错并保持原文件，不可通过 autofix 丢弃未知列。旧版软件不会保留 V2 新列，用户若要保留选档，应避免用不支持该列的旧版软件写入台账。
@@ -259,7 +259,7 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 ### 5.16 `views/products.jsonl`（★handle · 每日 · 生成）
 `handle`★ `product_id` `title` `url` `category` `categories` `price_min` `price_max` `compare_at_max` `currency` `on_sale` `image_url` `image_source`(`feed`/`manual`/`none`) `feed_image_url` `manual_image_url` `variant_count` `skus` `in_stock_variants` `stock_status` `stock_since` `tags` `priority` `exclude_edm` `email_blurb` `last_featured` `days_since_featured` `is_new` `restocked_at` `price_dropped_at` `short_description` `highlights` `specs` `attributes_summary` `custom_labels` `rating` `review_count` `seo_issue_count` `units_30d`(预留) `revenue_30d`(预留) `sales_rank`(预留) `first_seen` `status`
 
-**图片规则（v0.10.4）**：EDM 与 Agent 消费此视图时沿用 §3.3 A2：当前父商品/真实 SKU 键的有效手动首图 → 抓取图（feed → gallery），所有候选过滤占位图；均无有效候选为 `none`。抓取图的 gallery 回退继续归入既有 `image_source=feed`（抓取来源）兼容值，不新增来源枚举；不得再以旧 `edm.image_priority` 让抓取图覆盖有效手动图，也不得隐式将父手动图传播到子 SKU。
+**图片规则（v0.12.0）**：EDM 与 Agent 消费此视图时沿用 §3.3 A2：显式逐 SKU `image_source_preference` 优先；缺失/null 时沿用既有自动顺序（有效手动首图 → 抓取图 feed → gallery）。所有候选过滤占位图；均无有效候选为 `none`。抓取图的 gallery 回退继续归入既有 `image_source=feed`（抓取来源）兼容值，不新增来源枚举；父 SKU 的偏好不传播到子 SKU。
 **库存聚合**：任一变体有货即 `in_stock`，否则 `preorder` > `out_of_stock` > `unknown`。
 
 **商品来源（v0.10.3）**：`ProductView.source?: "feed" | "page"` 为可选视图字段；`feed` 表示进入 feed 同步，`page` 表示仅通过 sitemap/页面抓取发现。可选以兼容既有调用方，与 `stock_status` 及图片选择来源 `image_source` 分别表达，不得混用。页面发现商品的首图和库存数据须满足 §5.2 的完整度规范。

@@ -1,7 +1,7 @@
 ---
 name: blog-writer
-version: 1.1.1
-description: 基于项目品牌、关键词映射、博客索引与产品数据规划或撰写 SEO 博客，并在需要时登记关键词映射。
+version: 1.2.0
+description: 基于项目数据规划、撰写或准备已有博客的本地 SEO 更新草稿，并在需要时登记关键词映射。
 reads:
   - README.md
   - index/context-brief.md
@@ -10,9 +10,12 @@ reads:
   - index/content/keywords.jsonl
   - index/content/blog_index.jsonl
   - index/seo/pages.jsonl
+  - index/seo/issues.jsonl
+  - index/seo/links.jsonl
   - index/views/products.jsonl
 writes:
   - index/content/keywords.jsonl
+
 ---
 
 # blog-writer
@@ -30,6 +33,9 @@ writes:
 - 用户要求选题时，提供 5 个候选及关键词、搜索意图、相关页面和理由；不编造搜索量、难度、排名或市场数据。
 - 草稿按 locale 写作；主关键词自然出现在标题、首段和至少一个小标题。只有数据或用户资料能支持的链接、产品、品牌信息才可写入；不捏造价格、库存、产品效果或评测。
 - 文章内容与 brief 交付给用户；保存位置由 README 工作规则或用户当次指定。没有用户指定时不要创建固定草稿目录。
+- 用户要求更新已有博客时，从 `blog_index.jsonl` 选择已存在的文章 URL，并结合该 URL 的现存 SEO 问题、关键词映射及已知内链说明候选理由。GSC 只在当前项目已有可用数据时参考；没有 GSC 仍可继续。引用每项依据时标出来源与可用的采集时间；缺失或过期时间明确写“未知/未提供”，不得推断。
+- 起草前读取同一 URL 的原文；草稿保留原文链接、采用的数据依据和更新理由，只在 README「工作规则与偏好」约定或用户当次指定的位置创建本地可审核的新文件，不覆盖原文、不发布。若原文或必要来源不可读，清楚列出缺项，不编造补齐。
+- 草稿完成后重新核对同一 URL 的当前 SEO 问题、关键词与内链记录，说明复核来源/时间及与起草前的差异；这是本地复核，不代表线上内容已更新。
 
 ## 写哪些台账
 
