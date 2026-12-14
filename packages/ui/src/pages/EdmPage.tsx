@@ -17,7 +17,7 @@ import { beginEdmExportAttempt, getEdmExportSafetyState, keepEdmExportAttemptBlo
 import { getMediaRecoveryDisplay, getMediaRetryReviewSkus, mediaRecoveryErrorMessage, type MediaRecoveryDisplay, type MediaRecoveryRowStatus } from "./edm/media-recovery";
 import { EDM_MEDIA_HISTORY_LIMIT, selectEdmMediaDisplay } from "./edm/media-history";
 import { EdmWorkflowPrototype } from "./edm/workflow-prototype";
-import { refreshEdmImageQueries, usedImageUrl } from "./edm/image-state";
+import { buildSelectedImageUrlCopy, refreshEdmImageQueries, usedImageUrl } from "./edm/image-state";
 import { buildEdmAgentHandoff } from "./edm/agent-handoff";
 
 type ImageView = NonNullable<SkuImageFilters["view"]> | "all";
@@ -30,6 +30,21 @@ const viewOptions: { value: ImageView; label: string }[] = [
   { value: "all", label: "全部" }, { value: "in_stock", label: "有货" }, { value: "none", label: "缺图" }, { value: "no_feed", label: "未抓取到首图" },
   { value: "has_manual", label: "已填手动图" },
 ];
+
+type WordPressCredentialState = "configured" | "not_configured" | "needs_reentry" | "unavailable";
+type WordPressCredentialsBridge = { status?: (siteUrl: string) => Promise<{ state: WordPressCredentialState }> };
+type SiteIndexWindowWithWordPress = Window & { siteindexWindow?: { wordpressCredentials?: WordPressCredentialsBridge } };
+
+function preferredImageSource(row: SkuImageRow): "feed" | "manual" | null {
+  return row.preferred_source ?? (row.used === "none" ? null : row.used);
+}
+
+function wordpressOrigin(siteUrl: string): string | null {
+  try {
+    const url = new URL(siteUrl);
+    return url.protocol === "https:" ? url.origin : null;
+  } catch { return null; }
+}
 
 type MediaDemoStatus = "queued" | MediaPrepareSkuResult["status"] | "unresolved" | MediaRecoveryRowStatus;
 type MediaDemoRowState = { status: MediaDemoStatus; reason?: string };
@@ -237,6 +252,43 @@ function ManualImageCell({ projectId, row }: { projectId: string; row: SkuImageR
   </InputWithAction>;
 }
 
+function ImageSourceCell({ projectId, row }: { projectId: string; row: SkuImageRow }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const sourceApi = api.edm;
+  const options = [
+    ...(row.feed_image_url ? [{ value: "feed", label: "抓取首图" }] : []),
+    ...(row.manual_image_url ? [{ value: "manual", label: "手动首图" }] : []),
+  ];
+  const mutation = useMutation({
+    mutationFn: (source: "feed" | "manual") => {
+      if (typeof sourceApi.setImageSource !== "function") throw new Error("当前桌面版暂不支持切换 Agent 使用的图片来源。");
+      return sourceApi.setImageSource(projectId, row.sku, source);
+    },
+    onSuccess: async (_result, source) => {
+      const refreshed = await refreshEdmImageQueries(queryClient, projectId);
+      if (refreshed) toast.success(`Agent 使用来源已切换为${source === "feed" ? "抓取首图" : "手动首图"}。`);
+      else toast.error("图片来源已保存，但相关数据刷新失败，请重新加载。");
+    },
+    onError: (cause) => toast.error(apiErrorMessage(cause, "图片来源切换失败。")),
+  });
+  if (row.used === "none") return <Chip tone="danger">缺图</Chip>;
+  if (options.length === 0) return <Chip tone="danger">缺图</Chip>;
+  if (typeof sourceApi.setImageSource !== "function") {
+    return <Chip tone={row.used === "manual" ? "info" : "ok"}>{row.used === "manual" ? "手动首图" : "抓取首图"}</Chip>;
+  }
+  const value = preferredImageSource(row) ?? (options[0]!.value as "feed" | "manual");
+  return <Select
+    ariaLabel={`${row.sku} Agent 使用图片来源`}
+    value={value}
+    options={options}
+    disabled={mutation.isPending || options.length < 2}
+    onValueChange={(next) => {
+      if ((next === "feed" || next === "manual") && next !== value) mutation.mutate(next);
+    }}
+  />;
+}
+
 function feedImageLabel(url: string | null): string {
   if (!url) return "未抓取到首图";
   try { return new URL(url).pathname; } catch { return url; }
@@ -258,7 +310,7 @@ function imageColumns(projectId: string): ColumnDef<SkuImageRow, unknown>[] {
     { id: "stock_status", accessorKey: "stock_status", header: "库存", meta: { width: 88, grow: 0, minWidth: 84, text: "single", defaultHidden: true }, cell: ({ row }) => <Chip tone={stockTone[row.original.stock_status]}>{stockLabels[row.original.stock_status]}</Chip>, enableSorting: true },
     { id: "feed_image_url", accessorKey: "feed_image_url", header: "抓取到的首图 URL", meta: { width: 300, grow: 2, minWidth: 210, text: "single", defaultHidden: true }, cell: ({ row }) => <span className="si-edm-feed-cell"><ImageThumbnail src={row.original.feed_image_url} label={row.original.sku + " Feed 首图"} /><code title={row.original.feed_image_url ?? undefined}>{feedImageLabel(row.original.feed_image_url)}</code></span> },
     { id: "manual_image_url", accessorKey: "manual_image_url", header: "手动输入的首图 URL", meta: { width: 300, grow: 2, minWidth: 260, text: "single" }, cell: ({ row }) => <ManualImageCell projectId={projectId} row={row.original} /> },
-    { id: "used", accessorKey: "used", header: "Agent 使用", meta: { width: 104, grow: 0, minWidth: 96, text: "single" }, cell: ({ row }) => <Chip tone={row.original.used === "manual" ? "info" : row.original.used === "feed" ? "ok" : "danger"}>{row.original.used === "manual" ? "手动首图" : row.original.used === "feed" ? "抓取首图" : "缺图"}</Chip>, enableSorting: true },
+    { id: "used", accessorKey: "used", header: "Agent 使用", meta: { width: 140, grow: 0, minWidth: 124, text: "single" }, cell: ({ row }) => <ImageSourceCell projectId={projectId} row={row.original} />, enableSorting: true },
   ];
 }
 
@@ -274,6 +326,8 @@ export function EdmPage() {
     id={id}
     project={project}
     skuGrouping={projectQuery.data?.config.sku_grouping}
+    wordpressImageHost={projectQuery.data?.config.edm?.image_host?.type === "wordpress"}
+    siteUrl={projectQuery.data?.config.base_url ?? ""}
     exportFeedbackByProject={exportFeedbackByProject}
     setExportFeedbackByProject={setExportFeedbackByProject}
     exportSafetyUnavailableProjectId={exportSafetyUnavailableProjectId}
@@ -282,13 +336,15 @@ export function EdmPage() {
 }
 
 function EdmPageContent({
-  id, project, skuGrouping,
+  id, project, skuGrouping, wordpressImageHost, siteUrl,
   exportFeedbackByProject, setExportFeedbackByProject,
   exportSafetyUnavailableProjectId, setExportSafetyUnavailableProjectId,
 }: {
   id: string;
   project: NonNullable<Awaited<ReturnType<typeof api.projects.get>>["summary"]>;
   skuGrouping: Awaited<ReturnType<typeof api.projects.get>>["config"]["sku_grouping"];
+  wordpressImageHost: boolean;
+  siteUrl: string;
   exportFeedbackByProject: Record<string, EdmExportFeedback>;
   setExportFeedbackByProject: Dispatch<SetStateAction<Record<string, EdmExportFeedback>>>;
   exportSafetyUnavailableProjectId: string | null;
@@ -321,6 +377,7 @@ function EdmPageContent({
     return { page: 1, pageSize: 50, filters: { view: view === "all" ? undefined : view, ...(parentOnly ? { parent_only: true } : {}) } };
   });
   const [selected, setSelected] = useState<SkuImageRow | null>(null);
+  const [dismissedMediaErrorKey, setDismissedMediaErrorKey] = useState("");
   const galleryImageMutation = useMutation({
     mutationFn: ({ projectId, sku, url }: { projectId: string; sku: string; url: string }) => api.edm.setManualImage(projectId, sku, url),
     onSuccess: async (updated, { projectId, sku }) => {
@@ -372,6 +429,15 @@ function EdmPageContent({
     recordEdmQueryFetchStart(queryClient, imageQueryKey);
     return api.edm.listImages(id, imageRequest);
   }, placeholderData: keepPreviousData });
+  const wpCredentials = typeof window === "undefined" ? undefined : (window as SiteIndexWindowWithWordPress).siteindexWindow?.wordpressCredentials;
+  const wpOrigin = wordpressOrigin(siteUrl);
+  const wordpressCredentialQuery = useQuery({
+    queryKey: ["edm", "wordpress-credential-status", wpOrigin],
+    queryFn: () => wpCredentials!.status!(wpOrigin!),
+    enabled: wordpressImageHost && Boolean(wpOrigin) && typeof wpCredentials?.status === "function",
+    retry: false,
+  });
+  const canUploadToWordPress = wordpressImageHost && wordpressCredentialQuery.data?.state === "configured";
   const mediaHistoryQuery = useQuery({
     queryKey: ["job-history", id],
     queryFn: () => api.jobs.history(id, EDM_MEDIA_HISTORY_LIMIT),
@@ -470,11 +536,14 @@ function EdmPageContent({
   const mediaRunProgress = mediaSnapshotActive ? mediaRunSnapshot.progress : "";
   const mediaRunMessage = displayedMediaSnapshot?.state === "failed" ? displayedMediaSnapshot.error ?? "图片处理任务启动失败。"
     : displayedMediaSnapshot?.result ? summarizeMediaRun(displayedMediaSnapshot.skus, displayedMediaSnapshot.result) : "";
+  const failedMediaErrorKey = displayedMediaSnapshot?.state === "failed" && !displayedMediaSnapshot.runId
+    ? `${displayedMediaSnapshot.projectId}\0${displayedMediaSnapshot.startedAt}\0${displayedMediaSnapshot.error ?? ""}` : "";
+  const visibleMediaRunMessage = mediaRunMessage && (!failedMediaErrorKey || failedMediaErrorKey !== dismissedMediaErrorKey) ? mediaRunMessage : "";
   const mediaRunRecovery = displayedMediaSnapshot?.result ? getMediaRecoveryDisplay(displayedMediaSnapshot.result, displayedMediaSnapshot.skus) : null;
   const mediaRunTone = displayedMediaSnapshot?.state === "failed" || displayedMediaSnapshot?.result?.status === "failed" || mediaRunRecovery?.errorCode ? "error"
     : displayedMediaSnapshot?.result?.status === "partial" || mediaRunRecovery?.kind === "invalid" || mediaRunRecovery?.kind === "legacy" || (mediaRunRecovery?.kind === "available" && mediaRunRecovery.batchState !== "complete") ? "warn" : "info";
   const mediaRunStatuses = displayedMediaSnapshot ? getMediaRunStatuses(displayedMediaSnapshot.skus, displayedMediaSnapshot.state, displayedMediaSnapshot.result) : {};
-  const mediaHistoryCheckPending = mediaCapability.available && !isMockApi
+  const mediaHistoryCheckPending = canUploadToWordPress && mediaCapability.available && !isMockApi
     && (mediaHistoryQuery.isLoading || mediaHistoryQuery.isFetching || mediaHistoryQuery.isError);
   const selectedMediaRetryReviewSkus = getMediaRetryReviewSkus(
     mediaHistoryQuery.data ?? [],
@@ -486,7 +555,7 @@ function EdmPageContent({
     || (mediaHistoryQuery.isError && !mediaSnapshotActive)
     || mediaDisplaySelection.kind === "history-truncated"
     || (mediaDisplaySelection.kind === "history" && mediaRunSnapshot?.state === "failed" && !mediaRunSnapshot.runId)
-    || (isMockApi ? mediaDemoOpen : mediaCapability.available && (mediaRunBusy || Boolean(mediaRunMessage)));
+    || (isMockApi ? mediaDemoOpen : canUploadToWordPress && (mediaRunBusy || Boolean(visibleMediaRunMessage)));
   const groupingRule: SkuGroupingRule = skuGrouping?.rule ?? { type: "separator", value: "-" };
   const summary = summaryQuery.data;
   const columns = useMemo(() => imageColumns(id), [id]);
@@ -691,6 +760,23 @@ function EdmPageContent({
       toast.error(apiErrorMessage(cause, "复制 SKU 失败。"));
     }
   };
+  const copySelectedImageUrls = async () => {
+    if (!selectedRows.length || listQuery.isFetching) return;
+    const selectedSkus = selectedRows.map((row) => row.sku);
+    const { urls, missingCount } = buildSelectedImageUrlCopy(listQuery.data?.rows ?? [], selectedSkus);
+    if (urls.length === 0) {
+      toast.info(`所选 ${selectedSkus.length} 个 SKU 均没有当前可用图片，剪贴板未更改。`);
+      return;
+    }
+    try {
+      await api.shell.copyText(urls.join("\n"));
+      toast.success(missingCount > 0
+        ? `已复制 ${urls.length} 个图片 URL；另有 ${missingCount} 个 SKU 缺少当前图片。`
+        : `已复制 ${urls.length} 个图片 URL。`);
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause, "复制图片 URL 失败，剪贴板未更改。"));
+    }
+  };
   return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="edm" hasTabPanel actions={exportCapability.available ? <Button variant="primary" disabled={exportMutation.isPending || exportSafetyBlocked} onClick={startExport}>{exportMutation.isPending ? "正在准备 SKU 清单…" : "导出 SKU 清单"}</Button> : undefined} overflow={[
       ...(isMockApi ? [{ label: "交互模拟（仅本地演示，不会上传或写入台账）", onSelect: () => setMediaDemoOpen(true) }] : []),
       ...(!isMockApi && recoveredMediaRun ? [{ label: "最近图片任务结果", onSelect: () => setMediaHistoryDrawerOpen(true) }] : []),
@@ -744,9 +830,9 @@ function EdmPageContent({
         })}
       </ul>}
       <EdmWorkflowPrototype key={id} projectName={project.name} projectSkuCount={summary?.total ?? 0} selectedSkus={selectedRows.map((row) => row.sku)} />
-    </div> : !isMockApi && mediaCapability.available && (mediaRunBusy || Boolean(mediaRunMessage)) ? <div className="si-edm-media-demo">
+    </div> : !isMockApi && canUploadToWordPress && mediaCapability.available && (mediaRunBusy || Boolean(visibleMediaRunMessage)) ? <div className="si-edm-media-demo">
       {mediaRunProgress && <p role="status">{mediaRunProgress}</p>}
-      {mediaRunMessage && <Notice tone={mediaRunTone} title={displayedMediaSnapshot?.state === "failed" && !displayedMediaSnapshot.runId ? "图片准备未启动" : "图片准备任务结果"}>{mediaRunMessage}</Notice>}
+      {visibleMediaRunMessage && <Notice tone={mediaRunTone} title={displayedMediaSnapshot?.state === "failed" && !displayedMediaSnapshot.runId ? "图片准备未启动" : "图片准备任务结果"} onDismiss={failedMediaErrorKey ? () => setDismissedMediaErrorKey(failedMediaErrorKey) : undefined}>{visibleMediaRunMessage}</Notice>}
       {Object.keys(mediaRunStatuses).length > 0 && <ul className="si-edm-media-demo-results" aria-label="图片准备逐 SKU 结果">
         {Object.entries(mediaRunStatuses).map(([sku, state]) => {
           return <li key={sku}><code>{sku}</code><Chip tone={mediaStatusTones[state.status]}>{mediaStatusLabels[state.status]}</Chip>{state.reason && <small>{state.reason}</small>}</li>;
@@ -770,7 +856,8 @@ function EdmPageContent({
           rows: [...selectedRows],
           parentOnly: Boolean(query.filters?.parent_only && groupingEnabled),
         })}>{agentHandoffMutation.isPending ? "正在整理交接文本…" : "复制本期选品给 Agent"}</Button>
-        {!isMockApi && mediaCapability.available && <Button size="small" variant="primary" disabled={mediaRunBusy || mediaHistoryCheckPending} onClick={requestMediaPreparation}>{mediaRunBusy ? "图片处理中…" : `获取图片 URL（${selectedRows.length}）`}</Button>}
+        <Button size="small" disabled={listQuery.isFetching} onClick={() => void copySelectedImageUrls()}>复制图片 URL</Button>
+        {!isMockApi && canUploadToWordPress && mediaCapability.available && <Button size="small" variant="primary" disabled={mediaRunBusy || mediaHistoryCheckPending} onClick={requestMediaPreparation}>{mediaRunBusy ? "正在上传到 WordPress…" : `上传图片到 WordPress（${selectedRows.length}）`}</Button>}
         {isMockApi && mediaDemoOpen && <Button size="small" variant="primary" disabled={mediaDemoRunning} onClick={simulateMediaPreparation}>{mediaDemoRunning ? "模拟处理中…" : `模拟获取图片 URL（${selectedRows.length}）`}</Button>}
       </div> : <TableToolbar className="si-edm-toolbar"
         left={<>
