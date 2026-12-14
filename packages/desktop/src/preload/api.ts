@@ -178,6 +178,8 @@ export function createApiBridge(transport: IpcTransport): SiteIndexApi {
         invoke<NonNullable<SiteIndexApi["edm"]["campaignSafety"]>>("edm.campaignSafety", ...args),
       listImages: (...args) => invoke<SiteIndexApi["edm"]["listImages"]>("edm.listImages", ...args),
       setManualImage: (...args) => invoke<SiteIndexApi["edm"]["setManualImage"]>("edm.setManualImage", ...args),
+      setImageSource: (...args) =>
+        invoke<NonNullable<SiteIndexApi["edm"]["setImageSource"]>>("edm.setImageSource", ...args),
       setDiscountTier: (...args) =>
         invoke<NonNullable<SiteIndexApi["edm"]["setDiscountTier"]>>("edm.setDiscountTier", ...args),
       buildCommand: (...args) => invoke<SiteIndexApi["edm"]["buildCommand"]>("edm.buildCommand", ...args),

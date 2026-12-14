@@ -11,7 +11,6 @@ describe("shared IPC method contract", () => {
       "inventory.skuTimeline", "seo.indexHistory",
       "agentActivity.list", "agentActivity.append",
       "gsc.status", "gsc.connect", "gsc.disconnect", "gsc.listProperties", "gsc.selectProperty", "gsc.sync",
-      "edm.setImageSource",
     ]);
   });
 
@@ -133,6 +132,6 @@ describe("shared IPC method contract", () => {
 
     expect(legacyEdm.setImageSource).toBeUndefined();
     expect(API_INVOKE_METHODS.filter((method) => method === "edm.setImageSource")).toHaveLength(1);
-    expect(PENDING_HANDLERS).toContain("edm.setImageSource");
+    expect(PENDING_HANDLERS).not.toContain("edm.setImageSource");
   });
 });

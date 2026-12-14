@@ -68,6 +68,52 @@ describe("EDM export IPC", () => {
   });
 });
 
+describe("EDM image source IPC", () => {
+  it("forwards feed and manual preferences for the selected SKU", async () => {
+    const setImageSource = vi.fn(async (_id: ProjectId, sku: string, source: "feed" | "manual") => ({
+      sku,
+      preferred_source: source,
+    }));
+    const handlers = createEdmHandlers(context({ setImageSource }));
+    const handler = handlers["edm.setImageSource"];
+
+    await expect(handler?.("fixture-project", "synthetic-sku", "feed")).resolves.toEqual({
+      sku: "synthetic-sku",
+      preferred_source: "feed",
+    });
+    await expect(handler?.("fixture-project", "synthetic-sku", "manual")).resolves.toEqual({
+      sku: "synthetic-sku",
+      preferred_source: "manual",
+    });
+    expect(setImageSource).toHaveBeenNthCalledWith(1, "fixture-project", "synthetic-sku", "feed");
+    expect(setImageSource).toHaveBeenNthCalledWith(2, "fixture-project", "synthetic-sku", "manual");
+  });
+
+  it("preserves Core validation errors", async () => {
+    const error = { code: "EDM_IMAGE_SOURCE_INVALID", message: "图片来源无效。", detail: "synthetic-sku" };
+    const setImageSource = vi.fn(async () => Promise.reject(error));
+    const handlers = createEdmHandlers(context({ setImageSource }));
+
+    await expect(handlers["edm.setImageSource"]?.("fixture-project", "synthetic-sku", "other")).rejects.toBe(error);
+  });
+
+  it("returns project lookup errors without calling Core", async () => {
+    const setImageSource = vi.fn(async (_id: ProjectId, sku: string, source: "feed" | "manual") => ({
+      sku,
+      preferred_source: source,
+    }));
+    const withProject: IpcContext["withProject"] = async () => {
+      throw { code: "PROJECT_NOT_FOUND", message: "找不到指定项目。" };
+    };
+    const handlers = createEdmHandlers(context({ setImageSource }, undefined, withProject));
+
+    await expect(handlers["edm.setImageSource"]?.("missing-project", "synthetic-sku", "feed")).rejects.toMatchObject({
+      code: "PROJECT_NOT_FOUND",
+    });
+    expect(setImageSource).not.toHaveBeenCalled();
+  });
+});
+
 describe("EDM discount tier IPC", () => {
   it("forwards the canonical row key and selected tier, or null to clear it", async () => {
     const setDiscountTier = vi.fn(async (_id: ProjectId, sku: string, discountTier: number | null) => ({

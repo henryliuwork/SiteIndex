@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, safeStorage, utilityProcess } from "electron";
+import { app, BrowserWindow, clipboard, ipcMain, safeStorage, utilityProcess } from "electron";
 import { createCoreService, pathsForProject } from "@siteindex/core";
 import {
   isValidMediaSkuRecoveryPartition,
@@ -15,6 +15,7 @@ import { createAppHandlers } from "./ipc/app.js";
 import { createEdmHandlers } from "./ipc/edm.js";
 import { createJobsHandlers } from "./ipc/jobs.js";
 import { createMediaHandlers } from "./ipc/media.js";
+import { createShellHandlers } from "./ipc/shell.js";
 import { createHandlerRegistry, serializeIpcError } from "./ipc-registry.js";
 import { createJobManager } from "./job-manager.js";
 import { createEdmIndexSaveAs, type EdmIndexSaveDialogResult } from "./edm-index-save-as.js";
@@ -22,6 +23,7 @@ import { hasMediaProgressEvidence } from "./media-production-assertions.js";
 import { isMediaPrepareReady } from "./media-readiness.js";
 import { createWindowManager } from "./window-manager.js";
 import { createWordPressCredentialVault } from "./wordpress-credential-vault.js";
+import { registerWordPressCredentialHandlers } from "./wordpress-credential-ipc.js";
 import type { WordPressCredentialInput } from "../shared/wordpress-credential-types.js";
 import { createWordPressMediaCredentialProvider } from "./wordpress-media-credential-provider.js";
 import { ipcChannel } from "../shared/ipc-contract.js";
@@ -571,7 +573,9 @@ async function executeMediaUiPhase(phase: ProductionPhase): Promise<PhaseReport>
     },
     testOnlyAllowLoopbackHttp: true,
   });
-  await credentialVault.save(phaseCredential(phase, seed));
+  const credentialInput = phaseCredential(phase, seed);
+  if (phase === "success") await credentialVault.clear(credentialInput.siteUrl);
+  else await credentialVault.save(credentialInput);
   const getWordPressCredential = createWordPressMediaCredentialProvider({
     getProject: async (id) => core.projects.get(id),
     vault: credentialVault,
@@ -684,6 +688,7 @@ async function executeMediaUiPhase(phase: ProductionPhase): Promise<PhaseReport>
   };
   const registry = createHandlerRegistry({
     ...createAppHandlers(),
+    ...createShellHandlers(),
     ...settingsHandlers,
     ...projectHandlers,
     ...edmHandlers,
@@ -711,6 +716,13 @@ async function executeMediaUiPhase(phase: ProductionPhase): Promise<PhaseReport>
     isShuttingDown: () => harnessIsShuttingDown,
     requestQuit: () => app.quit(),
   });
+  registerWordPressCredentialHandlers(
+    (channel, listener) => ipcMain.handle(channel, (event, ...args) => listener(event, ...args)),
+    {
+      vault: credentialVault,
+      isTrustedSender: (sender) => sender === windowManager?.getMainWindow()?.webContents,
+    },
+  );
   const window = await startProductionPackagedWindow(fixture.projectId, windowManager);
   reportPhaseStage(phase, "renderer-ready");
   const edmExportAcceptance =
@@ -725,19 +737,6 @@ async function executeMediaUiPhase(phase: ProductionPhase): Promise<PhaseReport>
           },
         )
       : null;
-  const domSnapshotsInstalled = await window.webContents.executeJavaScript(`(() => {
-    const state = { texts: [], overflowed: false };
-    const capture = () => {
-      if (state.texts.length >= 4096) { state.overflowed = true; return; }
-      state.texts.push(document.documentElement?.innerText ?? "");
-    };
-    capture();
-    const observer = new MutationObserver(capture);
-    observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-    window.__siteIndexMediaDomScan = { state, observer };
-    return true;
-  })()`);
-  if (!domSnapshotsInstalled) throw new Error("renderer-dom-scan-unavailable");
   if (isRecoveryRetry) {
     const recoveredText = await waitFor(
       () => window.webContents.executeJavaScript("document.body.innerText"),
@@ -762,6 +761,109 @@ async function executeMediaUiPhase(phase: ProductionPhase): Promise<PhaseReport>
     "media-rows-ready",
   );
   reportPhaseStage(phase, "media-rows-ready");
+  const initialCredentialStatus = (await window.webContents.executeJavaScript(
+    `window.siteindexWindow?.wordpressCredentials?.status?.(${JSON.stringify(credentialInput.siteUrl)})`,
+  )) as { state?: string } | undefined;
+  let configuredActionsChecks: Record<string, boolean>;
+  if (phase === "success") {
+    if (initialCredentialStatus?.state !== "not_configured") {
+      throw new Error("wordpress-unconfigured-status-mismatch");
+    }
+    await window.webContents.executeJavaScript(
+      `(() => { const select = [...document.querySelectorAll('input[type="checkbox"]')].find((item) => item.getAttribute('aria-label') === '选择当前页全部行'); if (!select) throw new Error('unconfigured-selection-control-missing'); if (!select.checked) select.click(); })()`,
+    );
+    const unconfiguredToolbarMatches = await waitFor(
+      () =>
+        window.webContents.executeJavaScript(`(() => {
+          const buttons = [...document.querySelectorAll('button')];
+          const copyButton = buttons.find((item) => item.textContent?.trim() === "复制图片 URL");
+          return {
+            copyAvailable: Boolean(copyButton && !copyButton.disabled),
+            uploadAvailable: buttons.some((item) => item.textContent?.trim().startsWith("上传图片到 WordPress（")),
+          };
+        })()`),
+      (state) =>
+        Boolean(
+          state &&
+            typeof state === "object" &&
+            "copyAvailable" in state &&
+            state.copyAvailable === true,
+        ),
+      30_000,
+      "wordpress-unconfigured-actions-ready",
+    ) as { copyAvailable: boolean; uploadAvailable: boolean };
+    if (!unconfiguredToolbarMatches.copyAvailable || unconfiguredToolbarMatches.uploadAvailable) {
+      throw new Error("wordpress-unconfigured-action-gating-mismatch");
+    }
+    const expectedImageUrls = (await core.edm.listImages(fixture.projectId as ProjectId, {
+      page: 1,
+      pageSize: 50,
+      filters: {},
+    })).rows
+      .map((row) => row.used === "manual" ? row.manual_image_url : row.used === "feed" ? row.feed_image_url : null)
+      .filter((url): url is string => Boolean(url?.trim()));
+    const expectedClipboardText = expectedImageUrls.join("\n");
+    if (!expectedClipboardText) throw new Error("synthetic-copy-urls-missing");
+    const previousClipboardText = await clipboard.readText();
+    let copiedUrlsMatch = false;
+    try {
+      const copyClicked = await window.webContents.executeJavaScript(
+        `(() => { const button = [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === "复制图片 URL"); if (!button || button.disabled) return false; button.click(); return true; })()`,
+      );
+      if (!copyClicked) throw new Error("unconfigured-copy-url-button-unavailable");
+      const copiedClipboardText = await waitFor(
+        () => clipboard.readText(),
+        (text) => typeof text === "string" && text === expectedClipboardText,
+        15_000,
+        "unconfigured-copy-url-clipboard-match",
+      );
+      copiedUrlsMatch = copiedClipboardText === expectedClipboardText;
+    } finally {
+      await clipboard.writeText(previousClipboardText);
+    }
+    if (!copiedUrlsMatch) throw new Error("unconfigured-copy-url-clipboard-mismatch");
+    await credentialVault.save(credentialInput);
+    const pageReloaded = new Promise<void>((resolve) => window.webContents.once("did-finish-load", () => resolve()));
+    window.webContents.reload();
+    await pageReloaded;
+    await waitFor(
+      () => window.webContents.executeJavaScript("document.querySelector('.si-edm-page')?.innerText ?? ''"),
+      (text) => typeof text === "string" && text.length > 0 && !text.includes("正在加载项目信息"),
+      30_000,
+      "wordpress-configured-page-ready",
+    );
+    const configuredCredentialStatus = (await window.webContents.executeJavaScript(
+      `window.siteindexWindow?.wordpressCredentials?.status?.(${JSON.stringify(credentialInput.siteUrl)})`,
+    )) as { state?: string } | undefined;
+    if (configuredCredentialStatus?.state !== "configured") {
+      throw new Error("wordpress-configured-status-mismatch");
+    }
+    configuredActionsChecks = {
+      wordpressCredentialUnconfiguredStatus: initialCredentialStatus.state === "not_configured",
+      wordpressUploadHiddenWithoutCredential:
+        !unconfiguredToolbarMatches.uploadAvailable && unconfiguredToolbarMatches.copyAvailable,
+      unconfiguredClipboardMatchesSelectedImageUrls: copiedUrlsMatch,
+      wordpressCredentialConfiguredStatus: configuredCredentialStatus.state === "configured",
+    };
+  } else {
+    if (initialCredentialStatus?.state !== "configured") {
+      throw new Error("wordpress-configured-status-mismatch");
+    }
+    configuredActionsChecks = { wordpressCredentialConfiguredStatus: true };
+  }
+  const domSnapshotsInstalled = await window.webContents.executeJavaScript(`(() => {
+    const state = { texts: [], overflowed: false };
+    const capture = () => {
+      if (state.texts.length >= 4096) { state.overflowed = true; return; }
+      state.texts.push(document.documentElement?.innerText ?? "");
+    };
+    capture();
+    const observer = new MutationObserver(capture);
+    observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    window.__siteIndexMediaDomScan = { state, observer };
+    return true;
+  })()`);
+  if (!domSnapshotsInstalled) throw new Error("renderer-dom-scan-unavailable");
   const progressListenerInstalled = await window.webContents.executeJavaScript(
     "(() => { if (!window.siteindex?.jobs?.onProgress) return false; window.__siteIndexMediaProgressCount = 0; window.siteindex.jobs.onProgress(() => { window.__siteIndexMediaProgressCount += 1; }); return true; })()",
   );
@@ -773,13 +875,13 @@ async function executeMediaUiPhase(phase: ProductionPhase): Promise<PhaseReport>
   reportPhaseStage(phase, "media-selection-ready");
   await waitFor(
     () => window.webContents.executeJavaScript("document.body.innerText"),
-    (text) => typeof text === "string" && text.includes(`获取图片 URL（${expectedSelectionCount}）`),
+    (text) => typeof text === "string" && text.includes(`上传图片到 WordPress（${expectedSelectionCount}）`),
     30_000,
     "media-action-ready",
   );
   reportPhaseStage(phase, "media-action-ready");
   const actionButtonFound = await window.webContents.executeJavaScript(
-    `(() => { const button = [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === ${JSON.stringify(`获取图片 URL（${expectedSelectionCount}）`)}); if (!button || button.disabled) return false; button.click(); return true; })()`,
+    `(() => { const button = [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === ${JSON.stringify(`上传图片到 WordPress（${expectedSelectionCount}）`)}); if (!button || button.disabled) return false; button.click(); return true; })()`,
   );
   if (!actionButtonFound) throw new Error("media-action-button-unavailable");
   reportPhaseStage(phase, "job-started");
@@ -873,20 +975,40 @@ async function executeMediaUiPhase(phase: ProductionPhase): Promise<PhaseReport>
   let crossPageRecovery = false;
   let resultRecoveredOnRunsPage = false;
   let settledRendererText = "";
+  let postLostHistorySkuMatches = false;
   if (phase === "post-lost") {
-    const runsHash = `#/p/${encodeURIComponent(fixture.projectId)}/runs`;
-    const runsText = await waitFor(
-      () => window.webContents.executeJavaScript("document.body.innerText"),
-      (text) => typeof text === "string" && text.includes("结果未知"),
+    if (!matchingRun) throw new Error("post-lost-history-row-missing");
+    postLostHistorySkuMatches = matchingRun.media_unknown_skus?.includes(fixture.rows[0]!.sku) === true;
+    const runsHash = `#/p/${encodeURIComponent(fixture.projectId)}/runs?run=${encodeURIComponent(matchingRun.run_id)}`;
+    await window.webContents.executeJavaScript(`location.hash = ${JSON.stringify(runsHash)}`);
+    await waitFor(
+      () => window.webContents.executeJavaScript("document.querySelector('.si-runs-page') !== null"),
+      (visible) => visible === true,
       30_000,
-      "runs-outcome-unknown",
+      "runs-page-loaded-after-post-lost",
+    );
+    const historyTabOpened = await window.webContents.executeJavaScript(
+      `(() => { const button = [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === "任务历史"); if (!button) return false; button.click(); return true; })()`,
+    );
+    if (!historyTabOpened) throw new Error("runs-history-tab-unavailable");
+    const historyEntryTestId = `runs-history-entry-${matchingRun.run_id}`;
+    const historyEntryText = await waitFor(
+      () =>
+        window.webContents.executeJavaScript(
+          `(() => [...document.querySelectorAll('[data-testid]')].find((item) => item.getAttribute('data-testid') === ${JSON.stringify(historyEntryTestId)})?.innerText ?? '')()`,
+        ),
+      (text) =>
+        typeof text === "string" && text.includes("结果未知"),
+      30_000,
+      "runs-history-post-lost-sku-result",
     );
     const hashAfterBackgroundCompletion = (await window.webContents.executeJavaScript("location.hash")) as string;
     jobCompletedAwayFromEdm =
-      hashAfterBackgroundCompletion === runsHash &&
+      hashAfterBackgroundCompletion.startsWith(`#/p/${encodeURIComponent(fixture.projectId)}/runs`) &&
       manager.running(fixture.projectId as ProjectId) === null &&
-      runsText.includes("结果未知");
-    resultRecoveredOnRunsPage = jobCompletedAwayFromEdm;
+      postLostHistorySkuMatches &&
+      historyEntryText.includes("结果未知");
+    resultRecoveredOnRunsPage = jobCompletedAwayFromEdm && historyTabOpened;
     const edmHash = `#/p/${encodeURIComponent(fixture.projectId)}/edm`;
     await window.webContents.executeJavaScript(`location.hash = ${JSON.stringify(edmHash)}`);
     settledRendererText = await waitFor(
@@ -945,6 +1067,8 @@ async function executeMediaUiPhase(phase: ProductionPhase): Promise<PhaseReport>
       progressEvidenceComplete,
       coreJobResultPartitionMatches: statusesMatch,
       coreErrorCodeMatches: errorCodeMatches,
+      ...configuredActionsChecks,
+      wordpressUploadActionClicked: actionButtonFound,
       runHistoryWritten: runHistoryMatches,
       mediaLedgerRowCount: mediaLedgerRows,
       mediaLedgerMatches,
@@ -966,6 +1090,7 @@ async function executeMediaUiPhase(phase: ProductionPhase): Promise<PhaseReport>
             jobCompletedAwayFromEdm,
             resultRecoveredOnRunsPage,
             crossPageRecoveryAfterJob: crossPageRecovery,
+            postLostHistorySkuMatches,
           }
         : {}),
       ...(edmExportAcceptance

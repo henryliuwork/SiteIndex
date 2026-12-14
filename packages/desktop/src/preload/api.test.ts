@@ -31,6 +31,28 @@ describe("createApiBridge IPC errors", () => {
     expect(invoke).toHaveBeenCalledWith("si:edm.exportIndex", "fixture-project");
   });
 
+  it("forwards per-SKU EDM image source selections through the API bridge", async () => {
+    const rows = [
+      { sku: "fictional-sku", preferred_source: "manual" as const },
+      { sku: "fictional-sku", preferred_source: "feed" as const },
+    ];
+    const invoke = vi.fn(async () => rows.shift());
+    const bridge = createApiBridge({ invoke, listen: () => () => undefined });
+
+    await expect(bridge.edm.setImageSource?.("fixture-project", "fictional-sku", "manual")).resolves.toEqual({
+      sku: "fictional-sku",
+      preferred_source: "manual",
+    });
+    await expect(bridge.edm.setImageSource?.("fixture-project", "fictional-sku", "feed")).resolves.toEqual({
+      sku: "fictional-sku",
+      preferred_source: "feed",
+    });
+    expect(invoke.mock.calls).toEqual([
+      ["si:edm.setImageSource", "fixture-project", "fictional-sku", "manual"],
+      ["si:edm.setImageSource", "fixture-project", "fictional-sku", "feed"],
+    ]);
+  });
+
   it("forwards EDM discount tier selection and clearing through the API bridge", async () => {
     const results = [
       { sku: "parent-row", discount_tier: 25 },

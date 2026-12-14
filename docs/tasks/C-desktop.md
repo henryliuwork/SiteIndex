@@ -225,3 +225,9 @@
 - [x] C-1：`settings.json` 支持 revision、dirty_paths、显式 clear 与写后读回；旧调用兼容，合成双会话复现 #744。
 - [x] C-1：`projects.updateConfig` IPC 透传第三参数，让 #743 的 Core revision、dirty_paths、clear 保护到达项目设置页。
 - [x] C-3：从 G8.2-2 通过的 main 开独立版本分支，统一 Desktop、CLI、MCP 为 0.8.2，供 G8.2-3 生成无 tag 的 Windows 候选安装包；版本 PR 待 G8.2-4 合并。
+
+## v0.12.0 · EDM 图片来源 IPC
+
+- [x] preload bridge 与 Desktop `edm.setImageSource` 仅转发所选 SKU 的 `feed` / `manual` 来源；覆盖 Core 校验错误与项目不存在，不传播到兄弟 SKU。
+- [x] 在 Desktop 接线 PR 中清除该方法的 `PENDING_HANDLERS` 标记，并更新 shared 契约预期。
+- [x] Windows packaged media acceptance 覆盖凭据未配置时 URL 复制与上传按钮门槛、Electron 剪贴板逐行 URL 比对，以及 post-lost 对应运行历史恢复；使用合成 loopback 数据，不代表真实 WordPress 实机验收。

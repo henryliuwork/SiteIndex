@@ -146,7 +146,6 @@ export const PENDING_HANDLERS: readonly string[] = [
   "gsc.listProperties",
   "gsc.selectProperty",
   "gsc.sync",
-  "edm.setImageSource",
 ];
 
 export type ApiInvokeMethod = (typeof API_INVOKE_METHODS)[number];
