@@ -11,6 +11,7 @@ describe("shared IPC method contract", () => {
       "inventory.skuTimeline", "seo.indexHistory",
       "agentActivity.list", "agentActivity.append",
       "gsc.status", "gsc.connect", "gsc.disconnect", "gsc.listProperties", "gsc.selectProperty", "gsc.sync",
+      "edm.setImageSource",
     ]);
   });
 
@@ -125,5 +126,13 @@ describe("shared IPC method contract", () => {
     expect(CSV_HEADERS.skuTagsV2.slice(0, -1)).toEqual([
       "sku", "tags", "priority", "exclude_edm", "email_blurb", "season", "note", "updated_at",
     ]);
+  });
+
+  it("adds optional EDM image-source selection while preserving legacy bridges", () => {
+    const legacyEdm: Pick<SiteIndexApi["edm"], "setImageSource"> = {};
+
+    expect(legacyEdm.setImageSource).toBeUndefined();
+    expect(API_INVOKE_METHODS.filter((method) => method === "edm.setImageSource")).toHaveLength(1);
+    expect(PENDING_HANDLERS).toContain("edm.setImageSource");
   });
 });

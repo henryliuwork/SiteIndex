@@ -76,6 +76,7 @@ export const API_INVOKE_METHODS = [
   "edm.mediaGaps",
   "edm.campaignSafety",
   "edm.setManualImage",
+  "edm.setImageSource",
   "edm.setDiscountTier",
   "edm.buildCommand",
   "edm.exportIndex",
@@ -145,6 +146,7 @@ export const PENDING_HANDLERS: readonly string[] = [
   "gsc.listProperties",
   "gsc.selectProperty",
   "gsc.sync",
+  "edm.setImageSource",
 ];
 
 export type ApiInvokeMethod = (typeof API_INVOKE_METHODS)[number];

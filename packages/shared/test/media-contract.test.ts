@@ -308,6 +308,7 @@ describe("K5 media and stock contracts", () => {
       source: "cdn",
       updated_at: "2026-11-10",
     };
+    const preferredRow: SkuMedia = { ...oldRow, image_source_preference: "feed" };
     const wordpressRow: SkuMedia = {
       ...oldRow,
       sku: "DEMO-WP-001",
@@ -318,6 +319,8 @@ describe("K5 media and stock contracts", () => {
 
     expect(oldRow.media_id).toBeUndefined();
     expect(oldRow.source_hash).toBeUndefined();
+    expect(oldRow.image_source_preference).toBeUndefined();
+    expect(preferredRow.image_source_preference).toBe("feed");
     expect(wordpressRow).toMatchObject({ source: "wordpress", media_id: 123, source_hash: "sha256:demo-source-hash" });
     expect(CSV_HEADERS.skuMedia).toEqual([
       "sku",
@@ -330,6 +333,7 @@ describe("K5 media and stock contracts", () => {
       "updated_at",
     ]);
     expect(CSV_HEADERS.skuMediaV2).toEqual([...CSV_HEADERS.skuMedia, "media_id", "source_hash"]);
+    expect(CSV_HEADERS.skuMediaV3).toEqual([...CSV_HEADERS.skuMediaV2, "image_source_preference"]);
   });
 
   it("adds removed SKU, anomaly event, and WordPress errors without removing old values", () => {
