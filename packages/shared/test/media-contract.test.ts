@@ -15,6 +15,7 @@ import {
   type SiteIndexErrorCode,
   type SkuRecord,
   type SkuMedia,
+  type SkuMediaLedgerRow,
   isValidMediaSkuRecoveryPartition,
 } from "../src";
 
@@ -309,6 +310,14 @@ describe("K5 media and stock contracts", () => {
       updated_at: "2026-11-10",
     };
     const preferredRow: SkuMedia = { ...oldRow, image_source_preference: "feed" };
+    const preferenceOnlyRow: SkuMediaLedgerRow = {
+      sku: "DEMO-PARENT",
+      image_role: "main",
+      image_url: null,
+      source: null,
+      updated_at: "2026-11-10",
+      image_source_preference: "feed",
+    };
     const wordpressRow: SkuMedia = {
       ...oldRow,
       sku: "DEMO-WP-001",
@@ -321,6 +330,9 @@ describe("K5 media and stock contracts", () => {
     expect(oldRow.source_hash).toBeUndefined();
     expect(oldRow.image_source_preference).toBeUndefined();
     expect(preferredRow.image_source_preference).toBe("feed");
+    expect(preferenceOnlyRow).toMatchObject({
+      sku: "DEMO-PARENT", image_url: null, source: null, image_source_preference: "feed",
+    });
     expect(wordpressRow).toMatchObject({ source: "wordpress", media_id: 123, source_hash: "sha256:demo-source-hash" });
     expect(CSV_HEADERS.skuMedia).toEqual([
       "sku",
