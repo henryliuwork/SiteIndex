@@ -589,3 +589,22 @@ describe("SeoPage 概览跳转筛选", () => {
     expect((selectedRule as HTMLInputElement).checked).toBe(true);
   });
 });
+
+describe("SeoPage 内容更新简报", () => {
+  it("仅博客页面详情提供与内容页相同的简报复制入口", async () => {
+    const mockApi = createMockApi();
+    const blogPages = await mockApi.seo.listPages("demo", { page: 1, pageSize: 0, filters: { page_type: "blog" } });
+    const blogPage = blogPages.rows[0]!;
+    mockApi.seo.listPages = vi.fn(async () => ({ rows: [blogPage], total: 1 }));
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+
+    await renderSeoPage(mockApi, "/p/demo/seo?view=pages");
+    const row = await screen.findByRole("row");
+    fireEvent.click(row);
+    const button = await screen.findByRole("button", { name: "复制内容更新简报" });
+    fireEvent.click(button);
+
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(expect.stringContaining(`页面 URL：${blogPage.url}`)));
+    expect(copyText.mock.calls[0]?.[0]).toContain("_site-index/gsc/history.json");
+  });
+});

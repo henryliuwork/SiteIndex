@@ -14,6 +14,7 @@ import { projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerList, DrawerSection, DrawerState, EmptyState, FilterBar, InfoTooltip, KpiCard, LengthBadge, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, formatDateTime, useToast } from "../components";
 import { SeoFilterChip, SeoMultiFilter, SeoSingleFilter } from "./seo/filters";
 import { SeoScenarioSections } from "./seo/drawer/scenario-sections";
+import { CopyContentUpdateBriefButton } from "./content/copy-content-update-brief";
 import { SeoPageTable, queryFromUrl } from "./seo/page-table";
 import { SeoUrlCell } from "./seo/url-cell";
 import { searchTextFromSearchParams, seoRouteFiltersFromSearchParams, updateSeoSearchParams, type SeoSearchParamPatch, type SeoView } from "./seo/query-params";
@@ -584,10 +585,13 @@ export function SeoPage() {
           emptyTitle="暂无页面 SEO 数据"
           emptyDescription="没有找到该页面的 SEO 数据。"
         >
-          {detailQuery.data && <SeoDetail
-            page={detailQuery.data} titleRange={titleRange} descriptionRange={descriptionRange}
-            onOpen={() => void openPage(detailQuery.data!.url)} onCheckIndex={() => void checkSingleIndex(detailQuery.data!.url)}
-          />}
+          {detailQuery.data && <>
+            {detailQuery.data.page_type === "blog" && <CopyContentUpdateBriefButton projectId={id} url={detailQuery.data.url} fallbackTitle={detailQuery.data.title} />}
+            <SeoDetail
+              page={detailQuery.data} titleRange={titleRange} descriptionRange={descriptionRange}
+              onOpen={() => void openPage(detailQuery.data!.url)} onCheckIndex={() => void checkSingleIndex(detailQuery.data!.url)}
+            />
+          </>}
         </DrawerState>
       </>} />}
     </Drawer>
