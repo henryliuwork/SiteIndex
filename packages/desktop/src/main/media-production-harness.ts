@@ -373,6 +373,50 @@ async function waitFor<T>(
   throw new Error(`${stage}-timeout`);
 }
 
+async function readRecentMediaHistoryDrawer(window: BrowserWindow, sku: string, stage: string): Promise<string> {
+  await waitFor(
+    () => window.webContents.executeJavaScript(`Boolean(document.querySelector('button[aria-label="更多操作"]'))`),
+    (visible) => visible === true,
+    30_000,
+    `${stage}-header-actions`,
+  );
+  const menuOpened = await window.webContents.executeJavaScript(
+    `(() => { const button = document.querySelector('button[aria-label="更多操作"]'); if (!button) return false; button.click(); return true; })()`,
+  );
+  if (!menuOpened) throw new Error(`${stage}-header-menu-unavailable`);
+  await waitFor(
+    () => window.webContents.executeJavaScript(`Boolean([...document.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent?.trim() === "最近图片任务结果"))`),
+    (visible) => visible === true,
+    30_000,
+    `${stage}-history-menu-item`,
+  );
+  const drawerOpened = await window.webContents.executeJavaScript(
+    `(() => { const item = [...document.querySelectorAll('[role="menuitem"]')].find((candidate) => candidate.textContent?.trim() === "最近图片任务结果"); if (!item) return false; item.click(); return true; })()`,
+  );
+  if (!drawerOpened) throw new Error(`${stage}-history-menu-item-unavailable`);
+  const drawerText = await waitFor(
+    () => window.webContents.executeJavaScript(`(() => [...document.querySelectorAll('[role="dialog"].si-drawer')].find((dialog) => dialog.innerText.includes("最近图片任务结果"))?.innerText ?? "")()`),
+    (text) =>
+      typeof text === "string" &&
+      text.includes("最近一次图片处理记录") &&
+      text.includes("结果未知") &&
+      text.includes(sku),
+    30_000,
+    `${stage}-history-drawer-unknown-result`,
+  );
+  const drawerClosed = await window.webContents.executeJavaScript(
+    `(() => { const dialog = [...document.querySelectorAll('[role="dialog"].si-drawer')].find((candidate) => candidate.innerText.includes("最近图片任务结果")); const button = dialog?.querySelector('button[aria-label="关闭抽屉"]'); if (!button) return false; button.click(); return true; })()`,
+  );
+  if (!drawerClosed) throw new Error(`${stage}-history-drawer-close-unavailable`);
+  await waitFor(
+    () => window.webContents.executeJavaScript(`!([...document.querySelectorAll('[role="dialog"].si-drawer')].some((dialog) => dialog.innerText.includes("最近图片任务结果")))`),
+    (closed) => closed === true,
+    30_000,
+    `${stage}-history-drawer-close`,
+  );
+  return drawerText;
+}
+
 function countStatuses(result: JobResult): Record<ExpectedSkuStatus, number> {
   const counts: Record<ExpectedSkuStatus, number> = {
     uploaded: 0,
@@ -738,14 +782,9 @@ async function executeMediaUiPhase(phase: ProductionPhase): Promise<PhaseReport>
         )
       : null;
   if (isRecoveryRetry) {
-    const recoveredText = await waitFor(
-      () => window.webContents.executeJavaScript("document.body.innerText"),
-      (text) =>
-        typeof text === "string" &&
-        text.includes("最近一次图片处理记录") &&
-        text.includes("结果未知") &&
-        text.includes(fixture.rows[0]!.sku),
-      30_000,
+    const recoveredText = await readRecentMediaHistoryDrawer(
+      window,
+      fixture.rows[0]!.sku,
       "restart-history-unknown-recovery",
     );
     restartUnknownOutcomeRecoveredOnColdMount = typeof recoveredText === "string" && recoveredText.includes("结果未知");
@@ -1011,17 +1050,15 @@ async function executeMediaUiPhase(phase: ProductionPhase): Promise<PhaseReport>
     resultRecoveredOnRunsPage = jobCompletedAwayFromEdm && historyTabOpened;
     const edmHash = `#/p/${encodeURIComponent(fixture.projectId)}/edm`;
     await window.webContents.executeJavaScript(`location.hash = ${JSON.stringify(edmHash)}`);
-    settledRendererText = await waitFor(
-      () => window.webContents.executeJavaScript("document.querySelector('.si-edm-page')?.innerText ?? ''"),
-      (text) =>
-        typeof text === "string" &&
-        expectedVisibleResultLabels(fixture.expected).some((label) => text.includes(label)),
+    await waitFor(
+      () => window.webContents.executeJavaScript("Boolean(document.querySelector('.si-edm-page'))"),
+      (visible) => visible === true,
       30_000,
-      "edm-outcome-unknown",
+      "edm-page-returned-after-post-lost",
     );
+    settledRendererText = await readRecentMediaHistoryDrawer(window, fixture.rows[0]!.sku, "post-lost-edm-history");
     crossPageRecovery =
       jobCompletedAwayFromEdm &&
-      typeof settledRendererText === "string" &&
       Boolean(await window.webContents.executeJavaScript("document.querySelector('.si-edm-page') !== null")) &&
       settledRendererText.includes("结果未知");
   } else {
