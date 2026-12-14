@@ -120,7 +120,7 @@ it("matches all nine read-only scenario query golden envelopes byte for byte", a
     const metadata = { ...result.metadata, sources: result.metadata.sources.filter((source) => source.kind !== "inventory.latest") };
     if (index !== 6) return { ...result, metadata };
     const data = candidateResult.data!;
-    return { data: { ...data, rows: data.rows.map(({ price_min, price_max, representative_sku, stock_checked_at, edm_ready, readiness_issues, ...row }) => {
+    return { data: { ...data, rows: data.rows.map(({ product_url, price_min, price_max, representative_sku, stock_checked_at, edm_ready, readiness_issues, ...row }) => {
       const { skus, ...legacy } = row as typeof row & { skus: string[] };
       return legacy;
     }) }, metadata };

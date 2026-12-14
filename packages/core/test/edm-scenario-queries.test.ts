@@ -15,6 +15,7 @@ interface SyntheticSku {
   image_url?: string | null;
   currency?: string;
   handle?: string;
+  url?: string;
 }
 
 interface SyntheticStock {
@@ -59,7 +60,7 @@ function sku(skuId: string, options: Omit<SyntheticSku, "sku"> = {}): Record<str
     handle: options.handle ?? `demo-${skuId.toLowerCase()}`,
     title: `Synthetic ${skuId}`,
     variant_title: null,
-    url: `https://shop.example.test/products/${skuId.toLowerCase()}`,
+    url: options.url ?? `https://shop.example.test/products/${skuId.toLowerCase()}`,
     category: options.category ?? "Accessories",
     category_source: "feed",
     price: 20,
@@ -143,9 +144,9 @@ describe("EDM scenario queries", () => {
     const { projectPath, paths } = await makeProject(layout);
     await populate(projectPath, paths, {
       skus: [
-        { sku: "DEMO-A", image_url: "https://images.example.test/a.jpg" },
-        { sku: "DEMO-B", image_url: "https://images.example.test/b.jpg", category: "Accessories" },
-        { sku: "DEMO-C", category: "Shoes" },
+        { sku: "DEMO-A", image_url: "https://images.example.test/a.jpg", url: "https://shop.example.test/products/demo-a?utm_source=mail" },
+        { sku: "DEMO-B", image_url: "https://images.example.test/b.jpg", category: "Accessories", url: "https://user:secret@shop.example.test/products/demo-b" },
+        { sku: "DEMO-C", category: "Shoes", url: "" },
       ],
       stock: [
         { sku: "DEMO-A", stock_status: "in_stock" },
@@ -170,6 +171,14 @@ describe("EDM scenario queries", () => {
 
     const tagged = await edm.candidates("synthetic", { tag: " BLUE ", stock: "any", limit: 1 });
     expect(tagged.data).toMatchObject({ total: 2, rows: [{ sku: "DEMO-A" }] });
+    expect(tagged.data?.rows[0]?.product_url).toBe("https://shop.example.test/products/demo-a");
+    const allRows = await edm.candidates("synthetic", { stock: "any", parent_only: false, include_excluded: true });
+    expect(allRows.data?.rows.map((row) => [row.sku, row.product_url])).toEqual([
+      ["DEMO-A", "https://shop.example.test/products/demo-a"],
+      ["DEMO-B", null],
+      ["DEMO-C", null],
+    ]);
+    expect(JSON.stringify(allRows.data?.rows)).not.toContain("secret");
     const excluded = await edm.candidates("synthetic", { category: "shoes", include_excluded: true, stock: "any" });
     expect(excluded.data?.rows.map((row) => row.sku)).toEqual(["DEMO-C"]);
   });
@@ -205,15 +214,44 @@ describe("EDM scenario queries", () => {
       sku_grouping: { enabled: true, rule: { type: "regex", value: "^(.*CP)\\d+$", parent_source } },
     }));
     await populate(projectPath, paths, {
-      skus: [{ sku: "DEMOCP" }, { sku: "DEMOCP01", image_url: "https://images.example.test/child.jpg" }, { sku: "MISSINGCP01" }],
+      skus: [
+        { sku: "DEMOCP", url: "https://shop.example.test/products/parent?utm_campaign=synthetic" },
+        { sku: "DEMOCP01", image_url: "https://images.example.test/child.jpg", url: "https://shop.example.test/products/child" },
+        { sku: "MISSINGCP01" },
+      ],
       stock: [{ sku: "DEMOCP", stock_status: "out_of_stock" }, { sku: "DEMOCP01", stock_status: "in_stock" }, { sku: "MISSINGCP01", stock_status: "unknown" }],
     });
     const edm = service(projectPath).edm;
     const result = await edm.candidates("synthetic", { parent_only: true, stock: "any" });
     expect(result.data?.rows.map((row) => row.sku)).toEqual(["DEMOCP", parent_source === "auto" ? "MISSINGCP" : "MISSINGCP01"]);
-    expect(result.data?.rows[0]).toMatchObject({ stock_status: "in_stock", image_url: "https://images.example.test/child.jpg" });
+    expect(result.data?.rows[0]).toMatchObject({
+      stock_status: "in_stock", image_url: "https://images.example.test/child.jpg",
+      product_url: "https://shop.example.test/products/parent",
+    });
     const gaps = await edm.mediaGaps("synthetic", { parent_only: true, stock: "any" });
     expect(gaps.data?.rows.map((row) => row.sku)).toEqual([parent_source === "auto" ? "MISSINGCP" : "MISSINGCP01"]);
+  });
+
+  it("uses the known representative SKU page when a family has no public parent URL", async () => {
+    const { projectPath, paths } = await makeProject("legacy", { grouping: true });
+    await populate(projectPath, paths, {
+      skus: [
+        { sku: "DEMO-FAMILY-RED", url: "https://shop.example.test/products/red?utm_source=synthetic" },
+        { sku: "DEMO-FAMILY-BLUE", url: "https://shop.example.test/products/blue" },
+      ],
+      stock: [
+        { sku: "DEMO-FAMILY-RED", stock_status: "in_stock" },
+        { sku: "DEMO-FAMILY-BLUE", stock_status: "out_of_stock" },
+      ],
+    });
+
+    const result = await service(projectPath).edm.candidates("synthetic", { parent_only: true, stock: "any" });
+    expect(result.data?.rows).toHaveLength(1);
+    expect(result.data?.rows[0]).toMatchObject({
+      sku: "DEMO-FAMILY",
+      representative_sku: "DEMO-FAMILY-RED",
+      product_url: "https://shop.example.test/products/red",
+    });
   });
 
   it.each(["legacy", "workspace"] as const)("preserves case-insensitive real-parent grouping in %s EDM reads", async (layout) => {
