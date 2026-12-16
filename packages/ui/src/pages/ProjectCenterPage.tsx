@@ -11,6 +11,7 @@ import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerKeyValueList, DrawerList, DrawerSection, DrawerState, EmptyState, formatDateTime, InfoTooltip, Input, InputWithAction, KpiCard, Notice, PageFrame, PageHeader, useToast } from "../components";
 import { feedConfigurationStatus, projectWarningAction } from "./project-center/feed-action";
 import { WorkspaceImportCheckDialog } from "./project-center/workspace-import-dialog";
+import { WorkspaceUpdateDialog } from "../components/workspace-update-dialog";
 import { workspaceDirectoryTree, workspacePathJoin } from "./new-project/workspace-preview";
 import { getWorkspaceCapabilities } from "./workspace-capabilities";
 
@@ -120,13 +121,15 @@ function RunDetail({ run, onCopyDiagnostic }: { run: ProjectRunLog; onCopyDiagno
 }
 
 function ProjectActionsMenu({
-  project, onRemove, onImportCheck, canRemove, canImportCheck,
+  project, onRemove, onImportCheck, onUpdateDirectory, canRemove, canImportCheck, canUpdateDirectory,
 }: {
   project: ProjectSummary;
   onRemove: (project: ProjectSummary) => void;
   onImportCheck: (project: ProjectSummary) => void;
+  onUpdateDirectory: (project: ProjectSummary) => void;
   canRemove: boolean;
   canImportCheck: boolean;
+  canUpdateDirectory: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
@@ -138,6 +141,7 @@ function ProjectActionsMenu({
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content className="si-popover-content si-project-action-menu" align="end" sideOffset={6}>
         {canImportCheck && <button type="button" className="si-project-menu-action" onClick={() => { setOpen(false); onImportCheck(project); }}>识别并检查工作区</button>}
+        {canUpdateDirectory && <button type="button" className="si-project-menu-action" onClick={() => { setOpen(false); onUpdateDirectory(project); }}>更新项目 Skill</button>}
         {canRemove && <button type="button" className="si-project-menu-action is-danger" onClick={() => { setOpen(false); onRemove(project); }}>移除项目</button>}
         <PopoverPrimitive.Arrow className="si-popover-arrow" />
       </PopoverPrimitive.Content>
@@ -159,13 +163,15 @@ function scheduleVerificationLabel(check: ScheduleVerificationDisplay): string {
 }
 
 function ProjectRow({
-  project, onOpenFolder, onRemove, onImportCheck, canImportCheck, scheduleVerification,
+  project, onOpenFolder, onRemove, onImportCheck, onUpdateDirectory, canImportCheck, canUpdateDirectory, scheduleVerification,
 }: {
   project: ProjectSummary;
   onOpenFolder: (path: string) => void;
   onRemove: (project: ProjectSummary) => void;
   onImportCheck: (project: ProjectSummary) => void;
+  onUpdateDirectory: (project: ProjectSummary) => void;
   canImportCheck: boolean;
+  canUpdateDirectory: boolean;
   scheduleVerification?: ScheduleVerificationDisplay;
 }) {
   const detailQuery = useQuery({ queryKey: projectQueryKeys.detail(project.id), queryFn: () => api.projects.get(project.id) });
@@ -176,6 +182,7 @@ function ProjectRow({
   const showWarning = warning !== null || warningAction === "feed";
   const warningLines = warning?.lines ?? ["尚未配置有效的商品 Feed。"];
   const canImportCheckForProject = canImportCheck && !knownCloudSync;
+  const canUpdateDirectoryForProject = canUpdateDirectory && !knownCloudSync;
   const chips = [
     ["到货", project.today.restock], ["缺货", project.today.oos], ["调价", project.today.price],
     ["上新", project.today.new], ["移除", project.today.removed],
@@ -222,12 +229,14 @@ function ProjectRow({
         </div>
         <div className="si-project-card-actions">
           <Button size="small" icon={<FolderOpen size={14} />} onClick={() => onOpenFolder(project.path)}>打开文件夹</Button>
-          {(typeof api.projects.remove === "function" || canImportCheckForProject) && <ProjectActionsMenu
+          {(typeof api.projects.remove === "function" || canImportCheckForProject || canUpdateDirectoryForProject) && <ProjectActionsMenu
             project={project}
             onRemove={onRemove}
             onImportCheck={onImportCheck}
+            onUpdateDirectory={onUpdateDirectory}
             canRemove={typeof api.projects.remove === "function"}
             canImportCheck={canImportCheckForProject}
+            canUpdateDirectory={canUpdateDirectoryForProject}
           />}
         </div>
       </div>
@@ -563,6 +572,7 @@ export function ProjectCenterPage() {
   const [attentionExpanded, setAttentionExpanded] = useState(false);
   const [projectToRemove, setProjectToRemove] = useState<ProjectSummary | null>(null);
   const [projectForImportCheck, setProjectForImportCheck] = useState<ProjectSummary | null>(null);
+  const [projectForDirectoryUpdate, setProjectForDirectoryUpdate] = useState<ProjectSummary | null>(null);
   const [removingProject, setRemovingProject] = useState(false);
   const [scheduleVerifications, setScheduleVerifications] = useState<Record<string, ScheduleVerificationDisplay>>({});
 
@@ -698,7 +708,9 @@ export function ProjectCenterPage() {
               onOpenFolder={(path) => void openFolder(path)}
               onRemove={(target) => setProjectToRemove(target)}
               onImportCheck={(target) => setProjectForImportCheck(target)}
+              onUpdateDirectory={(target) => setProjectForDirectoryUpdate(target)}
               canImportCheck={workspaceCapabilities.importCheckAvailable}
+              canUpdateDirectory={workspaceCapabilities.updateDirectoryAvailable}
               scheduleVerification={scheduleVerifications[project.id]}
             />)
           )}
@@ -742,6 +754,11 @@ export function ProjectCenterPage() {
         onOpenChange={(open) => { if (!open) setProjectForImportCheck(null); }}
         project={projectForImportCheck}
         available={workspaceCapabilities.importCheckAvailable}
+      />}
+      {workspaceCapabilities.updateDirectoryAvailable && <WorkspaceUpdateDialog
+        open={Boolean(projectForDirectoryUpdate)}
+        onOpenChange={(open) => { if (!open) setProjectForDirectoryUpdate(null); }}
+        projectId={projectForDirectoryUpdate?.id ?? ""}
       />}
       <ConfirmDialog
         open={Boolean(projectToRemove)}

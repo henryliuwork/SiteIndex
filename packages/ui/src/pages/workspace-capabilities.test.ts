@@ -8,6 +8,7 @@ describe("workspace capability gate", () => {
     "workspace.check",
     "workspace.create",
     "workspace.importCheck",
+    "workspace.updateDirectory",
   ];
 
   it("keeps the full workspace flow available in browser mock mode", () => {
@@ -15,6 +16,7 @@ describe("workspace capability gate", () => {
       wizardAvailable: true,
       emptyWorkspaceAvailable: true,
       importCheckAvailable: true,
+      updateDirectoryAvailable: true,
       explainWizardUnavailable: false,
       explainEmptyWorkspaceUnavailable: false,
     });
@@ -25,6 +27,7 @@ describe("workspace capability gate", () => {
       wizardAvailable: false,
       emptyWorkspaceAvailable: false,
       importCheckAvailable: false,
+      updateDirectoryAvailable: false,
       explainWizardUnavailable: true,
       explainEmptyWorkspaceUnavailable: true,
     });
@@ -35,6 +38,7 @@ describe("workspace capability gate", () => {
       wizardAvailable: true,
       emptyWorkspaceAvailable: true,
       importCheckAvailable: true,
+      updateDirectoryAvailable: true,
       explainWizardUnavailable: false,
       explainEmptyWorkspaceUnavailable: false,
     });
@@ -48,6 +52,7 @@ describe("workspace capability gate", () => {
       wizardAvailable: false,
       emptyWorkspaceAvailable: false,
       importCheckAvailable: false,
+      updateDirectoryAvailable: false,
     });
   });
 });

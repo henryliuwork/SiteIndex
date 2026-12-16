@@ -16,3 +16,4 @@ export * from "./summary-line";
 export * from "./table";
 export * from "./table-section";
 export * from "./utils";
+export * from "./workspace-update-dialog";

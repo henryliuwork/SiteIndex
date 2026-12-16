@@ -146,7 +146,7 @@ export function SkillsPage() {
           </Card>}
 
           <Card className="si-skills-targets" label="Skill 安装位置">
-            <header><strong>安装位置 · {detail?.info.name ?? activeName}</strong><InfoTooltip label="Skill 安装位置说明" content="工作区目录为 _site-index/skills/；传统项目为 _agent/skills/。" /></header>
+            <header><strong>安装位置 · {detail?.info.name ?? activeName}</strong><InfoTooltip label="Skill 安装位置说明" content="新建和更新使用项目根目录的 .siteindex-skills/。仍会读取旧安装目录；不会自动迁移、覆盖或改写已有文件。" /></header>
             {targetsQuery.isLoading && <p className="si-skills-inline-state" role="status">正在检查安装位置…</p>}
             {targetsQuery.isError && <ApiErrorNotice className="si-skills-inline-error" label="安装位置加载失败。" error={targetsQuery.error} onRetry={() => void targetsQuery.refetch()} />}
             {targetsQuery.data?.length ? <div className="si-skill-target-list">

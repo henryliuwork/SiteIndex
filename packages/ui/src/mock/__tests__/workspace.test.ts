@@ -92,6 +92,31 @@ describe("workspace mock", () => {
     expect(checkedAgain.issues).toEqual([]);
   });
 
+  it("previews workspace additions, preserves conflicts, and applies only missing paths", async () => {
+    const api = createMockApi();
+    const updateDirectory = api.workspace?.updateDirectory;
+    if (!updateDirectory) throw new Error("workspace update-directory mock is missing");
+
+    const preview = await updateDirectory("demo2");
+    expect(preview.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: ".siteindex-skills/README.md", auto_fixable: true }),
+      expect.objectContaining({ path: ".siteindex-skills/manifest.json", auto_fixable: true }),
+      expect.objectContaining({ path: "_agent/skills/legacy-helper/SKILL.md", auto_fixable: false }),
+    ]));
+    expect(preview.repaired).toEqual([]);
+
+    const applied = await updateDirectory("demo2", { apply: true });
+    expect(applied.repaired).toEqual([".siteindex-skills/README.md", ".siteindex-skills/manifest.json"]);
+    expect(applied.issues).toEqual([expect.objectContaining({ code: "legacy_skill_preserved", auto_fixable: false })]);
+    expect(await updateDirectory("demo2")).toMatchObject({
+      issues: [expect.objectContaining({ code: "legacy_skill_preserved" })],
+      repaired: [],
+    });
+
+    // The legacy import-check contract and its state remain independent.
+    expect((await api.workspace?.importCheck("demo2"))?.issues.length).toBe(3);
+  });
+
   it("keeps invalid workspace metadata as a non-repairable manual issue", async () => {
     const api = createMockApi();
     const result = await api.workspace?.importCheck?.("demo3", { apply: true });
