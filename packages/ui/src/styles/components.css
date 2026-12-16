@@ -141,6 +141,15 @@ tr:hover .si-copyable-cell-button,
 .si-erp-snapshot-heading > span, .si-erp-inline-state { color: var(--color-muted); font-size: var(--fs-caption); }
 .si-erp-inline-state, .si-erp-snapshot-summary { margin: 0; }
 .si-erp-snapshot-summary { color: var(--color-ink-2); font-size: var(--fs-body); }
+.si-analytics-overview { display: grid; min-width: 0; gap: var(--gap-group); }
+.si-analytics-overview-heading, .si-analytics-source-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-inline); }
+.si-analytics-overview-heading h2, .si-analytics-source-heading h3 { margin: 0; color: var(--color-ink); font-size: var(--fs-section-title); font-weight: var(--fw-section-title); line-height: var(--lh-section-title); }
+.si-analytics-source-grid { display: grid; min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap-group); }
+.si-analytics-source-card { display: flex; min-width: 0; flex-direction: column; gap: var(--gap-group); }
+.si-analytics-source-meta, .si-analytics-source-state { margin: 0; color: var(--color-muted); font-size: var(--fs-caption); }
+.si-analytics-source-actions { display: flex; justify-content: flex-end; padding-top: var(--gap-inline); border-top: 1px solid var(--color-line); }
+.si-analytics-page-metrics .si-analytics-source-meta { margin-bottom: var(--gap-group); }
+@media (max-width: 720px) { .si-analytics-source-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 720px) {
   .si-erp-form-grid { grid-template-columns: minmax(0, 1fr); }
   .si-erp-panel-actions { flex-wrap: wrap; }
