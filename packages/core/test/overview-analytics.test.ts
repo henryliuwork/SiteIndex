@@ -37,7 +37,9 @@ describe("overview Agent analytics", () => {
   it.each(["legacy", "workspace"] as const)("reads fresh independent snapshots from the %s layout", async (layout) => {
     const { root, projectPath } = await makeProject(layout);
     const paths = pathsFor(layout);
-    const analyticsDirectory = path.join(projectPath, paths.index, "analytics");
+    const ga4Path = path.join(projectPath, paths.agentGa4Snapshot);
+    const gscPath = path.join(projectPath, paths.agentGscSnapshot);
+    const analyticsDirectory = path.dirname(ga4Path);
     const api = createCoreService({
       resolveProject: (id) => id === "fixture" ? projectPath : path.join(projectPath, "missing"),
       deviceId: "test-device",
@@ -49,7 +51,7 @@ describe("overview Agent analytics", () => {
     expect(firstOverview).toHaveProperty("analytics.gsc.state", "missing");
 
     await mkdir(analyticsDirectory, { recursive: true });
-    await writeFile(path.join(analyticsDirectory, "ga4.json"), JSON.stringify({
+    await writeFile(ga4Path, JSON.stringify({
       version: 1,
       source: "ga4",
       site_url: "https://demo.example.test/",
@@ -59,7 +61,7 @@ describe("overview Agent analytics", () => {
       totals: { sessions: 0, active_users: null, key_events: 1 },
       pages: [],
     }));
-    await writeFile(path.join(analyticsDirectory, "gsc.json"), "invalid fixture bytes");
+    await writeFile(gscPath, "invalid fixture bytes");
 
     const updatedOverview = await api.overview.get("fixture");
 
@@ -68,6 +70,6 @@ describe("overview Agent analytics", () => {
     expect(updatedOverview).toHaveProperty("analytics.ga4.data.pages", []);
     expect(updatedOverview).toHaveProperty("analytics.gsc.state", "invalid");
     expect(updatedOverview).toHaveProperty("analytics.gsc.message", "GSC 快照格式无效。");
-    expect(await readFile(path.join(analyticsDirectory, "ga4.json"), "utf8")).toContain('"sessions":0');
+    expect(await readFile(ga4Path, "utf8")).toContain('"sessions":0');
   });
 });

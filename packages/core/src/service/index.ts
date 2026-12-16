@@ -2820,8 +2820,8 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       const snapshot = await load(projectPath);
       const projectPaths = pathsFor(await resolveProjectLayout(projectPath));
       const analytics = await readAgentAnalyticsSnapshots({
-        ga4Path: path.join(projectPath, projectPaths.index, "analytics", "ga4.json"),
-        gscPath: path.join(projectPath, projectPaths.index, "analytics", "gsc.json"),
+        ga4Path: path.join(projectPath, projectPaths.agentGa4Snapshot),
+        gscPath: path.join(projectPath, projectPaths.agentGscSnapshot),
         projectUrl: snapshot.config.base_url,
       });
       const readme = await readFile(await projectFilePath(projectPath, PATHS.readme), "utf8").catch(() => "");
