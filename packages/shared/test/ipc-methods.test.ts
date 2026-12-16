@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AppSettings, CreateProjectInput, ListQuery, PageSize, SiteIndexApi } from "../src/api";
+import type { AppSettings, CreateProjectInput, ErpConnectInput, ErpSnapshot, ListQuery, PageSize, SiteIndexApi } from "../src/api";
 import type { SiteConfig, SkuTags } from "../src/models";
 import type { SiteIndexErrorCode } from "../src/errors";
 import { API_INVOKE_METHODS, PENDING_HANDLERS } from "../src/ipc-methods";
@@ -11,6 +11,7 @@ describe("shared IPC method contract", () => {
       "inventory.skuTimeline", "seo.indexHistory",
       "agentActivity.list", "agentActivity.append",
       "gsc.status", "gsc.connect", "gsc.disconnect", "gsc.listProperties", "gsc.selectProperty", "gsc.sync",
+      "erp.status", "erp.connect", "erp.sync", "erp.snapshot",
     ]);
   });
 
@@ -32,6 +33,32 @@ describe("shared IPC method contract", () => {
     expect(PENDING_HANDLERS).not.toContain("sku.previewGrouping");
     for (const method of PENDING_HANDLERS) {
       expect((API_INVOKE_METHODS as readonly string[]).includes(method)).toBe(true);
+    }
+  });
+
+  it("adds an optional ERP bridge and pending methods with project-scoped snapshot types", () => {
+    const legacyApi: Pick<SiteIndexApi, "erp"> = {};
+    const input: ErpConnectInput = {
+      endpoint: "https://erp.example.test/api",
+      username: "demo-user",
+      password: "synthetic-secret",
+      brand: "DEMO",
+      shop: "DEMO-STORE",
+      country: "US",
+    };
+    const snapshot: ErpSnapshot = {
+      scope: { brand: "DEMO", shop: "DEMO-STORE", country: "US" },
+      synced_at: "2026-12-16T00:00:00Z",
+      from: "2026-11-16",
+      to: "2026-12-16",
+      rows: [{ sku: "DEMO001", erp_sku: "ERP-DEMO001", sales_30d: 8, stock_status: "Available", match: "matched" }],
+    };
+    expect(legacyApi.erp).toBeUndefined();
+    expect(input.password).toBe("synthetic-secret");
+    expect(snapshot.rows[0]?.match).toBe("matched");
+    for (const method of ["erp.status", "erp.connect", "erp.sync", "erp.snapshot"] as const) {
+      expect(API_INVOKE_METHODS.filter((entry) => entry === method)).toHaveLength(1);
+      expect(PENDING_HANDLERS).toContain(method);
     }
   });
 

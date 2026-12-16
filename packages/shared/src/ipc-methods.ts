@@ -88,6 +88,10 @@ export const API_INVOKE_METHODS = [
   "gsc.listProperties",
   "gsc.selectProperty",
   "gsc.sync",
+  "erp.status",
+  "erp.connect",
+  "erp.sync",
+  "erp.snapshot",
   "design.get",
   "readme.get",
   "readme.saveUserBlocks",
@@ -147,6 +151,10 @@ export const PENDING_HANDLERS: readonly string[] = [
   "gsc.listProperties",
   "gsc.selectProperty",
   "gsc.sync",
+  "erp.status",
+  "erp.connect",
+  "erp.sync",
+  "erp.snapshot",
 ];
 
 export type ApiInvokeMethod = (typeof API_INVOKE_METHODS)[number];
