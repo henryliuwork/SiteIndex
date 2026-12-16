@@ -88,6 +88,25 @@ describe("ERP snapshot Core IO", () => {
     expect(await readFile(file, "utf8")).toBe(previous);
   });
 
+  it("ignores unlinked tab=all rows but rejects a table with mismatched columns", async () => {
+    const { root } = await makeProject("legacy");
+    const withUnlinkedRows = await saveErpSnapshot(root, {
+      ...input,
+      links: [
+        ...input.links,
+        { "渠道子SKU": "WEB-004", "乐薇子SKU": null },
+        { "渠道子SKU": "", "乐薇子SKU": "ERP-UNLINKED" },
+        { "渠道子SKU": null, "乐薇子SKU": null },
+      ],
+    });
+    expect(withUnlinkedRows.rows.find((row) => row.sku === "WEB-004")).toMatchObject({
+      erp_sku: null, sales_30d: null, match: "unmatched",
+    });
+    expect(withUnlinkedRows.rows).toHaveLength(5);
+    await expect(saveErpSnapshot(root, { ...input, links: [{ unrelated: "wrong table" }] }))
+      .rejects.toMatchObject({ code: "CONFIG_INVALID" });
+  });
+
   it("reports a corrupt existing snapshot instead of treating it as missing", async () => {
     const { root, paths } = await makeProject("workspace");
     const file = path.join(root, paths.erpSnapshot);

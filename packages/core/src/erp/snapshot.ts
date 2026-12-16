@@ -67,6 +67,18 @@ function requiredCell(row: Record<string, unknown>, column: string, table: strin
   return value.trim();
 }
 
+function optionalLinkCell(row: Record<string, unknown>, column: string, index: number): string | null {
+  if (!Object.hasOwn(row, column)) {
+    throw erpError("CONFIG_INVALID", `ERP links 表缺少「${column}」列，未更新本地快照。`);
+  }
+  const value = row[column];
+  if (value === null || value === undefined || (typeof value === "string" && !value.trim())) return null;
+  if (!isText(value)) {
+    throw erpError("CONFIG_INVALID", `ERP links 表第 ${index + 1} 行的「${column}」格式无效，未更新本地快照。`);
+  }
+  return value.trim();
+}
+
 function salesValue(value: unknown, index: number): number | null {
   if (value === null || value === undefined || (typeof value === "string" && !value.trim())) return null;
   const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value.trim()) : Number.NaN;
@@ -133,8 +145,9 @@ export async function saveErpSnapshot(projectPath: string, input: SaveErpSnapsho
   const websiteSkusByErpSku = new Map<string, Set<string>>();
 
   for (const [index, row] of tableRows(input.links, "links").entries()) {
-    const websiteSku = requiredCell(row, "渠道子SKU", "links", index);
-    const erpSku = requiredCell(row, "乐薇子SKU", "links", index);
+    const websiteSku = optionalLinkCell(row, "渠道子SKU", index);
+    const erpSku = optionalLinkCell(row, "乐薇子SKU", index);
+    if (!websiteSku || !erpSku) continue;
     if (!websiteSkuSet.has(websiteSku)) continue;
     const candidates = linksByWebsiteSku.get(websiteSku) ?? new Set<string>();
     candidates.add(erpSku);
