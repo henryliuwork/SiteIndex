@@ -467,6 +467,10 @@ describe("createCoreService initial namespaces", () => {
       expect(summary.trend.series).toEqual([{
         category: "bird-feeders",
         rates: expectedDates.map((date) => (businessDates.indexOf(date) % 2 === 0 ? 1 : 0.5)),
+        counts: expectedDates.map((date) => ({
+          in_stock: businessDates.indexOf(date) % 2 === 0 ? 2 : 1,
+          total: 2,
+        })),
       }]);
     }
 
@@ -497,8 +501,8 @@ describe("createCoreService initial namespaces", () => {
     expect(summary.trend).toEqual({
       dates: ["2026-10-19", "2026-10-20"],
       series: [
-        { category: "alpha", rates: [0.5, null] },
-        { category: "beta", rates: [null, 0] },
+        { category: "alpha", rates: [0.5, null], counts: [{ in_stock: 1, total: 2 }, null] },
+        { category: "beta", rates: [null, null], counts: [null, { in_stock: 0, total: 0 }] },
       ],
     });
   });
