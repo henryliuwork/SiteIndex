@@ -5,7 +5,7 @@ import { Link, useLocation, useParams, useSearchParams } from "react-router-dom"
 import type { CategoriesConfig, ConfigSaveOptions, FeedInspectResult, SiteConfig, SiteConfigPatch, SkuGroupingPreview, SkuGroupingRule, WatchedCategory } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectDataQueries, invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, Notice, InfoTooltip, PageFrame, ProjectHeader, ProjectTabPanel, WorkspaceUpdateDialog, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, Notice, InfoTooltip, PageFrame, ProjectHeader, ProjectTabPanel, WorkspaceUpdateDialog, ErpConnectionPanel, useToast } from "../components";
 import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-settings-config/sku-grouping-preview";
 import { recommendedSkuGroupingPattern, simpleSkuGroupingKindOptions, simpleSkuGroupingRuleForSetting, simpleSkuGroupingSettingForRule, simpleSkuGroupingValueError, simpleSkuParentSourceOptions, skuGroupingExample, skuGroupingPresetForRule, skuGroupingPresetOptions, skuGroupingRuleForPreset, trailingNumberPattern, type SimpleSkuGroupingKind, type SimpleSkuGroupingSetting, type SkuGroupingPreset } from "./project-settings-config/sku-grouping-presets";
 import { configGroupForSection, configSectionGroups, configSectionsForGroup, isConfigSectionId, scrollToConfigSection, type ConfigGroupId, type ConfigSectionId } from "./project-settings-config/section-navigation";
@@ -591,7 +591,7 @@ export function ProjectSettingsConfigPage() {
         <ConfigCard id="integrations" title="集成与预留数据源"><div className="si-config-grid si-config-grid-2">
           <TextField label="LinkFlow MCP 服务" value={draft.integrations?.linkflow?.mcp_server ?? ""} onChange={(value) => patch("integrations", { ...draft.integrations, linkflow: { ...draft.integrations?.linkflow, mcp_server: value } })} mono />
           <TextField label="录入工具" value={draft.integrations?.linkflow?.create_tool ?? ""} onChange={(value) => patch("integrations", { ...draft.integrations, linkflow: { ...draft.integrations?.linkflow, create_tool: value } })} mono />
-        </div><GscSettingsCard /><div className="si-config-reserved-grid">{[
+        </div><ErpConnectionPanel projectId={id} /><GscSettingsCard /><div className="si-config-reserved-grid">{[
           ["销量数据", "Magento API / WordPress REST / MCP → index/sales/"], ["Mailchimp 报告", "收件、打开、点击、收入 → edm_campaigns"],
         ].map(([title, detail]) => <div className="si-config-reserved" key={title}><strong>{title}</strong><span>{detail}</span><Chip tone="neutral">预留 · 未连接</Chip></div>)}</div></ConfigCard>
         </section>}

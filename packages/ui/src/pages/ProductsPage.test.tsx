@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { EXIT, type InventorySummary, type JobResult, type ListQuery, type ProductFilters, type ProductFull, type ProductView, type SkuStockFilters, type SkuStockView } from "@siteindex/shared";
+import { EXIT, type ErpSnapshot, type InventorySummary, type JobResult, type ListQuery, type ProductFilters, type ProductFull, type ProductView, type SkuStockFilters, type SkuStockView } from "@siteindex/shared";
 import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
 import { ToastProvider } from "../components";
@@ -144,11 +144,22 @@ async function renderProductsPage(options: {
   initialPath?: string;
   productManagement?: InventorySummary["product_management"];
   metricRows?: Partial<Record<NonNullable<SkuStockFilters["summary_metric"]>, SkuStockView[]>>;
+  erpSnapshot?: ErpSnapshot;
+  erpStatusScope?: ErpSnapshot["scope"];
 } = {}) {
   const products = options.products ?? [parent, child];
   const parentStocks = options.parentStocks ?? [parentStock];
   const stockRows = options.stockRows ?? [parentStock, ...childStocks];
   const mockApi = createMockApi();
+  if (options.erpSnapshot) {
+    const snapshot = options.erpSnapshot;
+    mockApi.erp = {
+      status: vi.fn(async () => ({ connected: true, scope: options.erpStatusScope ?? snapshot.scope })),
+      connect: vi.fn(async () => ({ connected: true, scope: snapshot.scope })),
+      sync: vi.fn(async () => snapshot),
+      snapshot: vi.fn(async () => snapshot),
+    };
+  }
   const project = await mockApi.projects.get("demo");
   const originalSummary = mockApi.inventory.summary;
   mockApi.inventory.summary = vi.fn(async (id, range) => ({ ...await originalSummary(id, range), product_management: options.productManagement }));
@@ -851,6 +862,74 @@ describe("合并后的产品管理表", () => {
     expect(screen.getByRole("menuitem", { name: "导出 CSV" })).toBeTruthy();
     expect(await screen.findByRole("menuitem", { name: "查看今日日报" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "标签管理" })).toBeTruthy();
+  });
+
+  it("只有当前 ERP 范围有快照时才显示入口，并展示正式快照摘要", async () => {
+    await renderProductsPage();
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
+    expect(screen.queryByRole("menuitem", { name: "ERP 销量与库存" })).toBeNull();
+    resetTestApiOverrides();
+    cleanup();
+
+    const snapshot: ErpSnapshot = {
+      scope: { brand: "DEMO", shop: "DEMO-STORE", country: "US" },
+      synced_at: "2026-12-16T04:00:00.000Z",
+      from: "2026-11-16",
+      to: "2026-12-16",
+      rows: [
+        { sku: "DEMO001A", erp_sku: "ERP-DEMO001", sales_30d: 0, stock_status: "Available", match: "matched" },
+        { sku: "DEMO002A", erp_sku: null, sales_30d: null, stock_status: null, match: "unmatched" },
+      ],
+    };
+    const mismatchApi = await renderProductsPage({ erpSnapshot: snapshot, erpStatusScope: { ...snapshot.scope, shop: "OTHER-STORE" } });
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
+    expect(screen.queryByRole("menuitem", { name: "ERP 销量与库存" })).toBeNull();
+    expect(mismatchApi.erp?.snapshot).toHaveBeenCalledWith("demo");
+    cleanup();
+    resetTestApiOverrides();
+
+    const mockApi = await renderProductsPage({ erpSnapshot: snapshot });
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "ERP 销量与库存" }));
+    const drawer = await screen.findByRole("dialog", { name: "ERP 销量与库存" });
+    expect(within(drawer).getByText(/2026-11-16 至 2026-12-16/)).toBeTruthy();
+    expect(within(drawer).getByText(/DEMO \/ DEMO-STORE \/ US/)).toBeTruthy();
+    expect(mockApi.erp?.snapshot).toHaveBeenCalledWith("demo");
+  });
+
+  it("ERP 抽屉先排序再分页，第二页显示下一段合成结果", async () => {
+    const snapshot: ErpSnapshot = {
+      scope: { brand: "DEMO", shop: "DEMO-STORE", country: "US" },
+      synced_at: "2026-12-16T04:00:00.000Z",
+      from: "2026-11-16",
+      to: "2026-12-16",
+      rows: Array.from({ length: 55 }, (_, index) => ({
+        sku: `DEMO-WEB-${String(index).padStart(3, "0")}`,
+        erp_sku: `DEMO-ERP-${String(index).padStart(3, "0")}`,
+        sales_30d: index,
+        stock_status: "Available",
+        match: "matched" as const,
+      })),
+    };
+    await renderProductsPage({ erpSnapshot: snapshot });
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "ERP 销量与库存" }));
+    const drawer = await screen.findByRole("dialog", { name: "ERP 销量与库存" });
+    const table = await within(drawer).findByRole("table");
+    expect(within(table).getByText("DEMO-WEB-000")).toBeTruthy();
+    expect(within(table).queryByText("DEMO-WEB-050")).toBeNull();
+    const salesSort = within(table).getByRole("button", { name: "30 天销量" });
+    fireEvent.click(salesSort);
+    fireEvent.click(salesSort);
+    await waitFor(() => {
+      expect(within(table).getByText("DEMO-WEB-054")).toBeTruthy();
+      expect(within(table).queryByText("DEMO-WEB-000")).toBeNull();
+    });
+    fireEvent.click(within(drawer).getByRole("button", { name: "下一页" }));
+    await waitFor(() => {
+      expect(within(table).getByText("DEMO-WEB-004")).toBeTruthy();
+      expect(within(table).queryByText("DEMO-WEB-054")).toBeNull();
+    });
   });
 
   it("分组未启用时只显示一份提示，规则预览仍有单独入口", async () => {
