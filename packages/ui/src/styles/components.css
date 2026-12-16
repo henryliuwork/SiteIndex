@@ -125,7 +125,7 @@ tr:hover .si-copyable-cell-button,
 .si-dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 .si-workspace-update-dialog { display: flex; width: min(640px, calc(100vw - 32px)); max-height: min(78vh, 720px); flex-direction: column; gap: var(--space-3); }
 .si-workspace-update-dialog .si-dialog-description { margin-bottom: 0; }
-.si-workspace-update-content { min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); overflow-y: auto; padding: var(--space-1) 2px; }
+.si-workspace-update-content { min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); overflow-y: auto; padding: var(--space-1); }
 .si-workspace-update-loading, .si-workspace-update-hint { margin: 0; color: var(--color-muted); font-size: var(--fs-body); }
 .si-workspace-update-group { padding: var(--space-3); border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-surface); }
 .si-workspace-update-group h3 { margin: 0 0 var(--space-2); color: var(--color-ink); font-size: var(--fs-body); font-weight: var(--fw-section-title); }

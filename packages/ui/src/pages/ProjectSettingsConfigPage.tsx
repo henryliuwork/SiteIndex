@@ -5,7 +5,7 @@ import { Link, useLocation, useParams, useSearchParams } from "react-router-dom"
 import type { CategoriesConfig, ConfigSaveOptions, FeedInspectResult, SiteConfig, SiteConfigPatch, SkuGroupingPreview, SkuGroupingRule, WatchedCategory } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectDataQueries, invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, Notice, InfoTooltip, PageFrame, ProjectHeader, ProjectTabPanel, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, Notice, InfoTooltip, PageFrame, ProjectHeader, ProjectTabPanel, WorkspaceUpdateDialog, useToast } from "../components";
 import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-settings-config/sku-grouping-preview";
 import { recommendedSkuGroupingPattern, simpleSkuGroupingKindOptions, simpleSkuGroupingRuleForSetting, simpleSkuGroupingSettingForRule, simpleSkuGroupingValueError, simpleSkuParentSourceOptions, skuGroupingExample, skuGroupingPresetForRule, skuGroupingPresetOptions, skuGroupingRuleForPreset, trailingNumberPattern, type SimpleSkuGroupingKind, type SimpleSkuGroupingSetting, type SkuGroupingPreset } from "./project-settings-config/sku-grouping-presets";
 import { configGroupForSection, configSectionGroups, configSectionsForGroup, isConfigSectionId, scrollToConfigSection, type ConfigGroupId, type ConfigSectionId } from "./project-settings-config/section-navigation";
@@ -165,6 +165,7 @@ export function ProjectSettingsConfigPage() {
   const initializedProjectId = useRef<string | null>(null);
   const [saveError, setSaveError] = useState<unknown>(null);
   const [categoryDirty, setCategoryDirty] = useState(false);
+  const [workspaceUpdateOpen, setWorkspaceUpdateOpen] = useState(false);
   const categoryEditor = useRef<SettingsEditor | null>(null);
   const loadedConfig = useRef<SiteConfig | null>(null);
   const loadedRevision = useRef<string | null>(null);
@@ -406,10 +407,11 @@ export function ProjectSettingsConfigPage() {
   const project = projectQuery.data.summary;
 
   return <DialogPrimitive.Root open={jsonOpen} onOpenChange={(open) => { if (open) openJson(); else setJsonOpen(false); }}>
-  <PageFrame kind="project" scroll="content" header={<ProjectHeader project={project} activeTab="settings" hasTabPanel actions={<><DialogPrimitive.Trigger asChild><Button type="button">以 JSON 编辑</Button></DialogPrimitive.Trigger><Button variant="primary" disabled={saving || Boolean(simpleSkuGroupingError)} onClick={() => void save()}>{saving ? "保存中…" : "保存配置"}</Button></>} />}>
+  <PageFrame kind="project" scroll="content" header={<ProjectHeader project={project} activeTab="settings" hasTabPanel actions={<><DialogPrimitive.Trigger asChild><Button type="button">以 JSON 编辑</Button></DialogPrimitive.Trigger><Button variant="primary" disabled={saving || Boolean(simpleSkuGroupingError)} onClick={() => void save()}>{saving ? "保存中…" : "保存配置"}</Button></>} overflow={[{ label: "检查并更新项目目录", onSelect: () => setWorkspaceUpdateOpen(true) }]} />}>
   <div className="si-page si-project-config-page">
     <ProjectTabPanel projectId={project.id} tab="settings">
     {navigation.dialog}
+    <WorkspaceUpdateDialog projectId={id} open={workspaceUpdateOpen} onOpenChange={setWorkspaceUpdateOpen} />
     {saveError != null && <Notice tone="warn" title="配置保存失败，草稿已保留" action={<><Button onClick={() => void reloadConfig()}>载入最新配置</Button><Button onClick={() => void save()}>重试</Button></>}>{apiErrorMessage(saveError, "配置可能已被外部修改，请载入最新配置后重新编辑，或重试保存。")}</Notice>}
     <div className="si-config-layout">
       <nav className="si-config-outline" aria-label="项目设置分组">
