@@ -7,6 +7,7 @@ import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
 import { SeoPage } from "./SeoPage";
 import { ToastProvider } from "../components/overlays";
+import { analyticsForPage } from "./analytics/fixtures";
 
 vi.mock("../components/table", () => ({
   TableToolbar: ({ left, right, className }: { left?: React.ReactNode; right?: React.ReactNode; className?: string }) => (
@@ -596,15 +597,20 @@ describe("SeoPage 内容更新简报", () => {
     const blogPages = await mockApi.seo.listPages("demo", { page: 1, pageSize: 0, filters: { page_type: "blog" } });
     const blogPage = blogPages.rows[0]!;
     mockApi.seo.listPages = vi.fn(async () => ({ rows: [blogPage], total: 1 }));
+    const overview = await mockApi.overview.get("demo");
+    mockApi.overview.get = vi.fn(async () => ({ ...overview, analytics: analyticsForPage(blogPage.url) }));
     const copyText = vi.spyOn(mockApi.shell, "copyText");
 
     await renderSeoPage(mockApi, "/p/demo/seo?view=pages");
     const row = await screen.findByRole("row");
     fireEvent.click(row);
     const button = await screen.findByRole("button", { name: "复制内容更新简报" });
+    expect(await screen.findByText("Search Console 页面数据")).toBeTruthy();
+    await waitFor(() => expect((button as unknown as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(button);
 
     await waitFor(() => expect(copyText).toHaveBeenCalledWith(expect.stringContaining(`页面 URL：${blogPage.url}`)));
-    expect(copyText.mock.calls[0]?.[0]).toContain("_site-index/gsc/history.json");
+    expect(copyText.mock.calls[0]?.[0]).toContain("点击 5；展现 82；点击率 6.1%；平均排名 7.6");
+    expect(copyText.mock.calls[0]?.[0]).not.toContain("当前 UI 接口没有");
   });
 });

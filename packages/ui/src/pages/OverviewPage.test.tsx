@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { EXIT, type AttentionItem, type JobResult } from "@siteindex/shared";
@@ -10,6 +10,7 @@ import { OverviewPage } from "./OverviewPage";
 import { ToastProvider } from "../components";
 import { recentBlogCount } from "./overview/secondary-modules";
 import type { BlogPost } from "@siteindex/shared";
+import { analyticsForPage } from "./analytics/fixtures";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class {
@@ -45,6 +46,24 @@ async function renderOverview(mockApi: ReturnType<typeof createMockApi>) {
 }
 
 describe("OverviewPage 布局和操作", () => {
+  it("显示本地 GA4/GSC 快照并可刷新、复制来源专属 Agent 指令", async () => {
+    const mockApi = createMockApi();
+    const overview = await mockApi.overview.get("demo");
+    mockApi.overview.get = vi.fn(async () => ({ ...overview, analytics: analyticsForPage("https://demo-store.example.test/blog/synthetic-guide") }));
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+    await renderOverview(mockApi);
+
+    const panel = await screen.findByRole("region", { name: "本地分析快照" });
+    fireEvent.click(within(panel).getByRole("button", { name: "复制 GA4 Agent 更新指令" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(expect.stringContaining("项目 ID：demo")));
+    expect(copyText.mock.calls[0]?.[0]).toContain("2026-11-01 至 2026-11-28");
+    expect(copyText.mock.calls[0]?.[0]).toContain("DATA_ROOT/analytics/ga4.json");
+    expect(copyText.mock.calls[0]?.[0]).not.toContain("DATA_ROOT/analytics/gsc.json");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "刷新" }));
+    await waitFor(() => expect(mockApi.overview.get).toHaveBeenCalledTimes(2));
+  });
+
   it("系统提醒中的 SEO 入口直接打开 SEO 主表，不携带旧待办 Tab", async () => {
     await renderOverview(createMockApi());
     const link = await screen.findByRole("link", { name: /^SEO 待办/ });
@@ -239,7 +258,7 @@ describe("OverviewPage 布局和操作", () => {
 
     const content = document.querySelector(".si-overview-content");
     expect([...content!.children].map((element) => element.classList[0] || element.tagName.toLowerCase())).toEqual([
-      "si-summary-line", "si-overview-modules", "si-overview-readme",
+      "si-summary-line", "si-analytics-overview", "si-overview-modules", "si-overview-readme",
     ]);
     expect(screen.queryByRole("heading", { name: "需要关注" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "变更记录" })).toBeNull();
