@@ -7,6 +7,7 @@
 - **数据只读边界**：数据根目录由 `siteindex-data` 按布局解析为 `DATA_ROOT`；数据文件均由 SiteIndex 抓取与维护，Agent 仅可读取，禁止直接覆盖或手动编辑。
 - **各板块核心数据入口**：
   - 产品与库存：`views/products.jsonl`、`views/sku_stock.jsonl`、`inventory/latest.jsonl`、`inventory/events/`
+  - ERP（可选）：只读 `DATA_ROOT/erp/snapshot.json`，按 siteindex-data 核对经营范围、时间和 SKU 关系。
   - SEO 与收录：`seo/pages.jsonl`、`seo/issues.jsonl`、`seo/links.jsonl`、`seo/index_history.jsonl`
   - 博客管理：`content/blog_index.jsonl`、`content/keywords.jsonl`
   - EDM 与首图：`ledgers/sku_media.csv`、`ledgers/sku_tags.csv`、`ledgers/edm_campaigns.jsonl`
