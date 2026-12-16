@@ -86,6 +86,33 @@ async function renderSettings(initialEntry: string, omitGsc = false, initialGscP
 }
 
 describe("项目设置单页区块", () => {
+  it("目录检查弹窗不切换设置区并保留未保存配置草稿", async () => {
+    const { mockApi, updateConfig } = await renderSettings("/p/demo/settings/config?section=crawl");
+    const updateDirectory = vi.spyOn(mockApi.workspace!, "updateDirectory");
+    const importCheck = vi.spyOn(mockApi.workspace!, "importCheck");
+    const sitemap = await screen.findByRole("textbox", { name: "站点地图（每行一个地址）" }) as HTMLTextAreaElement;
+    const draftValue = "https://demo.example.test/sitemap-main.xml\n\nhttps://demo.example.test/sitemap-review.xml\n";
+    fireEvent.change(sitemap, { target: { value: draftValue } });
+
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "检查并更新项目目录" }));
+    await screen.findByRole("dialog", { name: "更新项目工作区" });
+    await waitFor(() => expect(updateDirectory).toHaveBeenCalledWith("demo", undefined));
+    expect(importCheck).not.toHaveBeenCalled();
+    expect(screen.getByTestId("location").textContent).toBe("/p/demo/settings/config?section=crawl");
+    await screen.findByRole("button", { name: "重新检查" });
+    fireEvent.click(await screen.findByRole("button", { name: "关闭" }));
+
+    const restoredSitemap = await screen.findByRole("textbox", { name: "站点地图（每行一个地址）" }) as HTMLTextAreaElement;
+    expect(restoredSitemap.value).toBe(draftValue);
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() => expect(updateConfig).toHaveBeenCalledOnce());
+    expect(updateConfig.mock.calls[0]?.[1]?.sitemaps).toEqual([
+      "https://demo.example.test/sitemap-main.xml",
+      "https://demo.example.test/sitemap-review.xml",
+    ]);
+  }, 20_000);
+
   it("切组先确认，继续编辑保留原始文本，保存并离开解析仍聚焦的草稿", async () => {
     const { updateConfig } = await renderSettings("/p/demo2/settings/config?section=crawl");
     const sitemap = await screen.findByRole("textbox", { name: "站点地图（每行一个地址）" }) as HTMLTextAreaElement;
