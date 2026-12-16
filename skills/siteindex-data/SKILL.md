@@ -5,48 +5,65 @@ description: SiteIndex 项目数据目录、字段、查询命令与台账写入
 reads:
   - README.md
   - AGENTS.md
-  - index/context-brief.md
-  - index/site.json
-  - index/site/tech.json
-  - index/
+  - DATA_ROOT/context-brief.md
+  - DATA_ROOT/site.json
+  - DATA_ROOT/site/tech.json
+  - DATA_ROOT/
 writes:
-  - index/content/keywords.jsonl
-  - index/ledgers/sku_media.csv
-  - index/ledgers/sku_tags.csv
-  - index/ledgers/edm_campaigns.jsonl
-  - index/ledgers/outreach.jsonl
+  - DATA_ROOT/content/keywords.jsonl
+  - DATA_ROOT/ledgers/sku_media.csv
+  - DATA_ROOT/ledgers/sku_tags.csv
+  - DATA_ROOT/ledgers/edm_campaigns.jsonl
+  - DATA_ROOT/ledgers/outreach.jsonl
 ---
 
 # SiteIndex 数据使用规范
 
 ## 5 分钟全局认知接入流（任何 Agent 必读）
 
-1. **第一步**：阅读项目根目录 `README.md`（及 workspace 布局下的 `AGENTS.md`），了解项目概况、当前重点、工作规则与目录地图。
-2. **第二步**：阅读 `<index>/context-brief.md`（legacy 为 `index/context-brief.md`，workspace 为 `_site-index/context-brief.md`）。该简报在 1 个文件中汇总了：
+1. **第一步**：阅读项目根目录 `README.md`、`AGENTS.md`，了解项目概况、当前重点、工作规则与目录地图。
+2. **第二步**：确定 `DATA_ROOT`：workspace 项目读取 `_site-index/workspace.json` 的 `layout`，取值为 `workspace` 时使用 `_site-index/`；legacy 项目使用 `index/`。如果 manifest 缺失或结构无效，不猜路径，停止依赖数据的写入并说明缺项。表路径使用 `DATA_ROOT/<DATA_SPEC 相对路径>`；工作区产物只按 manifest 的 `paths.<logical-key>` 解析。不得从目录名、旧项目习惯或相似项目推断路径。
+3. **第三步**：阅读 `DATA_ROOT/context-brief.md`。该简报在 1 个文件中汇总了：
    - 品牌定位、受众、调性、核心 USP 与 SEO 核心关键词
    - 全站免邮门槛、配送/退换货/保修政策、官方客服与社媒主页、关键政策页 URL（标注 `[配置]` 或 `[提取自 URL]`）
    - 工作区 `01-brand` ~ `07-reports` 及 `_outputs` 下**已沉淀的文档、邮件模板、下载报表与待审产物只读清单**
    - 全站分类目录、价格带、导语摘要与代表商品 handle
    - 主推在售商品速查（含核心卖点 `highlights` 与规格参数 `specs`）、近期 EDM 活动冷却期及当前高优待办
-3. **第三步**：根据具体任务按需读取下方对应数据表或调用 `siteindex query` / MCP 工具。只把台账写入 `<index>`；自动生成的数据由 SiteIndex 维护。
+4. **第四步**：根据具体任务按需读取下方对应数据表或调用 `siteindex query` / MCP 工具。只把台账写入 `DATA_ROOT` 中允许写入的文件；自动生成的数据由 SiteIndex 维护。
+
+## 任务路由
+
+| 任务 | 使用 Skill |
+|---|---|
+| 查数据格式、查询或更新允许的台账 | `siteindex-data` |
+| 库存报告与变化分析 | `stock-report` |
+| 博客 SEO 更新草稿与关键词映射 | `blog-writer` |
+| 页面视觉、专题页或设计稿 | `page-design` |
+| 外链候选去重 | `link-prospect` |
+| 商品标签与 EDM 优先级 | `sku-media-enrich` |
+| 用户指定图片 URL 与 SKU 首图 | `siteindex-edm-manual-image` |
+| EDM 计划、模板草稿、授权后的平台操作 | `siteindex-edm-plan`、`siteindex-edm-build`、`siteindex-edm-mc-send` |
+| README 用户维护区块 | `project-readme` |
+
+Skill 查找顺序：优先读取 `workspace.paths.skills.dir`（模板默认 `.siteindex-skills/<name>/SKILL.md`）；旧项目可只读兼容 `_agent/skills/<name>/SKILL.md` 或 `_site-index/skills/<name>/SKILL.md`。不得自动迁移、复制或同时创建第二套目录。目标文件已存在时先比较差异；冲突则停止并报告项目相对路径及建议，用户指定的待审目录优先。
 
 ## 数据目录
 
 - README.md / AGENTS.md：项目概况、Agent 工作规则、用户维护区块与 SiteIndex 自动区块。
-- index/context-brief.md：面向 AI Agent 的 5 分钟全局认知简报（含工作区现有文件只读索引）。
-- index/site.json：站点、品牌、政策覆盖（`policies`）、抓取、分类、SEO、EDM 与计划配置；没有表主键。
-- index/.runner.json、index/.lock：执行设备和运行锁，由 SiteIndex 维护。
-- index/site/：robots.txt、sitemaps.json、tech.json（全站免邮/退换/保修政策、关键页面 URL、联系方式与社媒链接）。
-- index/catalog/：sku 主表、产品详情、分类。
-- index/inventory/：当前库存、库存事件、每日分类汇总。
-- index/seo/：页面、问题、内链。
-- index/content/：博客索引和关键词映射台账。
-- index/ledgers/：手动首图、产品标签、EDM campaign、外链去重台账。
-- index/design/：tokens.json、brand.md、screenshots/。
-- index/views/：按 SKU 或产品聚合的只读视图。
-- index/reports/：daily 与 weekly 报告。
-- index/archive/、index/logs/：归档、运行记录、校验报告和 Job 日志。
-- index/ 以外的项目文件和目录由用户管理：只在 README「工作规则与偏好」约定或用户当次指定的位置创建或修改文件；不要主动扫描、移动、改名或删除其他文件。
+- DATA_ROOT/context-brief.md：面向 AI Agent 的 5 分钟全局认知简报（含工作区现有文件只读索引）。
+- DATA_ROOT/site.json：站点、品牌、政策覆盖（`policies`）、抓取、分类、SEO、EDM 与计划配置；没有表主键。
+- DATA_ROOT/.runner.json、DATA_ROOT/.lock：执行设备和运行锁，由 SiteIndex 维护。
+- DATA_ROOT/site/：robots.txt、sitemaps.json、tech.json（全站免邮/退换/保修政策、关键页面 URL、联系方式与社媒链接）。
+- DATA_ROOT/catalog/：sku 主表、产品详情、分类。
+- DATA_ROOT/inventory/：当前库存、库存事件、每日分类汇总。
+- DATA_ROOT/seo/：页面、问题、内链。
+- DATA_ROOT/content/：博客索引和关键词映射台账。
+- DATA_ROOT/ledgers/：手动首图、产品标签、EDM campaign、外链去重台账。
+- DATA_ROOT/design/：tokens.json、brand.md、screenshots/。
+- DATA_ROOT/views/：按 SKU 或产品聚合的只读视图。
+- DATA_ROOT/reports/：daily 与 weekly 报告。
+- DATA_ROOT/archive/、DATA_ROOT/logs/：归档、运行记录、校验报告和 Job 日志。
+- DATA_ROOT/ 以外的项目文件和目录由用户管理：只在 README「工作规则与偏好」约定或用户当次指定的位置创建或修改文件；不要主动扫描、移动、改名或删除其他文件。
 
 ## 表、主键与关键字段
 
@@ -54,33 +71,46 @@ writes:
 
 | 路径 | 主键 | 关键字段 |
 |---|---|---|
-| index/catalog/skus.jsonl | sku | product_id、parent_sku、handle、title、variant_title、url、category、categories、category_source、product_type_raw、description、highlights、attributes（color/size/material/pattern/shipping_weight 等）、custom_labels、price、currency、image_url、status、first_seen、last_seen、updated_at |
-| index/catalog/product_details.jsonl | handle | short_description（真实产品短描述 ≤300 字）、highlights（核心卖点 ≤8 条）、specs（结构化规格表 ≤20 项）、faqs（页面问答 ≤10 条）、warranty_note、rating、review_count、breadcrumbs、gallery、related_handles、badges、shipping_note、last_crawled |
-| index/catalog/categories.json | slug | name、url、parent、source、title、meta_description、intro_excerpt（分类导语摘要 ≤240 字）、price_min、price_max、top_handles（代表商品 ≤5 个）、product_count、sku_count、in_stock_count、intro_text_words、last_seen |
-| index/inventory/latest.jsonl | sku | stock_status、qty、since、checked_at |
-| index/inventory/events/YYYY-MM.jsonl | date + sku + type | from、to、category、title；type 为 stock_change、price_change、new_sku、removed_sku、restored_sku 或 feed_anomaly |
-| index/inventory/daily_summary.csv | date + category | total、in_stock、out_of_stock、preorder、unknown |
-| index/seo/pages.jsonl | url | page_type、status_code、title、meta_description、canonical、indexable、in_sitemap、google_indexed、schema_types、links_internal_in、last_crawled |
-| index/seo/issues.jsonl | url + rule | severity、detail、status、first_seen、last_seen |
-| index/seo/links.jsonl | from + to + anchor | to_type、nofollow |
-| index/content/blog_index.jsonl | url | slug、title、published_at、category、tags、meta_description、excerpt（正文首段摘要 ≤240 字）、word_count、outline、has_faq、faq_questions（FAQ 问题列表 ≤10 条）、primary_keyword、links_internal、links_products、links_in、linked_out_of_stock |
-| index/content/keywords.jsonl | keyword（小写） | target_url、role、intent、cluster、status、priority、source、note、updated_at；搜索量、难度、排名字段为预留 |
-| index/ledgers/sku_media.csv | sku + image_role | image_url、alt_text、source、width、height、updated_at、media_id、source_hash、image_source_preference |
-| index/ledgers/sku_tags.csv | sku | tags、priority、exclude_edm、email_blurb、season、note、updated_at、discount_tier |
-| index/ledgers/edm_campaigns.jsonl | campaign_id | date、theme、status、subject、preheader、handles、promo_code、send_date、mailchimp_campaign_id |
-| index/ledgers/outreach.jsonl | domain（小写） | added_at、status、linkflow_id、topic、note、target_url、live_link |
-| index/views/products.jsonl | handle | product_id、title、url、category、price_min、price_max、currency、image_url、image_source、variant_count、skus、stock_status、tags、priority、exclude_edm、email_blurb、short_description、highlights、specs、attributes_summary、custom_labels、rating、review_count、first_seen、status |
-| index/views/sku_stock.jsonl | sku | title、variant_title、category、price、stock_status、since、days_in_status、online_rate_7d、online_rate_30d、history_30d、last_change_at |
-| index/logs/runs.jsonl | run_id | job、trigger、device_name、started_at、finished_at、status、counts、errors |
-| index/logs/validation.json | 不适用（报告） | checked_at、trigger、summary、files[].path、kind、status、rule、message、line、repair |
-| index/design/tokens.json、index/design/brand.md | 不适用 | colors、typography、spacing、radius、buttons、email_safe 及面向 Agent 的视觉与 EDM 邮件安全内联样式规范手册 |
-| index/site/sitemaps.json、index/site/tech.json | 不适用 | sitemap 与全站技术/政策档案（`key_pages`、`policies` 免邮/退换/保修、`contact` 客服邮箱电话、`social_links`、`trust_badges`） |
+| DATA_ROOT/catalog/skus.jsonl | sku | product_id、parent_sku、handle、title、variant_title、url、category、categories、category_source、product_type_raw、description、highlights、attributes（color/size/material/pattern/shipping_weight 等）、custom_labels、price、currency、image_url、status、first_seen、last_seen、updated_at |
+| DATA_ROOT/catalog/product_details.jsonl | handle | short_description（真实产品短描述 ≤300 字）、highlights（核心卖点 ≤8 条）、specs（结构化规格表 ≤20 项）、faqs（页面问答 ≤10 条）、warranty_note、rating、review_count、breadcrumbs、gallery、related_handles、badges、shipping_note、last_crawled |
+| DATA_ROOT/catalog/categories.json | slug | name、url、parent、source、title、meta_description、intro_excerpt（分类导语摘要 ≤240 字）、price_min、price_max、top_handles（代表商品 ≤5 个）、product_count、sku_count、in_stock_count、intro_text_words、last_seen |
+| DATA_ROOT/inventory/latest.jsonl | sku | stock_status、qty、since、checked_at |
+| DATA_ROOT/inventory/events/YYYY-MM.jsonl | date + sku + type | from、to、category、title；type 为 stock_change、price_change、new_sku、removed_sku、restored_sku 或 feed_anomaly |
+| DATA_ROOT/inventory/daily_summary.csv | date + category | total、in_stock、out_of_stock、preorder、unknown |
+| DATA_ROOT/seo/pages.jsonl | url | page_type、status_code、title、meta_description、canonical、indexable、in_sitemap、google_indexed、schema_types、links_internal_in、last_crawled |
+| DATA_ROOT/seo/issues.jsonl | url + rule | severity、detail、status、first_seen、last_seen |
+| DATA_ROOT/seo/links.jsonl | from + to + anchor | to_type、nofollow |
+| DATA_ROOT/content/blog_index.jsonl | url | slug、title、published_at、category、tags、meta_description、excerpt（正文首段摘要 ≤240 字）、word_count、outline、has_faq、faq_questions（FAQ 问题列表 ≤10 条）、primary_keyword、links_internal、links_products、links_in、linked_out_of_stock |
+| DATA_ROOT/content/keywords.jsonl | keyword（小写） | target_url、role、intent、cluster、status、priority、source、note、updated_at；搜索量、难度、排名字段为预留 |
+| DATA_ROOT/ledgers/sku_media.csv | sku + image_role | image_url、alt_text、source、width、height、updated_at、media_id、source_hash、image_source_preference |
+| DATA_ROOT/ledgers/sku_tags.csv | sku | tags、priority、exclude_edm、email_blurb、season、note、updated_at、discount_tier |
+| DATA_ROOT/ledgers/edm_campaigns.jsonl | campaign_id | date、theme、status、subject、preheader、handles、promo_code、send_date、mailchimp_campaign_id |
+| DATA_ROOT/ledgers/outreach.jsonl | domain（小写） | added_at、status、linkflow_id、topic、note、target_url、live_link |
+| DATA_ROOT/views/products.jsonl | handle | product_id、title、url、category、price_min、price_max、currency、image_url、image_source、variant_count、skus、stock_status、tags、priority、exclude_edm、email_blurb、short_description、highlights、specs、attributes_summary、custom_labels、rating、review_count、first_seen、status |
+| DATA_ROOT/views/sku_stock.jsonl | sku | title、variant_title、category、price、stock_status、since、days_in_status、online_rate_7d、online_rate_30d、history_30d、last_change_at |
+| DATA_ROOT/logs/runs.jsonl | run_id | job、trigger、device_name、started_at、finished_at、status、counts、errors |
+| DATA_ROOT/logs/validation.json | 不适用（报告） | checked_at、trigger、summary、files[].path、kind、status、rule、message、line、repair |
+| DATA_ROOT/design/tokens.json、DATA_ROOT/design/brand.md | 不适用 | colors、typography、spacing、radius、buttons、email_safe 及面向 Agent 的视觉与 EDM 邮件安全内联样式规范手册 |
+| DATA_ROOT/site/sitemaps.json、DATA_ROOT/site/tech.json | 不适用 | sitemap 与全站技术/政策档案（`key_pages`、`policies` 免邮/退换/保修、`contact` 客服邮箱电话、`social_links`、`trust_badges`） |
 
 `sku_media.csv` 的 `image_source_preference` 是可选的逐 SKU 来源偏好：`feed` 或 `manual`。空值/缺失表示沿用自动选图；父 SKU 的偏好不传播给子 SKU。`products.jsonl` 的 `image_source` 与 `image_url` 表示当前实际解析出的来源与图片地址。
 
 ## 查询与台账命令
 
 query 只读已索引的数据。项目参数可传项目目录或项目名；字段筛选通过选项传入，翻页用 page 和 size。
+
+### MCP 工具映射
+
+这些工具按项目本地索引工作；只读工具不会抓取网页，待办更新仅修改指定待办字段。
+
+| 任务 | MCP 工具 |
+|---|---|
+| SEO 页面摘要、问题候选、内链上下文 | `seo_page_brief`、`seo_issue_candidates`、`seo_internal_link_context` |
+| 商品摘要、变更和父子 SKU 家族 | `product_sku_brief`、`product_changes`、`product_group_family` |
+| EDM 候选、图片缺口、安全检查 | `edm_candidates`、`edm_media_gaps`、`edm_campaign_safety` |
+| 查看或更新项目待办 | `todo_list`、`todo_update` |
+
+MCP 工具名不是 CLI 子命令；参数以当前工具 schema 为准。
 
 ~~~~bash
 siteindex query <project> products --stock in --page 1 --size 50 --json
@@ -103,7 +133,7 @@ siteindex ledger delete <project> <ledger> <primary-key> --json
 
 ### 关键词台账必填字段与枚举
 
-`keywords` 必须经 `siteindex ledger upsert` 写入；命令不可用时保留待提交副本，不直接覆盖台账。workspace 对应 `_site-index/content/keywords.jsonl`。
+`keywords` 必须经 `siteindex ledger upsert` 写入；命令不可用时保留待提交副本，不直接覆盖台账。其数据文件为 `DATA_ROOT/content/keywords.jsonl`。
 
 - 新记录必须包含 `keyword`（小写）、`target_url`（字符串或 null）、`role`、`intent`、`cluster`（字符串）、`status`；`updated_at` 为 `YYYY-MM-DD`，CLI 缺省按项目时区补当天日期。
 - `role` 仅 `primary` / `secondary`；同一目标 URL 只能有一个 `primary`。
@@ -124,6 +154,6 @@ siteindex ledger delete <project> <ledger> <primary-key> --json
 ## 不得编造
 
 不得编造 SKU、价格、库存状态或数量、图片 URL，也不得编造商品材质、尺寸、容量、核心卖点、免邮门槛、退换货或保修期限。
-- 商品事实（卖点、规格参数、变体属性、短描述）优先直接从 `index/views/products.jsonl`（或 `index/catalog/product_details.jsonl`）的 `highlights`、`specs`、`attributes_summary`、`short_description`、`email_blurb` 读取。
-- 全站政策（免邮门槛、配送、退换货、保修、客服邮箱电话、社媒链接、关键页面 URL）从 `index/site/tech.json` 或 `index/context-brief.md` 读取。
+- 商品事实（卖点、规格参数、变体属性、短描述）优先直接从 `DATA_ROOT/views/products.jsonl`（或 `DATA_ROOT/catalog/product_details.jsonl`）的 `highlights`、`specs`、`attributes_summary`、`short_description`、`email_blurb` 读取。
+- 全站政策（免邮门槛、配送、退换货、保修、客服邮箱电话、社媒链接、关键页面 URL）从 `DATA_ROOT/site/tech.json` 或 `DATA_ROOT/context-brief.md` 读取。
 - 缺失、冲突或数据过期时应说明来源和日期并询问用户；没有来源的值保持空/null 或标注「待补充」，绝不能用相似产品补齐。

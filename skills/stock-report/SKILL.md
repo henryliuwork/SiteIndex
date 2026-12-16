@@ -3,15 +3,15 @@ name: stock-report
 version: 1.1.0
 description: 根据库存、变化事件与运行记录回答库存问题并生成日报、周报或趋势分析；只读。
 reads:
-  - index/logs/runs.jsonl
-  - index/logs/validation.json
-  - index/reports/daily/
-  - index/inventory/events/
-  - index/inventory/daily_summary.csv
-  - index/inventory/latest.jsonl
-  - index/catalog/skus.jsonl
-  - index/views/products.jsonl
-  - index/ledgers/edm_campaigns.jsonl
+  - DATA_ROOT/logs/runs.jsonl
+  - DATA_ROOT/logs/validation.json
+  - DATA_ROOT/reports/daily/
+  - DATA_ROOT/inventory/events/
+  - DATA_ROOT/inventory/daily_summary.csv
+  - DATA_ROOT/inventory/latest.jsonl
+  - DATA_ROOT/catalog/skus.jsonl
+  - DATA_ROOT/views/products.jsonl
+  - DATA_ROOT/ledgers/edm_campaigns.jsonl
 writes: []
 ---
 
@@ -21,13 +21,13 @@ writes: []
 
 ## 读哪些数据
 
-- 某日情况：index/reports/daily/YYYY-MM-DD.md。
-- 时间段变化：index/inventory/events/YYYY-MM.jsonl，按 date 过滤。
-- 分类库存趋势：index/inventory/daily_summary.csv。
-- 当前 SKU 状态和持续天数：index/inventory/latest.jsonl 与 index/catalog/skus.jsonl。
-- 产品级库存与标签：index/views/products.jsonl。
-- 推品后当前库存：index/ledgers/edm_campaigns.jsonl 与当前产品视图。
-- 数据新鲜度：index/logs/runs.jsonl；校验异常：index/logs/validation.json。
+- 某日情况：DATA_ROOT/reports/daily/YYYY-MM-DD.md。
+- 时间段变化：DATA_ROOT/inventory/events/YYYY-MM.jsonl，按 date 过滤。
+- 分类库存趋势：DATA_ROOT/inventory/daily_summary.csv。
+- 当前 SKU 状态和持续天数：DATA_ROOT/inventory/latest.jsonl 与 DATA_ROOT/catalog/skus.jsonl。
+- 产品级库存与标签：DATA_ROOT/views/products.jsonl。
+- 推品后当前库存：DATA_ROOT/ledgers/edm_campaigns.jsonl 与当前产品视图。
+- 数据新鲜度：DATA_ROOT/logs/runs.jsonl；校验异常：DATA_ROOT/logs/validation.json。
 
 ## 如何筛选判断
 

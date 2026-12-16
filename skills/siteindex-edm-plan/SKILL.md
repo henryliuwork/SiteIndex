@@ -7,7 +7,7 @@ reads:
   - edm.sku_index
   - edm.profile
 writes:
-  - ledgers/edm_campaigns
+  - DATA_ROOT/ledgers/edm_campaigns.jsonl
 ---
 
 # siteindex-edm-plan
@@ -19,19 +19,19 @@ writes:
 - 无法读取映射或配置缺失时先询问用户，不创建猜测的目录。
 - 缺少必要运行参数时先向用户提问，并将用户确认的信息写入 `edm.profile` 对应文件。
 - 外部邮件服务和连接信息一律视为项目配置项；不记录账号、连接标识或受众 ID。
-- 运行结果写入 `ledgers/edm_campaigns` 台账；不得改写自动导出的 SKU 清单。
+- 运行记录写入 `DATA_ROOT/ledgers/edm_campaigns.jsonl` 台账；不得改写自动导出的 SKU 清单。
 
 一个技能承担规划侧的全部工作：策略规范（发什么类型、多久发、什么时候发）、具体时间段的 campaign 计划（发哪几封、推哪些品、主题行怎么写）、以及 ESP 历史表现同步与分析（为前两者提供数据依据）。
-**不做**：不制作 HTML、不操作 ESP 的写接口。成品邮件交给 `邮件或平台服务-edm-build`，推送草稿交给 `邮件或平台服务-edm-mc-send`。
+**不做**：不制作 HTML、不操作邮件平台的写接口。成品邮件交给 `siteindex-edm-build`，授权后的草稿操作交给 `siteindex-edm-mc-send`。
 ## 第 0 步（强制）：读项目配置
 任何模式开始前，先定位并读取 EDM 运行配置文件：
 ```
-<project root>/_site-index/edm/edm-profile.md
+`workspace.paths.edm.profile`（从 `_site-index/workspace.json` 解析）
 ```
 里面必须能拿到：站点域名与 SKU 形态、分类页 URL 表、品牌名、ESP 平台与受众 list_id、连接标识、字体/色值、UTM 约定、目录路径约定、邮件类型定义。
 - 文件不存在 → **停下来**，向用户要这些值并生成该文件，不要凭记忆或猜测填充，也不要用其他项目的配置。
 - 文件存在但某些字段为空 → 只就缺的字段提问，其余照常推进。
-- 品牌叙述类事实（定位、人群、卖点边界、合规红线）不在这份配置里，去配置指向的品牌档案读（通常是 `workspace.json 的逻辑路径`）。两份冲突时以品牌档案为准，并回改配置里的引用。
+- 品牌叙述类事实（定位、人群、卖点边界、合规红线）不在这份配置里，读取 `workspace.paths.brand.facts` 指向的品牌档案。两份冲突时停止并报告，不擅自改写任一来源。
 下文所有 `{...}` 占位都指代该配置文件中的值。
 ## 模式判定
 | 用户意图 | 模式 |
@@ -42,7 +42,7 @@ writes:
 模式 C 是 A 和 B 的数据来源。B 发现没有历史数据时，先建议跑 C（没有历史数据也能出计划，但要告诉用户这版是"无数据依据"的）。
 ---
 # 模式 A — Strategy（邮件营销策略）
-产出 `workspace.json` 中的逻辑路径。这是 B 的输入规则。
+产出写入 `workspace.paths.edm.strategy` 指向的文件。这是 B 的输入规则。
 ## A1. 检查已有策略
 存在 → 读出来给用户看，问要调整哪部分（用 `edit` 增量改，保留历史与 Change Log，升版本号）。
 不存在 → 按 A2 从头收集。
@@ -85,9 +85,9 @@ writes:
 规则：**永不整份覆盖**，用 edit 增量改；显著变更升版本。
 ---
 # 模式 B — Planning（某时间段 campaign 计划）
-产出 `{planner_file}`（如 `workspace.json` 中的逻辑路径）。
+产出写入 `workspace.paths.edm.planner` 指向的位置。
 ## B1. 输入
-向用户拿 `date_range`（如 `2026-11` 或 `workspace.json` 中的逻辑路径）。然后读四份：策略、商品清单（`{sku_index_path}`）、历史表现（若有）、品牌档案。
+向用户拿 `date_range`（例如一个明确月份）。然后读四份：策略、`workspace.paths.edm.sku_index` 对应的商品清单、历史表现（若有）、品牌档案。
 已有旧计划 → 先展示，问用户是新周期新建还是更新本期。
 ## B2. 排日历
 按策略的频率与固定星期铺开该周期发送日，每格绑定类型；检查期间节日/活动并相应调整。
@@ -142,18 +142,9 @@ Week 1: 11/04 (Wed Edu) + 11/07 (Sat Promo)
 ---
 # 模式 C — Sync & Analyze（ESP 历史表现）
 ## C1. 拉取
-从配置取 ESP 平台、connection、受众 list_id，按平台走 API。
-**邮件或平台服务**（经 `mcp__maton__api` 透传；懒加载模式下先取 schema 再调用）：
-```
-GET /邮件或平台服务/3.0/campaigns?count=100&status=sent&sort_field=send_time&sort_dir=desc
-  （列表查询带 exclude_fields=content,report_summary,total_sent_to，别把正文读进上下文）
-GET /邮件或平台服务/3.0/reports/{campaign_id}
-  → emails_sent, opens.unique_accounts/open_rate, clicks.unique_accounts/click_rate,
-    unsubscribes, hard_bounces, soft_bounces, send_time, settings.subject_line, list_id/list_name
-```
+仅当用户要求同步历史表现且项目已配置可用连接时，按连接提供的当前 API 文档查询 campaign 列表与单 campaign 指标；先查字段 schema，只读取汇总指标，不取邮件正文。不要假定平台、端点、账号或受众。
 - **必须按受众 list_id 过滤**，多品牌账号下混入他人数据会污染分析。
-- `revenue` 邮件或平台服务 报表里常为 `null`，没有就别写成 0。
-**邮件或平台服务** 等其他 ESP：按其 campaign 列表 + 单 campaign 指标接口对应实现。
+- 可选的收入指标如果缺失或为 null，保持未知，不写成 0。不同邮件平台字段不同，按当前 schema 映射；无法确认时保留原字段并说明。
 ## C2. 增量写入
 读已有 `{raw_data_file}`，记 last_updated 与已存在的 campaign id。
 | 情况 | 动作 |
@@ -162,7 +153,7 @@ GET /邮件或平台服务/3.0/reports/{campaign_id}
 | 已存在且任一指标变了 | 更新并记录变化 |
 | 已存在且无变化 | 跳过，不碰 |
 | ESP 已删除 | 本地保留，标注 `deleted in ESP` |
-原始指标写 `{raw_data_file}`（`workspace.json` 中的逻辑路径），人读报告写 `{history_file}`（`workspace.json` 中的逻辑路径）。
+原始指标按 `workspace.paths.edm.raw_reports` 保存；人读报告放入 `workspace.paths.edm.planner` 指向的目录。只新增或更新任务涉及的文件，不移动其他文件。
 **数据新鲜度**：发送后指标会持续变化最多 7 天（延迟打开/点击）。建议 Day 0 初值、Day 1、Day 3、Day 7 定稿。报告里注明每条数据的取数时间。
 ## C4. 分析铁律：按邮件类型分开
 **促销邮件的打开率和点击率天然高于 educational**。把两类混在一张榜单上排"表现最好的 campaign"，得到的结论一定是"多发自带折扣的促销"——这是同义反复，不是洞察。

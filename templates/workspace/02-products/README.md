@@ -1,13 +1,5 @@
 # 02-products
-
-## 放什么
-商品文案改稿、媒体素材和库存报告。
-
-## 命名
-按任务日期和主题命名；待审版本放在 `_outputs/`。
-
-## 谁写谁读
-用户维护已确认内容；agent 生成副本供审核，不直接改原始素材。
-
-## 与数据层的关系
-SKU、价格和库存读取 `_site-index/`，这里不保存机器数据副本；上下架或改价只输出审核清单。
+任务：准备商品标签、首图资料和库存分析，不直接改价、库存或上下架。
+Skill：sku-media-enrich、siteindex-edm-manual-image、stock-report。
+读取：按 siteindex-data 解析 DATA_ROOT/catalog/、views/、inventory/ 与允许台账。
+产出：台账经对应 Skill 更新；其他文件仅写 README 约定或用户指定位置，冲突则停止。

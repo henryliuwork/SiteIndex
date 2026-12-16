@@ -4,17 +4,17 @@ version: 1.1.0
 description: 将用户给出的商品图片链接匹配到 SKU，通过 SiteIndex CLI 设置 EDM 手动首图；WordPress 上传仅按明确请求可选执行。
 reads:
   - README.md
-  - index/catalog/skus.jsonl
-  - index/catalog/product_details.jsonl
-  - index/ledgers/sku_media.csv
-  - index/views/products.jsonl
+  - DATA_ROOT/catalog/skus.jsonl
+  - DATA_ROOT/catalog/product_details.jsonl
+  - DATA_ROOT/ledgers/sku_media.csv
+  - DATA_ROOT/views/products.jsonl
 writes:
-  - index/ledgers/sku_media.csv
+  - DATA_ROOT/ledgers/sku_media.csv
 ---
 
 # siteindex-edm-manual-image
 
-仅处理用户明确提供或从 EDM 页面复制的图片链接。先读当前项目 README 和商品数据；workspace 项目按 `_site-index/workspace.json` 的路径映射定位数据，legacy 项目使用 `index/`。不要把示例路径当成其他项目的实际路径。
+仅处理用户明确提供或从 EDM 页面复制的图片链接。先读当前项目 README，再按 `siteindex-data` 解析 `DATA_ROOT`，读取该项目商品数据；不要把示例路径当成其他项目的实际路径。
 
 ## 确认商品与图片
 

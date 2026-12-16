@@ -11,6 +11,8 @@
     { "id": "reports", "dir": "07-reports" }
   ],
   "paths": {
+    "skills.dir": ".siteindex-skills",
+    "skills.manifest": ".siteindex-skills/manifest.json",
     "edm.templates": "04-edm/templates",
     "edm.planner": "04-edm/planner",
     "edm.strategy": "04-edm/strategy",

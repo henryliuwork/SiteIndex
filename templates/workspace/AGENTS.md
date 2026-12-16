@@ -16,14 +16,16 @@
 ## 二、两条基本原则（适用 GrokBot / QwenPaw / OpenMausBot / Claude Code / Codex 等多 Agent）
 
 1. **板块目录只放产物**：每个板块固定少量子目录，需要分组时按当期需要临时建。
-2. **agent 要读的数据一律在 `_site-index/`**：它由 SiteIndex 维护，agent 只读；需要写入的台账只能通过 `siteindex ledger upsert`（或 MCP 的写入工具），不要直接编辑数据文件。各板块数据入口：
-   - 产品与库存：`_site-index/views/products.jsonl`、`_site-index/views/sku_stock.jsonl`、`_site-index/inventory/latest.jsonl`
-   - SEO 与收录：`_site-index/seo/pages.jsonl`、`_site-index/seo/issues.jsonl`、`_site-index/seo/index_history.jsonl`
-   - 博客管理：`_site-index/content/blog_index.jsonl`、`_site-index/content/keywords.jsonl`
-   - EDM 与首图：`_site-index/ledgers/sku_media.csv`、`_site-index/ledgers/edm_campaigns.jsonl`
-   - 设计 Token：`_site-index/design/tokens.json`、`_site-index/design/brand.md`
-   - Agent 活动上报：`_site-index/logs/agent_activity.jsonl`（产出完成后经 `siteindex agent log` 上报；增量变更用 `siteindex changes --since <runId>`；待办领取与回写用 `siteindex todo list/update`）
-   - 自动备份：每次抓取写入前，SiteIndex 在 `_site-index/_backup/<job>/` 自动保留最近 1 份有效备份（含 `manifest.json`），仅覆盖最新一份不膨胀磁盘；禁止 agent 修改或删除备份目录。
+2. **数据路径使用 `siteindex-data` 定义的 `DATA_ROOT`**：按项目布局读取数据；agent 只读，允许写入的台账只能通过 `siteindex ledger upsert`（或已提供的 MCP 写入工具），不要直接编辑自动生成文件。常用数据后缀：
+   - 产品与库存：`DATA_ROOT/views/products.jsonl`、`DATA_ROOT/views/sku_stock.jsonl`、`DATA_ROOT/inventory/latest.jsonl`
+   - SEO 与收录：`DATA_ROOT/seo/pages.jsonl`、`DATA_ROOT/seo/issues.jsonl`、`DATA_ROOT/seo/index_history.jsonl`
+   - 博客管理：`DATA_ROOT/content/blog_index.jsonl`、`DATA_ROOT/content/keywords.jsonl`
+   - EDM 与首图：`DATA_ROOT/ledgers/sku_media.csv`、`DATA_ROOT/ledgers/edm_campaigns.jsonl`
+   - 设计 Token：`DATA_ROOT/design/tokens.json`、`DATA_ROOT/design/brand.md`
+   - Agent 活动上报：`DATA_ROOT/logs/agent_activity.jsonl`（完成后经 `siteindex agent log` 上报；增量变更用 `siteindex changes --since <runId>`；待办使用 `siteindex todo list/update`）
+   - 自动备份：SiteIndex 在 `DATA_ROOT/_backup/<job>/` 保留最近一份有效备份；禁止 agent 修改或删除。
+
+Skill 目录优先使用 `workspace.paths.skills.dir`（模板默认 `.siteindex-skills/`）。旧项目可只读兼容 `_agent/skills/` 或 `_site-index/skills/`；不自动迁移、不创建第二套目录。写入目标冲突时停止，报告相对路径与建议；用户指定的待审目录优先。
 
 ## 三、落盘与审核
 
@@ -40,7 +42,7 @@
 - 写入类操作（发布、更新内容、排期）不以接口返回成功为准，必须回读核对。
 - 商品参数、材质、认证、价格、数据结论必须有来源；未知项写「待补充」，不编造。正文出现具体百分比或统计时注明来源。
 - **不要读取、复制、输出 `.env`**。凭据只由 SiteIndex 读取。
-- 不要修改 `_site-index/` 内由 SiteIndex 维护的文件；不要把凭据、密钥写进任何文件或对话。
+- 不要修改 `DATA_ROOT/` 内由 SiteIndex 维护的数据文件；不要把凭据、密钥写进任何文件或对话。
 
 ## 五、文件编码
 

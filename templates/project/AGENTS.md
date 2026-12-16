@@ -1,10 +1,10 @@
 # 先阅读 README.md
 
-本项目的全部说明、数据位置、任务路由与规则都在 `README.md`。开始任何工作前完整阅读它，并按其中「任务路由」使用 `_agent/skills/` 下对应的 skill。
+本项目的全部说明、数据位置、任务路由与规则都在 `README.md`。开始任何工作前完整阅读它，并按其中「任务路由」使用项目根目录 `.siteindex-skills/` 下对应的 Skill。旧项目可只读兼容 `_agent/skills/` 或 `_site-index/skills/`；不得自动迁移或并行创建两套目录，发现同名内容冲突时停止并报告项目相对路径。
 
 ## 多 Agent 协作指南（GrokBot / QwenPaw / OpenMausBot / Claude Code / Codex）
 
-- **数据只读边界**：`index/`（或工作区布局中的 `_site-index/`）下的数据文件均由 SiteIndex 抓取与维护，Agent 仅可读取，禁止直接覆盖或手动编辑。
+- **数据只读边界**：数据根目录由 `siteindex-data` 按布局解析为 `DATA_ROOT`；数据文件均由 SiteIndex 抓取与维护，Agent 仅可读取，禁止直接覆盖或手动编辑。
 - **各板块核心数据入口**：
   - 产品与库存：`views/products.jsonl`、`views/sku_stock.jsonl`、`inventory/latest.jsonl`、`inventory/events/`
   - SEO 与收录：`seo/pages.jsonl`、`seo/issues.jsonl`、`seo/links.jsonl`、`seo/index_history.jsonl`
