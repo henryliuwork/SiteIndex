@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { pathsFor, type SiteConfig, type WorkspaceCreateInput } from "@siteindex/shared";
+import { SITEINDEX_SKILLS_DIR, pathsFor, type SiteConfig, type WorkspaceCreateInput } from "@siteindex/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkspaceFiles } from "../src/workspace/create";
 import { createCoreService } from "../src/service";
@@ -56,7 +56,7 @@ describe("workspace.create", () => {
       paths: Record<string, string>;
       sections: { id: string; dir: string }[];
     };
-    const skills = JSON.parse(await readFile(path.join(target, workspacePaths.skillsManifest), "utf8")) as {
+    const skills = JSON.parse(await readFile(path.join(target, SITEINDEX_SKILLS_DIR, "manifest.json"), "utf8")) as {
       skills: { name: string; version: string }[];
     };
     const readme = await readFile(path.join(target, "README.md"), "utf8");
@@ -81,13 +81,15 @@ describe("workspace.create", () => {
     expect(await readFile(path.join(target, ".gitignore"), "utf8")).toContain(".env");
     expect(readme).toContain("workspace-map");
     expect(readme).toContain("03-seo/blog");
+    expect(readme).toContain("skills.root → " + SITEINDEX_SKILLS_DIR);
     expect(readme).toContain("Example Shop");
     expect(agents).toContain('id="agents-core"');
     expect(agents).toContain('id="esp-presets"');
+    expect(agents).toContain(SITEINDEX_SKILLS_DIR + "/");
     expect(claude).toBe("@AGENTS.md\n");
     expect(await readFile(path.join(target, workspacePaths.skus), "utf8")).toBe("");
     expect(await readFile(path.join(target, workspacePaths.dailySummary), "utf8")).toContain("date,category,total");
-    expect(await readFile(path.join(target, workspacePaths.skillsDir, "presets", "esp.mailchimp.md"), "utf8")).toBeTruthy();
+    expect(await readFile(path.join(target, SITEINDEX_SKILLS_DIR, "presets", "esp.mailchimp.md"), "utf8")).toBeTruthy();
     expect(projectEntries).toContain(".git");
     for (const section of manifest.sections) expect(projectEntries).toContain(section.dir);
     expect(projectEntries).toContain("_outputs");
@@ -108,7 +110,7 @@ describe("workspace.create", () => {
     };
     expect(config.workspace?.esp_presets).toEqual(["mailchimp"]);
     expect(manifest.esp_presets).toEqual(["mailchimp"]);
-    expect(await readFile(path.join(target, workspacePaths.skillsDir, "presets", "esp.mailchimp.md"), "utf8")).toBeTruthy();
+    expect(await readFile(path.join(target, SITEINDEX_SKILLS_DIR, "presets", "esp.mailchimp.md"), "utf8")).toBeTruthy();
   }), 30_000);
 
   it("rejects unsupported and path-like preset IDs before writing workspace files", async () => {
@@ -145,8 +147,11 @@ describe("workspace.create", () => {
     await Promise.all([
       mkdir(target),
       mkdir(path.join(templateRoot, "_site-index", "skills"), { recursive: true }),
+      mkdir(path.join(templateRoot, SITEINDEX_SKILLS_DIR), { recursive: true }),
       mkdir(skillsRoot, { recursive: true }),
     ]);
+    await writeFile(path.join(templateRoot, "_site-index", "skills", "manifest.json"), "legacy template placeholder\n", "utf8");
+    await writeFile(path.join(templateRoot, SITEINDEX_SKILLS_DIR, "manifest.json"), "new template placeholder\n", "utf8");
     await writeFile(path.join(skillsRoot, "SKILL.md"), "version: 1.0.0\n", "utf8");
     await writeFile(path.join(templateRoot, "README.md"), "missing auto block markers\n", "utf8");
     const agentBlockIds = ["agents-core", "task-routing", "data-guide", "design-summary", "skills-installed", "esp-presets"];

@@ -1,4 +1,4 @@
-import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, unlink } from "node:fs/promises";
+import { access, cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, unlink } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +8,7 @@ import {
   INIT_STEPS,
   JOB_NAMES,
   PATHS,
+  SITEINDEX_SKILLS_DIR,
   pathsFor,
   isSiteIndexError,
   type CreateProjectInput,
@@ -51,6 +52,7 @@ import {
   type ProductView,
   type ProjectDetail,
   type ProjectId,
+  type ProjectLayout,
   type ProjectTodo,
   type ProjectPaths,
   type ProjectSummary,
@@ -120,6 +122,7 @@ import { cleanFolderName, createConfig, createProjectFiles } from "../projects/c
 import { checkWorkspaceTarget } from "../workspace/check";
 import { createWorkspaceFiles } from "../workspace/create";
 import { checkWorkspaceImport } from "../workspace/import-check";
+import { updateWorkspaceDirectory } from "../workspace/update-directory";
 import { detectSite } from "../projects/detect";
 import { runWeekly } from "../jobs/weekly";
 import { buildSeoIssueCounts, buildSeoRuleSettings } from "../seo/rules";
@@ -187,7 +190,9 @@ export interface CoreService {
   projects: Pick<SiteIndexApi["projects"], "get" | "updateConfig" | "detect" | "inspectFeed" | "create"> & {
     createWorkspaceOnly: NonNullable<SiteIndexApi["projects"]["createWorkspaceOnly"]>;
   };
-  workspace: Pick<NonNullable<SiteIndexApi["workspace"]>, "check" | "create" | "importCheck">;
+  workspace: Pick<NonNullable<SiteIndexApi["workspace"]>, "check" | "create" | "importCheck"> & {
+    updateDirectory: NonNullable<NonNullable<SiteIndexApi["workspace"]>["updateDirectory"]>;
+  };
   overview: SiteIndexApi["overview"];
   sku: NonNullable<SiteIndexApi["sku"]>;
   inventory: Pick<SiteIndexApi["inventory"], "summary" | "listSkus" | "dailyReport"> & {
@@ -1654,16 +1659,49 @@ function applyCategoryConfig(skus: SkuRecord[], config: CategoriesConfig): SkuRe
   });
 }
 
+function safeWorkspaceOutputDirectory(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const tick = String.fromCharCode(96);
+  let relative = value.trim();
+  if (relative.startsWith(tick) && relative.endsWith(tick)) relative = relative.slice(1, -1);
+  if (!relative || relative.includes("\\") || path.posix.isAbsolute(relative) || /^[A-Za-z]:/u.test(relative)) return null;
+  const segments = relative.split("/");
+  return segments.every((segment) => segment && segment !== "." && segment !== "..") ? segments.join("/") : null;
+}
+
+async function workspaceOutputDirectory(projectPath: string): Promise<string> {
+  const paths = pathsFor("workspace");
+  const [manifest, readme] = await Promise.all([
+    readJsonAs<unknown>(projectPath, path.posix.join(PATHS.index, "workspace.json"), null, paths),
+    readFile(path.join(projectPath, PATHS.readme), "utf8").catch(() => ""),
+  ]);
+  let readmePath: string | null = null;
+  const explicitOutput = /^\s*(?:[-*]\s*)?(?:待审(?:产物)?目录|输出目录)\s*[：:]\s*(.+?)\s*$/imu.exec(readme);
+  readmePath = safeWorkspaceOutputDirectory(explicitOutput?.[1]);
+  try {
+    const workspaceMap = parseReadmeAutoBlocks(readme).find((block) => block.id === "workspace-map")?.content ?? "";
+    const match = /^\s*-\s*outputs\s*(?:→|->|:)\s*(.+?)\s*$/mu.exec(workspaceMap);
+    readmePath ??= safeWorkspaceOutputDirectory(match?.[1]);
+  } catch {
+    // A malformed README block does not override the project manifest path.
+  }
+  if (readmePath) return readmePath;
+  const manifestPaths = unknownRecord(unknownRecord(manifest)?.paths);
+  return safeWorkspaceOutputDirectory(manifestPaths?.outputs) ?? "_outputs";
+}
+
 async function buildReadmeAndBriefContent(snapshot: ProjectSnapshot) {
   const layout = await resolveProjectLayout(snapshot.projectPath);
   const paths = pathsFor(layout);
-  const [designTokens, techProfile, workspaceAssets] = await Promise.all([
+  const [designTokens, techProfile, skillsDir, outputsDir] = await Promise.all([
     readJsonAs<DesignTokens | null>(snapshot.projectPath, paths.designTokens, null, paths),
     readJsonAs<SiteTechProfile | null>(snapshot.projectPath, paths.tech, null, paths),
-    layout === "workspace"
-      ? scanWorkspaceAssets(snapshot.projectPath, snapshot.config.workspace?.sections)
-      : Promise.resolve(undefined),
+    projectSkillsDirectory(snapshot.projectPath, layout),
+    layout === "workspace" ? workspaceOutputDirectory(snapshot.projectPath) : Promise.resolve(undefined),
   ]);
+  const workspaceAssets = layout === "workspace"
+    ? await scanWorkspaceAssets(snapshot.projectPath, snapshot.config.workspace?.sections, outputsDir)
+    : undefined;
   const input = {
     site: snapshot.config,
     layout,
@@ -1682,6 +1720,8 @@ async function buildReadmeAndBriefContent(snapshot: ProjectSnapshot) {
     seoIssues: snapshot.seoIssues,
     edmCampaigns: snapshot.campaigns,
     workspaceAssets,
+    skillsDir,
+    outputsDir,
   };
   return {
     blocks: buildReadmeAutoContent(input),
@@ -1697,7 +1737,7 @@ function unknownRecord(value: unknown): Record<string, unknown> | null {
   return isUnknownRecord(value) ? value : null;
 }
 
-function workspaceMap(manifest: unknown, site: SiteConfig): string {
+function workspaceMap(manifest: unknown, site: SiteConfig, skillsDir: string, outputsDir: string): string {
   const value = unknownRecord(manifest);
   const sections = Array.isArray(value?.sections)
     ? value.sections.flatMap((section) => {
@@ -1706,7 +1746,7 @@ function workspaceMap(manifest: unknown, site: SiteConfig): string {
     })
     : site.workspace?.sections ?? [];
   const rawPaths = unknownRecord(value?.paths);
-  const entries = Object.entries(rawPaths ?? {})
+  const entries = Object.entries({ ...(rawPaths ?? {}), outputs: outputsDir, "skills.root": skillsDir })
     .filter((entry): entry is [string, string] => typeof entry[1] === "string")
     .sort(([left], [right]) => compareKeys(left, right));
   return [
@@ -1718,7 +1758,7 @@ function workspaceMap(manifest: unknown, site: SiteConfig): string {
   ].join("\n");
 }
 
-function installedSkills(value: unknown): string {
+function installedSkills(value: unknown, skillsDir: string): string {
   const skillRecords = unknownRecord(value);
   const skills = Array.isArray(skillRecords?.skills)
     ? skillRecords.skills.flatMap((skill) => {
@@ -1729,7 +1769,22 @@ function installedSkills(value: unknown): string {
     })
     : [];
   return skills.sort((left, right) => compareKeys(left.name, right.name))
-    .map((skill) => "- " + skill.name + " · " + skill.version).join("\n") || "暂无技能。";
+    .map((skill) => "- `" + skillsDir + "/" + skill.name + "/SKILL.md` · " + skill.version).join("\n") || "暂无技能。";
+}
+
+async function projectSkillsDirectory(projectPath: string, layout: ProjectLayout): Promise<string> {
+  const candidates = layout === "workspace"
+    ? [SITEINDEX_SKILLS_DIR, pathsFor("workspace").skillsDir]
+    : [pathsFor("legacy").skillsDir];
+  for (const relative of candidates) {
+    try {
+      const info = await lstat(path.join(projectPath, relative));
+      if (info.isDirectory() && !info.isSymbolicLink()) return relative;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  return layout === "workspace" ? SITEINDEX_SKILLS_DIR : pathsFor("legacy").skillsDir;
 }
 
 async function workspaceReadmeBlocks(
@@ -1739,11 +1794,13 @@ async function workspaceReadmeBlocks(
 ) {
   const paths = pathsFor("workspace");
   const manifest = await readJsonAs<unknown>(projectPath, path.posix.join(PATHS.index, "workspace.json"), null, paths);
-  const skills = await readJsonAs<unknown>(projectPath, paths.skillsManifest, null, paths);
+  const skillsDir = await projectSkillsDirectory(projectPath, "workspace");
+  const skills = await readJsonAs<unknown>(projectPath, path.posix.join(skillsDir, "manifest.json"), null, paths);
+  const outputsDir = await workspaceOutputDirectory(projectPath);
   const presets = snapshot.config.workspace?.esp_presets ?? [];
   return {
     readme: {
-      "workspace-map": workspaceMap(manifest, snapshot.config),
+      "workspace-map": workspaceMap(manifest, snapshot.config, skillsDir, outputsDir),
       "index-summary": blocks["index-summary"],
       changelog: blocks.changelog,
     },
@@ -1753,7 +1810,7 @@ async function workspaceReadmeBlocks(
       "task-routing": blocks["task-routing"],
       "data-guide": blocks["data-guide"],
       "design-summary": blocks["design-summary"],
-      "skills-installed": installedSkills(skills),
+      "skills-installed": installedSkills(skills, skillsDir),
       "esp-presets": presets.map((preset) => "- " + preset).join("\n") || "暂无渠道预设。",
     },
   };
@@ -2478,6 +2535,11 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       const projectPath = resolve(id);
       if (options?.apply) await assertProjectStorageLocal(projectPath);
       return checkWorkspaceImport(projectPath, { apply: options?.apply, templateDir: ctx.templateDir });
+    },
+    updateDirectory: async (id, options) => {
+      const projectPath = resolve(id);
+      if (options?.apply) await assertProjectStorageLocal(projectPath);
+      return updateWorkspaceDirectory(projectPath, { apply: options?.apply, templateDir: ctx.templateDir });
     },
   };
 

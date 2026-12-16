@@ -209,7 +209,7 @@ describe("README automatic blocks", () => {
     await writeFile(path.join(projectPath, paths.index, "workspace.json"), JSON.stringify({
       version: "1.0", layout: "workspace",
       sections: [{ id: "brand", dir: "01-brand" }, { id: "seo", dir: "03-seo" }],
-      paths: { "catalog.skus": paths.skus, "seo.blog": "03-seo/blog" },
+      paths: { "catalog.skus": paths.skus, "seo.blog": "03-seo/blog", outputs: "manifest-review" },
       esp_presets: ["mailchimp"],
     }), "utf8");
     await mkdir(path.dirname(path.join(projectPath, paths.skillsManifest)), { recursive: true });
@@ -219,8 +219,12 @@ describe("README automatic blocks", () => {
     const marker = (id: string) => '<!-- siteindex:auto:start id="' + id + '" -->\n旧自动内容\n<!-- siteindex:auto:end id="' + id + '" -->';
     const readmePath = path.join(projectPath, PATHS.readme);
     const agentsPath = path.join(projectPath, PATHS.agentsMd);
-    const userReadme = "# Workspace Demo\n\n用户维护的 README 内容。\n\n";
+    const userReadme = "# Workspace Demo\n\n待审目录： readme-review\n\n用户维护的 README 内容。\n\n";
     const userAgents = "# Agent 手册\n\n用户维护的工作规则。\n\n";
+    await mkdir(path.join(projectPath, "readme-review"), { recursive: true });
+    await writeFile(path.join(projectPath, "readme-review", "selected.md"), "# Selected review output\n", "utf8");
+    await mkdir(path.join(projectPath, "manifest-review"), { recursive: true });
+    await writeFile(path.join(projectPath, "manifest-review", "fallback.md"), "# Manifest review output\n", "utf8");
     await writeFile(readmePath, userReadme + ["workspace-map", "index-summary", "changelog"].map(marker).join("\n\n") + "\n", "utf8");
     await writeFile(agentsPath, userAgents + ["agents-core", "task-routing", "data-guide", "design-summary", "skills-installed", "esp-presets"].map(marker).join("\n\n") + "\n", "utf8");
     const api = service(projectPath);
@@ -238,8 +242,21 @@ describe("README automatic blocks", () => {
     expect(generatedAgents.startsWith(userAgents)).toBe(true);
     expect(agentBlocks.map(({ id }) => id)).toEqual(["agents-core", "task-routing", "data-guide", "design-summary", "skills-installed", "esp-presets"]);
     expect(agentBlocks.find(({ id }) => id === "data-guide")?.content).toContain("数据指南（_site-index/）");
-    expect(agentBlocks.find(({ id }) => id === "skills-installed")?.content).toContain("demo-skill · 1.2.3");
+    expect(agentBlocks.find(({ id }) => id === "skills-installed")?.content)
+      .toContain(paths.skillsDir + "/demo-skill/SKILL.md" + String.fromCharCode(96) + " · 1.2.3");
     expect(agentBlocks.find(({ id }) => id === "esp-presets")?.content).toContain("mailchimp");
+    expect(readmeBlocks.find(({ id }) => id === "workspace-map")?.content).toContain("outputs → readme-review");
+    const firstBrief = await readFile(path.join(projectPath, paths.contextBrief), "utf8");
+    expect(firstBrief).toContain("readme-review/selected.md");
+    expect(firstBrief).not.toContain("manifest-review/fallback.md");
+
+    const noExplicitOutput = generated.replace("待审目录： readme-review\n\n", "")
+      .replace("outputs → readme-review", "no-output-mapping");
+    await writeFile(readmePath, noExplicitOutput, "utf8");
+    await api.readme.refresh("fixture");
+    const fallbackBrief = await readFile(path.join(projectPath, paths.contextBrief), "utf8");
+    expect(fallbackBrief).toContain("manifest-review/fallback.md");
+    expect(fallbackBrief).not.toContain("readme-review/selected.md");
     expect(await api.inventory.dailyReport("fixture", "2026-10-19"))
       .toBe(await readFile(path.join(projectPath, paths.dailyReportsDir, "2026-10-19.md"), "utf8"));
     const before = await api.projects.get("fixture");

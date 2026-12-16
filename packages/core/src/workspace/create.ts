@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CSV_HEADERS,
+  SITEINDEX_SKILLS_DIR,
   pathsFor,
   type CreateProjectInput,
   type DetectResult,
@@ -254,7 +255,9 @@ function replaceVariables(text: string, config: SiteConfig): string {
 }
 
 function autoBlocks(manifest: WorkspaceManifest, config: SiteConfig, skills: readonly SkillManifestEntry[]) {
-  const workspacePaths = Object.entries(manifest.paths).sort(([left], [right]) => compareKeys(left, right));
+  const outputsDir = manifest.paths.outputs ?? "_outputs";
+  const workspacePaths = Object.entries({ ...manifest.paths, "skills.root": SITEINDEX_SKILLS_DIR })
+    .sort(([left], [right]) => compareKeys(left, right));
   const workspaceMap = [
     "### 工作区板块",
     ...manifest.sections.map((section) => "- " + section.dir),
@@ -287,10 +290,10 @@ function autoBlocks(manifest: WorkspaceManifest, config: SiteConfig, skills: rea
     },
     agents: {
       "agents-core": "项目：" + config.brand.name + "（" + config.domain + "）。SiteIndex 数据统一位于 " + pathsFor("workspace").index + "/（首次接入请先读 `" + pathsFor("workspace").contextBrief + "` 5分钟掌握全貌）。不要读取或输出根目录 .env 内容。",
-      "task-routing": "开始任务前先读对应板块的 README.md 与 `" + pathsFor("workspace").contextBrief + "`；待审产物放入 _outputs/。",
+      "task-routing": "开始任务前先读对应板块的 README.md 与 `" + pathsFor("workspace").contextBrief + "`；项目技能位于 `" + SITEINDEX_SKILLS_DIR + "/`；待审产物放入 " + outputsDir + "/。",
       "data-guide": dataGuide,
       "design-summary": "尚未提取设计规范。",
-      "skills-installed": skills.map((skill) => "- " + skill.name + " · " + skill.version).join("\n") || "暂无技能。",
+      "skills-installed": skills.map((skill) => "- `" + SITEINDEX_SKILLS_DIR + "/" + skill.name + "/SKILL.md` · " + skill.version).join("\n") || "暂无技能。",
       "esp-presets": manifest.esp_presets.map((preset) => "- " + preset).join("\n") || "暂无渠道预设。",
     },
   };
@@ -356,7 +359,9 @@ async function writeExclusive(filePath: string, content: string | Uint8Array, cr
 }
 
 function workspacePath(relative: string, paths: ReturnType<typeof pathsFor>): string {
-  return relative === "_site-index" ? paths.index
+  return relative === "_site-index/skills" ? SITEINDEX_SKILLS_DIR
+    : relative.startsWith("_site-index/skills/") ? path.posix.join(SITEINDEX_SKILLS_DIR, relative.slice("_site-index/skills/".length))
+      : relative === "_site-index" ? paths.index
     : relative.startsWith("_site-index/") ? path.posix.join(paths.index, relative.slice("_site-index/".length))
       : relative;
 }
@@ -378,7 +383,7 @@ async function copyTemplate(
     for (const entry of entries) {
       const relative = relativeDir ? relativeDir + "/" + entry.name : entry.name;
       if (relative === "presets" || relative.startsWith("presets/")) continue;
-      if (relative === "_site-index/skills/manifest.json") continue;
+      if (relative === "_site-index/skills/manifest.json" || relative === `${SITEINDEX_SKILLS_DIR}/manifest.json`) continue;
       const destination = path.join(target, workspacePath(relative, paths));
       const source = path.join(sourceDir, entry.name);
       if (entry.isDirectory()) {
@@ -536,20 +541,20 @@ export async function createWorkspaceFiles(
     for (const skill of skillSet.entries) {
       await copySkill(
         path.join(skillSet.root, skill.name),
-        path.join(target, paths.skillsDir, skill.name),
+        path.join(target, SITEINDEX_SKILLS_DIR, skill.name),
         target,
         createdFiles,
         createdDirectories,
       );
     }
     await writeExclusive(
-      path.join(target, paths.skillsManifest),
+      path.join(target, SITEINDEX_SKILLS_DIR, "manifest.json"),
       JSON.stringify({ schema_version: "1.0", skills: skillSet.entries }, null, 2) + "\n",
       createdFiles,
     );
     for (const preset of selectedPresets) {
       const fileName = "esp." + preset + ".md";
-      const presetTarget = path.join(target, paths.skillsDir, "presets", fileName);
+      const presetTarget = path.join(target, SITEINDEX_SKILLS_DIR, "presets", fileName);
       await ensureDirectory(path.dirname(presetTarget), target, createdDirectories);
       await writeExclusive(
         presetTarget,
