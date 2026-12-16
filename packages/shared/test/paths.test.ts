@@ -4,6 +4,7 @@ import {
   DEFAULT_WORKSPACE_FOLDERS,
   EXIT,
   PATHS,
+  SITEINDEX_SKILLS_DIR,
   SCHEMA_VERSION,
   dailyReportFile,
   eventsFile,
@@ -30,6 +31,7 @@ describe("shared contracts", () => {
     expect(Object.keys(workspacePaths).sort()).toEqual(Object.keys(PATHS).sort());
     expect(workspacePaths.site).toBe("_site-index/site.json");
     expect(workspacePaths.skillsDir).toBe("_site-index/skills");
+    expect(SITEINDEX_SKILLS_DIR).toBe(".siteindex-skills");
     expect(workspacePaths.skillsManifest).toBe("_site-index/skills/manifest.json");
     expect(workspacePaths.seoIssues).toBe("_site-index/seo/issues.jsonl");
     expect(pathsFor("legacy").todos).toBe("index/todos/findings.jsonl");

@@ -33,6 +33,7 @@ export const API_INVOKE_METHODS = [
   "workspace.check",
   "workspace.create",
   "workspace.importCheck",
+  "workspace.updateDirectory",
   "overview.get",
   "inventory.summary",
   "inventory.listSkus",
@@ -136,6 +137,7 @@ export const API_EVENT_METHODS = [
 ] as const;
 
 export const PENDING_HANDLERS: readonly string[] = [
+  "workspace.updateDirectory",
   "inventory.skuTimeline",
   "seo.indexHistory",
   "agentActivity.list",

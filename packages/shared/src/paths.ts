@@ -11,6 +11,9 @@ export const EDM_SKU_INDEX_PATHS = {
 
 export type EdmSkuIndexPath = (typeof EDM_SKU_INDEX_PATHS)[keyof typeof EDM_SKU_INDEX_PATHS];
 
+/** 新建项目级 Agent skills 的独立根目录；旧目录继续由 pathsFor(layout) 提供。 */
+export const SITEINDEX_SKILLS_DIR = ".siteindex-skills" as const;
+
 export const PATHS = {
   readme: "README.md",
   agentsMd: "AGENTS.md",
