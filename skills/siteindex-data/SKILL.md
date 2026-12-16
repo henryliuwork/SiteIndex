@@ -111,7 +111,7 @@ Skill 查找顺序：优先读取 `workspace.paths.skills.dir`（模板默认 `.
 - 写入前核对当前项目与账号中选定的网站/资源一致，并确认用户指定的 `from`、`to` 日期范围；日期必须是 `YYYY-MM-DD`。项目或范围不明确时先询问，不自行挑选其他站点或扩大时间窗。
 - GA4 文件 `DATA_ROOT/analytics/ga4.json` 的 `source` 必须为 `ga4`；指标仅为 `sessions`、`active_users`、`key_events`。GSC 文件 `DATA_ROOT/analytics/gsc.json` 的 `source` 必须为 `gsc`；指标仅为 `clicks`、`impressions`、`ctr`、`position`。
 - 两种快照均包含 `version: 1`、`source`、`site_url`、`from`、`to`、`updated_at`、`totals`、`pages`。`updated_at` 使用带时区的 ISO 8601 时间。`pages` 可为空；每项按 `url` 标识页面并包含该来源的上述指标。
-- 每个指标使用数字或 `null`。真实的 `0` 必须保留为 `0`；缺失值写 `null`，不可补零。GA4 与 GSC 各自独立读取、验证和保存；一个来源不可用不阻止另一个来源的有效快照。
+- `totals` 与每条 `pages[]` 记录都必须包含该来源列出的全部指标字段；每个指标使用数字或 `null`。真实的 `0` 必须保留为 `0`；缺失值写 `null`，不可补零。GA4 与 GSC 各自独立读取、验证和保存；一个来源不可用不阻止另一个来源的有效快照。
 - `totals` 必须采用来源返回的汇总指标，不得通过相加 `pages` 推算；不得纳入用户级或其他非聚合数据。不得把 GA4/GSC 快照写进 `seo/index_history.jsonl` 或覆盖 SiteIndex 维护的数据。
 - 只有在来源请求、完整性检查和格式校验均成功后才替换对应快照。认证/权限/网络失败、响应不完整或写入失败时保留旧文件；如果原文件不存在，则保持缺失并报告原因。写入同目录临时文件后原子替换，使用 UTF-8 无 BOM、2 空格缩进并以换行结尾；写后重新读取并核对 `source`、项目资源、日期范围和指标。
 - 两个文件分别提交，不能因一个失败而清空或重写另一个。SiteIndex 只读展示这些快照，不会替 Agent 获取数据或刷新数据。
