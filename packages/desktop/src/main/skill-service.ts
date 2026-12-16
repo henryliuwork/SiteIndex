@@ -74,6 +74,32 @@ const RETIRED_SKILLS: Record<string, Omit<SkillInfoState, "retired" | "has_updat
   },
 };
 
+// 从正式 semver tags（含 v0.13.0）的内置 Skill 文件离线生成；只用于识别旧项目缺 hash 的官方副本。
+const OFFICIAL_SKILL_HASHES: Readonly<Record<string, readonly string[]>> = {
+  "blog-writer@1.1.0": ["dc0c2bd02075b5b26c478130ea93ef95d0b6e556f49d03c3350e62931e0cad16", "de6ae31fca05d9ec4e2875fa811ce3b2d48eedddec4b3506707d78d022c8d5cc"],
+  "blog-writer@1.1.1": ["dc0ed58d577e83cd6276b6ca9fe7df4d27651519aa12e8071e296fa26e659a87"],
+  "blog-writer@1.2.0": ["38e1241762bbed9c0c92efb7c50405e435fc35d48d6cfcfe5cd2981ed0f4e74f", "6e3d6b53331f2b51c4db0da11f30d640f026758700a48c2c53ff3202dba61ef2"],
+  "edm-builder@1.1.0": ["a6cfdd8a29810e4e68228153304f5308174900a0235283c9fe44acff9540f0eb"],
+  "link-prospect@1.1.0": ["9ebc66b660f71966a56e5532f4909d5397074c1d583867cd6bf9b22e5c818dde", "e70968f366021d96e645d987974d760602a4491d9570d79d66a2535a3e2723b9"],
+  "page-design@1.1.0": ["603900f531ca41070a4608177e49a6871bf5103f8e65b1d86db52a4866299580", "0c8999737135ece86b01c8383b1b05f72f9654984bfbc30eede716fc4a15cbc3", "7f39121ed5d90debc4efb2eff72be16506ec952b2bdb404109af256d14324e80"],
+  "project-readme@1.1.0": ["d967f508ff75ba574f38b6ea36d9f79f37542355a4a96a86bafe6d49d3050d5b", "8546b2be73ad4bf817ae1cddcfa406ea11a6740dd898e20f5b7eb297c7e56f1c"],
+  "siteindex-data@1.1.0": ["7e5060d62d554c33cd88d60ddaeff42cacdd23166015fd1f6f9d801b8009d981", "d52dfb3f5f8c5d00fb708e9b2b0d123aaf1dbe597df239460ce3cae3b9ab0cee"],
+  "siteindex-data@1.1.1": ["9686435280b9588611325387fd95693fadedd33015ded142155743f60a81e0b9"],
+  "siteindex-data@1.2.0": ["c5c3e5ba3dfc926d98ff9b5b95a93ba706b5d766204fbbcbb0cef4441b8422d3", "0866cd6348a86e2a3c67ef3868ee9e550dd52e5d91c1676e73a5298b3bfe05d9"],
+  "siteindex-edm-build@1.0.0": ["39ba82e26b82f7b3c6d8792fcab0d756bbc9e7345ab8e28427ed7a30080bd50a"],
+  "siteindex-edm-build@1.1.0": ["b86c2c6ff55c180128feacfa3ce2c5c1a92d453a950ecd3917c7466e214fb47e"],
+  "siteindex-edm-build@1.2.0": ["de6fd5143ed2e89e28e0365ae51fddf1a3f9124ae697f60eff48ed31752cac0e", "c2decfdf4fb6b3a4ba2a5dfbe115bf564a7854dc4090906b2a25f07b53858acf"],
+  "siteindex-edm-manual-image@1.0.0": ["88e776558a120590f8840dedb0964e3622eb89023b7c4319808e241fe8ed14dd"],
+  "siteindex-edm-manual-image@1.1.0": ["c6e53352da62eeb91f237634dce6a85da7d789df00213d112bf0ad8194c324ca", "2712baefb243e711dd982d1924739132427b740cd31b500be7e222feb555885d"],
+  "siteindex-edm-mc-send@1.0.0": ["3d8a3584dc671a7201605ded4b57cae2feab6f976ef39039a4af6f5886888b28", "1ccdaa0ba615dff6c36ff9024cb6622bd1a40d8873a2368f51f6134a213834f3"],
+  "siteindex-edm-plan@1.0.0": ["f1441ba79fb5f89c5c77f00fd10ded17f8a7a5554c7be0d8585624c080f6ee31"],
+  "siteindex-edm-plan@1.1.0": ["ed7e336902b3047f1f242d79ea21b00aac734d98293760fd91f6b21b823a5426", "8e3c53a97d2f0314567e4caae7afabff2bf80114ae2142b7bb6602fb2d8bc7ae"],
+  "sku-media-enrich@1.1.0": ["b27a16720725a317b9316beda7d1070cea68cd5c3d7ac018dcee5b41ac01bcde"],
+  "sku-media-enrich@1.2.0": ["eb0351293be082da65501f13d4d2678529046d88589a6690798d3fab4cdf1b84"],
+  "sku-media-enrich@1.3.0": ["4ff8d858df4df60dec82090fea771b29f1ae691cdd10747089f8afde95ada2a8", "2734ceb07b04ad63e75dc6a38787c41bbd9d75261de1f2cb7276b8f697800947"],
+  "stock-report@1.1.0": ["ff928a5f89d1aac06853929491c821eff863952a8282c558f6521b73ca395aec", "50f691018ff4a369ae235e1c2dc072285a5b67996941b37021ec43532c020753"],
+};
+
 function skillError(code: SiteIndexError["code"], message: string, detail?: string): SiteIndexError {
   return { code, message, ...(detail ? { detail } : {}) };
 }
@@ -254,6 +280,12 @@ function resolveCustomDirectory(value: string, homeDirectory: string): string | 
 
 function hashContent(content: string): string {
   return createHash("sha256").update(content).digest("hex");
+}
+
+function isOfficialLegacyCopy(name: string, version: string | undefined, content: string): boolean {
+  if (!version) return false;
+  const hashes = OFFICIAL_SKILL_HASHES[`${name}@${version}`];
+  return hashes?.includes(hashContent(content.replace(/\r\n?/g, "\n"))) ?? false;
 }
 
 async function readManifest(filePath: string): Promise<SkillManifest> {
@@ -455,8 +487,13 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
       }
       const managedVersion = Array.isArray(manifest.skills)
         ? manifest.skills.find((entry) => entry.name === name)?.version : manifest.skills[name];
+      const officialLegacyCopy = Boolean(
+        target.projectPath && content !== null && managedVersion === currentVersion
+        && manifest.hashes?.[name] === undefined && isOfficialLegacyCopy(name, managedVersion, content),
+      );
       if (content !== null && content !== document.content
-        && (!managedVersion || !manifest.hashes?.[name] || manifest.hashes[name] !== hashContent(content))) {
+        && (!managedVersion || !manifest.hashes?.[name] || manifest.hashes[name] !== hashContent(content))
+        && !officialLegacyCopy) {
         throw { ...skillError("CONFIG_INVALID", `已跳过 ${target.name} 的 ${name}：文件存在本地修改或缺少受管 hash，已保留本地副本。`),
           local_modified: true };
       }
