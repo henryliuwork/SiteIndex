@@ -116,6 +116,44 @@ Skill 查找顺序：优先读取 `workspace.paths.skills.dir`（模板默认 `.
 - 只有在来源请求、完整性检查和格式校验均成功后才替换对应快照。认证/权限/网络失败、响应不完整或写入失败时保留旧文件；如果原文件不存在，则保持缺失并报告原因。写入同目录临时文件后原子替换，使用 UTF-8 无 BOM、2 空格缩进并以换行结尾；写后重新读取并核对 `source`、项目资源、日期范围和指标。
 - 两个文件分别提交，不能因一个失败而清空或重写另一个。SiteIndex 只读展示这些快照，不会替 Agent 获取数据或刷新数据。
 
+#### 可复制的最小合成示例
+
+以下片段只演示结构；站点与页面地址均使用保留测试域 `.example.test`，不得把示例指标当作项目事实。
+
+GA4（`DATA_ROOT/analytics/ga4.json`）：
+
+```json
+{
+  "version": 1,
+  "source": "ga4",
+  "site_url": "https://shop.example.test/",
+  "from": "2026-12-01",
+  "to": "2026-12-07",
+  "updated_at": "2026-12-08T02:00:00Z",
+  "totals": { "sessions": 0, "active_users": null, "key_events": 0 },
+  "pages": [
+    { "url": "https://shop.example.test/", "sessions": 0, "active_users": null, "key_events": 0 }
+  ]
+}
+```
+
+GSC（`DATA_ROOT/analytics/gsc.json`）：
+
+```json
+{
+  "version": 1,
+  "source": "gsc",
+  "site_url": "https://shop.example.test/",
+  "from": "2026-12-01",
+  "to": "2026-12-07",
+  "updated_at": "2026-12-08T02:00:00Z",
+  "totals": { "clicks": 3, "impressions": 20, "ctr": 0.15, "position": 4.2 },
+  "pages": [
+    { "url": "https://shop.example.test/", "clicks": 3, "impressions": 20, "ctr": 0.15, "position": 4.2 }
+  ]
+}
+```
+
 `sku_media.csv` 的 `image_source_preference` 是可选的逐 SKU 来源偏好：`feed` 或 `manual`。空值/缺失表示沿用自动选图；父 SKU 的偏好不传播给子 SKU。`products.jsonl` 的 `image_source` 与 `image_url` 表示当前实际解析出的来源与图片地址。
 
 ## 查询与台账命令

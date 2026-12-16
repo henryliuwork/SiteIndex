@@ -254,7 +254,7 @@ describe("desktop skill service", () => {
     expect(skills).toHaveLength(11);
     expect(skills.every((skill) => skill.reads.length > 0)).toBe(true);
     for (const [name, version] of [
-      ["siteindex-data", "1.3.0"],
+      ["siteindex-data", "1.4.0"],
       ["siteindex-edm-plan", "1.1.0"],
       ["siteindex-edm-build", "1.2.0"],
       ["siteindex-edm-mc-send", "1.0.0"],
@@ -272,6 +272,14 @@ describe("desktop skill service", () => {
     const data = await service.get("siteindex-data");
     expect(data.body).toContain("UTF-8 无 BOM、LF 换行");
     expect(data.body).toContain("不得编造 SKU、价格、库存状态或数量、图片 URL");
+    const snapshots = [...data.body.matchAll(/```json\s*([\s\S]*?)```/g)].map(([, json]) => JSON.parse(json));
+    expect(snapshots.map((snapshot) => snapshot.source).sort()).toEqual(["ga4", "gsc"]);
+    for (const snapshot of snapshots) {
+      expect(snapshot.site_url).toBe("https://shop.example.test/");
+      for (const page of snapshot.pages) {
+        expect(new URL(page.url).hostname.endsWith(".example.test")).toBe(true);
+      }
+    }
   });
 
   it("routes manual images through the CLI while the older skill only writes tags", async () => {
