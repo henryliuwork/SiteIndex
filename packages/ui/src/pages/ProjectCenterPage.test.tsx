@@ -14,6 +14,7 @@ const pendingEmptyWorkspaceHandlers = [
   "workspace.check",
 ];
 const pendingImportHandlers = ["workspace.importCheck"];
+const pendingDirectoryUpdateHandlers = ["workspace.updateDirectory"];
 let pendingHandlersOverride: readonly string[] | undefined;
 
 vi.mock("./workspace-capabilities", async (importOriginal) => {
@@ -497,14 +498,35 @@ describe("ProjectCenterPage workspace import check", () => {
     const mockApi = createMockApi();
     mockApi.jobs.history = vi.fn(async () => []);
     setTestApiOverrides({ api: mockApi, isMockApi: false, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
-    mockWorkspaceCapabilities(pendingImportHandlers);
+    mockWorkspaceCapabilities([...pendingImportHandlers, ...pendingDirectoryUpdateHandlers]);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><ProjectCenterPage /></MemoryRouter></QueryClientProvider></ToastProvider>);
 
     fireEvent.click(await screen.findByRole("button", { name: "Demo Catalog更多操作" }));
     expect(screen.queryByRole("button", { name: "识别并检查工作区" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "更新项目 Skill" })).toBeNull();
     expect(screen.queryByRole("dialog", { name: /识别并检查工作区/ })).toBeNull();
   });
+
+  it("opens the optional workspace update dialog from a project action", async () => {
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    const mockApi = createMockApi();
+    mockApi.jobs.history = vi.fn(async () => []);
+    const updateDirectory = vi.spyOn(mockApi.workspace!, "updateDirectory");
+    setTestApiOverrides({ api: mockApi, isMockApi: true });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><ProjectCenterPage /></MemoryRouter></QueryClientProvider></ToastProvider>);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Demo Catalog更多操作" }));
+    fireEvent.click(screen.getByRole("button", { name: "更新项目 Skill" }));
+    const dialog = await screen.findByRole("dialog", { name: "更新项目工作区" });
+    expect(await within(dialog).findByText("可补充的缺失内容 · 2")).toBeTruthy();
+    expect(updateDirectory).toHaveBeenCalledWith("demo2", undefined);
+  }, 25_000);
 
   it("shows the SiteIndexError message and lets the user retry", async () => {
     vi.stubGlobal("ResizeObserver", class {

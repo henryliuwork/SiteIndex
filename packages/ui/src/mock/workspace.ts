@@ -1,6 +1,7 @@
 import { pathsFor, type SiteIndexApi, type SiteIndexError, type WorkspaceCreateInput, type WorkspaceCreateResult, type WorkspaceImportIssue } from "@siteindex/shared";
 import { reply } from "./context";
 
+
 const workspacePaths = pathsFor("workspace");
 const workspaceManifestPath = workspacePaths.index + "/workspace.json";
 const workspaceMetadataIssue: WorkspaceImportIssue = {
@@ -47,6 +48,7 @@ export interface WorkspaceMock {
 export function createWorkspaceMock(): WorkspaceMock {
   const createdByTarget = new Map<string, string[]>();
   const repairedImports = new Set<string>();
+  const updatedDirectories = new Map<string, string[]>();
 
   const createNow = (input: WorkspaceCreateInput): WorkspaceCreateResult => {
     const path = input.targetDir.trim();
@@ -65,7 +67,7 @@ export function createWorkspaceMock(): WorkspaceMock {
     return { path, created };
   };
 
-  const api: NonNullable<SiteIndexApi["workspace"]> = {
+  const api: WorkspaceMock["api"] = {
     check: (targetDir) => reply(() => {
       const key = normalizeTarget(targetDir);
       if (!key) throw { code: "CONFIG_INVALID", message: "工作区目录无效，请选择一个项目文件夹。" } satisfies SiteIndexError;
@@ -121,6 +123,25 @@ export function createWorkspaceMock(): WorkspaceMock {
         ],
         repaired: [],
       };
+    }),
+    updateDirectory: (id, options) => reply(() => {
+      const projectId = String(id);
+      const alreadyAdded = updatedDirectories.get(projectId) ?? [];
+      const candidates: WorkspaceImportIssue[] = [
+        { path: ".siteindex-skills/README.md", code: "workspace_guide_missing", message: "缺少工作区 Skill 使用说明，可新增模板。", auto_fixable: true },
+        { path: ".siteindex-skills/manifest.json", code: "workspace_manifest_missing", message: "缺少 Skill 清单，可新增空清单。", auto_fixable: true },
+        { path: "_agent/skills/legacy-helper/SKILL.md", code: "legacy_skill_preserved", message: "检测到旧目录内容；更新不会迁移或改写该文件。", auto_fixable: false },
+      ];
+      const missing = candidates.filter((issue) => !issue.auto_fixable || !alreadyAdded.includes(issue.path));
+      if (options?.apply) {
+        const addedNow = candidates.filter((issue) => issue.auto_fixable && !alreadyAdded.includes(issue.path)).map(({ path }) => path);
+        updatedDirectories.set(projectId, [...alreadyAdded, ...addedNow]);
+        return {
+          issues: missing.filter((issue) => !issue.auto_fixable),
+          repaired: addedNow,
+        };
+      }
+      return { issues: missing, repaired: [] };
     }),
   };
 

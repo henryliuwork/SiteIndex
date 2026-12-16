@@ -4,6 +4,7 @@ export interface WorkspaceCapabilities {
   wizardAvailable: boolean;
   emptyWorkspaceAvailable: boolean;
   importCheckAvailable: boolean;
+  updateDirectoryAvailable: boolean;
   explainWizardUnavailable: boolean;
   explainEmptyWorkspaceUnavailable: boolean;
 }
@@ -25,6 +26,7 @@ export function getWorkspaceCapabilities(
   const createAvailable = methodAvailable("workspace.create", typeof api.workspace?.create === "function", isMockApi, pendingHandlers);
   const createOnlyAvailable = methodAvailable("projects.createWorkspaceOnly", typeof api.projects.createWorkspaceOnly === "function", isMockApi, pendingHandlers);
   const importCheckAvailable = methodAvailable("workspace.importCheck", typeof api.workspace?.importCheck === "function", isMockApi, pendingHandlers);
+  const updateDirectoryAvailable = methodAvailable("workspace.updateDirectory", typeof api.workspace?.updateDirectory === "function", isMockApi, pendingHandlers);
   const wizardAvailable = checkAvailable && createAvailable;
   const emptyWorkspaceAvailable = checkAvailable && createOnlyAvailable;
 
@@ -32,6 +34,7 @@ export function getWorkspaceCapabilities(
     wizardAvailable,
     emptyWorkspaceAvailable,
     importCheckAvailable,
+    updateDirectoryAvailable,
     explainWizardUnavailable: !isMockApi && !wizardAvailable,
     explainEmptyWorkspaceUnavailable: !isMockApi && !emptyWorkspaceAvailable,
   };
