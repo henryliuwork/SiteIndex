@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectId, SkillPlatform } from "@siteindex/shared";
 import { createSkillService, type SkillProject } from "./skill-service.js";
@@ -49,6 +50,48 @@ afterEach(async () => {
 });
 
 describe("desktop skill service", () => {
+  it("upgrades the unchanged official blog-writer v1.1.0 copy from a legacy manifest without a hash", async () => {
+    const root = await temporaryDirectory("siteindex-skill-official-legacy-");
+    const projectPath = path.join(root, "project");
+    const skillsRoot = path.join(projectPath, SITEINDEX_SKILLS_DIR);
+    const source = fileURLToPath(new URL("../../../../skills/", import.meta.url));
+    const legacy = (await readFile(new URL("./fixtures/blog-writer-v1.1.0.md", import.meta.url), "utf8")).replace(/\n/g, "\r\n");
+    await projectConfig(projectPath);
+    await mkdir(path.join(skillsRoot, "blog-writer"), { recursive: true });
+    await writeFile(path.join(skillsRoot, "blog-writer", "SKILL.md"), legacy);
+    await writeFile(path.join(skillsRoot, "manifest.json"), JSON.stringify({ version: 1, skills: { "blog-writer": "1.1.0" } }));
+    const service = skillService(source, path.join(root, "home"), [{ id: "project", path: projectPath }]);
+
+    await service.install("blog-writer", "project:project");
+
+    const updated = await readFile(path.join(skillsRoot, "blog-writer", "SKILL.md"), "utf8");
+    const bundled = await readFile(path.join(source, "blog-writer", "SKILL.md"), "utf8");
+    const manifest = JSON.parse(await readFile(path.join(skillsRoot, "manifest.json"), "utf8"));
+    expect(updated).toBe(bundled);
+    expect(manifest).toMatchObject({ version: 1, skills: { "blog-writer": expect.stringMatching(/^\d+\.\d+\.\d+$/) } });
+    expect(manifest.hashes["blog-writer"]).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("keeps an edited historical blog-writer copy when its legacy manifest has no hash", async () => {
+    const root = await temporaryDirectory("siteindex-skill-edited-legacy-");
+    const projectPath = path.join(root, "project");
+    const skillsRoot = path.join(projectPath, SITEINDEX_SKILLS_DIR);
+    const source = fileURLToPath(new URL("../../../../skills/", import.meta.url));
+    const legacy = `${await readFile(new URL("./fixtures/blog-writer-v1.1.0.md", import.meta.url), "utf8")}\nLocal note\n`;
+    const manifestText = JSON.stringify({ version: 1, skills: { "blog-writer": "1.1.0" } });
+    await projectConfig(projectPath);
+    await mkdir(path.join(skillsRoot, "blog-writer"), { recursive: true });
+    await writeFile(path.join(skillsRoot, "blog-writer", "SKILL.md"), legacy);
+    await writeFile(path.join(skillsRoot, "manifest.json"), manifestText);
+    const service = skillService(source, path.join(root, "home"), [{ id: "project", path: projectPath }]);
+
+    await expect(service.install("blog-writer", "project:project")).rejects.toMatchObject({
+      code: "CONFIG_INVALID", message: expect.stringContaining("已保留本地副本"),
+    });
+    await expect(readFile(path.join(skillsRoot, "blog-writer", "SKILL.md"), "utf8")).resolves.toBe(legacy);
+    await expect(readFile(path.join(skillsRoot, "manifest.json"), "utf8")).resolves.toBe(manifestText);
+  });
+
   it("uses the project-root skills directory for new workspaces", async () => {
     const root = await temporaryDirectory("siteindex-skill-root-");
     const projectPath = path.join(root, "project");
