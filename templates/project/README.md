@@ -16,6 +16,7 @@
 
 ## 工作规则与偏好
 - 在项目设置连接 ERP 并手动同步后，按 siteindex-data 读取 `DATA_ROOT/erp/snapshot.json`。ERP 凭据仅在软件内配置，勿写入项目。
+- GA4 / Search Console 数据仅在已有授权账号的 Agent 按 `siteindex-data` 写入可选聚合快照后可用：`DATA_ROOT/analytics/ga4.json`、`DATA_ROOT/analytics/gsc.json`。核对站点与日期范围；SiteIndex 不登录、不自动同步。访问或写入失败时保留旧快照，不把凭据写入项目。
 <!-- 文案调性补充、命名规范、交付格式、哪些操作必须先确认；也可在此约定常用成果存放位置 -->
 - 成果存放位置按本节约定或用户当次指定；SiteIndex 不管理项目工作目录。
 - 仅将明确允许的台账写入 `DATA_ROOT` 中指定的文件；路径按 `siteindex-data` 的项目布局规则解析。数据缺失或冲突时先询问，不要编造 SKU、价格、库存、图片 URL。

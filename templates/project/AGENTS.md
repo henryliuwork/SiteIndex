@@ -4,9 +4,10 @@
 
 ## 多 Agent 协作指南（GrokBot / QwenPaw / OpenMausBot / Claude Code / Codex）
 
-- **数据只读边界**：数据根目录由 `siteindex-data` 按布局解析为 `DATA_ROOT`；数据文件均由 SiteIndex 抓取与维护，Agent 仅可读取，禁止直接覆盖或手动编辑。
+- **数据读写边界**：数据根目录由 `siteindex-data` 按布局解析为 `DATA_ROOT`；SiteIndex 维护的数据文件均只读。例外仅有该 Skill 明确允许的台账，以及由已有授权账号的 Agent 按 Skill 原子写入的 `analytics/ga4.json`、`analytics/gsc.json` 聚合快照；SiteIndex 不负责连接或同步 GA4/GSC。
 - **各板块核心数据入口**：
   - 产品与库存：`views/products.jsonl`、`views/sku_stock.jsonl`、`inventory/latest.jsonl`、`inventory/events/`
+  - GA4 与 Search Console（可选）：`analytics/ga4.json`、`analytics/gsc.json`；只引用来源汇总和按页面聚合的数据，按 siteindex-data 核对项目与日期范围。
   - ERP（可选）：只读 `DATA_ROOT/erp/snapshot.json`，按 siteindex-data 核对经营范围、时间和 SKU 关系。
   - SEO 与收录：`seo/pages.jsonl`、`seo/issues.jsonl`、`seo/links.jsonl`、`seo/index_history.jsonl`
   - 博客管理：`content/blog_index.jsonl`、`content/keywords.jsonl`

@@ -1,6 +1,6 @@
 ---
 name: siteindex-data
-version: 1.3.0
+version: 1.4.0
 description: SiteIndex 项目数据目录、字段、查询命令与台账写入规则的基础参考。所有 SiteIndex 场景 skill 应先遵循本 skill。
 reads:
   - README.md
@@ -11,6 +11,8 @@ reads:
   - DATA_ROOT/
 writes:
   - DATA_ROOT/content/keywords.jsonl
+  - DATA_ROOT/analytics/ga4.json
+  - DATA_ROOT/analytics/gsc.json
   - DATA_ROOT/ledgers/sku_media.csv
   - DATA_ROOT/ledgers/sku_tags.csv
   - DATA_ROOT/ledgers/edm_campaigns.jsonl
@@ -29,7 +31,7 @@ writes:
    - 工作区 `01-brand` ~ `07-reports` 及 `_outputs` 下**已沉淀的文档、邮件模板、下载报表与待审产物只读清单**
    - 全站分类目录、价格带、导语摘要与代表商品 handle
    - 主推在售商品速查（含核心卖点 `highlights` 与规格参数 `specs`）、近期 EDM 活动冷却期及当前高优待办
-4. **第四步**：根据具体任务按需读取下方对应数据表或调用 `siteindex query` / MCP 工具。只把台账写入 `DATA_ROOT` 中允许写入的文件；自动生成的数据由 SiteIndex 维护。
+4. **第四步**：根据具体任务按需读取下方对应数据表或调用 `siteindex query` / MCP 工具。只把台账写入 `DATA_ROOT` 中允许写入的文件；自动生成的数据由 SiteIndex 维护。GA4/GSC 快照按本 Skill 的专门规则处理。
 
 ## 任务路由
 
@@ -56,6 +58,9 @@ Skill 查找顺序：优先读取 `workspace.paths.skills.dir`（模板默认 `.
 - DATA_ROOT/site/：robots.txt、sitemaps.json、tech.json（全站免邮/退换/保修政策、关键页面 URL、联系方式与社媒链接）。
 - DATA_ROOT/catalog/：sku 主表、产品详情、分类。
 - DATA_ROOT/inventory/：当前库存、库存事件、每日分类汇总。
+- DATA_ROOT/analytics/（可选）：由已绑定相应账号的 Agent 提供的 GA4 与 GSC 聚合快照；SiteIndex 只读取，不连接账号、不自动同步。
+- DATA_ROOT/analytics/ga4.json（可选）：GA4 聚合快照；无文件时表示当前没有可读的 GA4 快照。
+- DATA_ROOT/analytics/gsc.json（可选）：Search Console 聚合快照；与 SiteIndex 自有的 `seo/index_history.jsonl` 分开，不修改原生 GSC 历史。
 - DATA_ROOT/erp/snapshot.json（可选，只读）：先核对 scope 中的品牌、店铺、国家，并说明统计区间 from 至 to 和同步时间 synced_at。文件缺失时仅报告网站数据。
   - 按 rows[].sku 关联网站 SKU。只有 match 为 matched 且 sales_30d 有值时才引用近 30 个完整日的销量。零是有效值，缺失不能填零。
   - unmatched、ambiguous、shared 分别表示未匹配、多个候选、多个网站 SKU 共用一个 ERP 子 SKU。列出待核对项，不分摊或重复累计销量。
@@ -81,6 +86,8 @@ Skill 查找顺序：优先读取 `workspace.paths.skills.dir`（模板默认 `.
 | DATA_ROOT/inventory/latest.jsonl | sku | stock_status、qty、since、checked_at |
 | DATA_ROOT/inventory/events/YYYY-MM.jsonl | date + sku + type | from、to、category、title；type 为 stock_change、price_change、new_sku、removed_sku、restored_sku 或 feed_anomaly |
 | DATA_ROOT/inventory/daily_summary.csv | date + category | total、in_stock、out_of_stock、preorder、unknown |
+| DATA_ROOT/analytics/ga4.json | version=1 快照 | source=`ga4`、site_url、from、to、updated_at、totals.sessions/active_users/key_events、pages[].url/sessions/active_users/key_events（指标可为 null） |
+| DATA_ROOT/analytics/gsc.json | version=1 快照 | source=`gsc`、site_url、from、to、updated_at、totals.clicks/impressions/ctr/position、pages[].url/clicks/impressions/ctr/position（指标可为 null；ctr 范围 0–1） |
 | DATA_ROOT/seo/pages.jsonl | url | page_type、status_code、title、meta_description、canonical、indexable、in_sitemap、google_indexed、schema_types、links_internal_in、last_crawled |
 | DATA_ROOT/seo/issues.jsonl | url + rule | severity、detail、status、first_seen、last_seen |
 | DATA_ROOT/seo/links.jsonl | from + to + anchor | to_type、nofollow |
@@ -96,6 +103,56 @@ Skill 查找顺序：优先读取 `workspace.paths.skills.dir`（模板默认 `.
 | DATA_ROOT/logs/validation.json | 不适用（报告） | checked_at、trigger、summary、files[].path、kind、status、rule、message、line、repair |
 | DATA_ROOT/design/tokens.json、DATA_ROOT/design/brand.md | 不适用 | colors、typography、spacing、radius、buttons、email_safe 及面向 Agent 的视觉与 EDM 邮件安全内联样式规范手册 |
 | DATA_ROOT/site/sitemaps.json、DATA_ROOT/site/tech.json | 不适用 | sitemap 与全站技术/政策档案（`key_pages`、`policies` 免邮/退换/保修、`contact` 客服邮箱电话、`social_links`、`trust_badges`） |
+
+### GA4 / GSC 聚合快照
+
+这些是已授权 Agent 提供的可选来源，不是 SiteIndex 的 OAuth、定时同步或联网抓取功能。Agent 必须使用其已绑定且获准访问的 GA4/Search Console 账号；不得要求用户把账号凭据复制到项目，也不得调用 SiteIndex 外的未授权账号。
+
+- 写入前核对当前项目与账号中选定的网站/资源一致，并确认用户指定的 `from`、`to` 日期范围；日期必须是 `YYYY-MM-DD`。项目或范围不明确时先询问，不自行挑选其他站点或扩大时间窗。
+- GA4 文件 `DATA_ROOT/analytics/ga4.json` 的 `source` 必须为 `ga4`；指标仅为 `sessions`、`active_users`、`key_events`。GSC 文件 `DATA_ROOT/analytics/gsc.json` 的 `source` 必须为 `gsc`；指标仅为 `clicks`、`impressions`、`ctr`、`position`。
+- 两种快照均包含 `version: 1`、`source`、`site_url`、`from`、`to`、`updated_at`、`totals`、`pages`。`updated_at` 使用带时区的 ISO 8601 时间。`pages` 可为空；每项按 `url` 标识页面并包含该来源的上述指标。
+- `totals` 与每条 `pages[]` 记录都必须包含该来源列出的全部指标字段；每个指标使用数字或 `null`。真实的 `0` 必须保留为 `0`；缺失值写 `null`，不可补零。GA4 与 GSC 各自独立读取、验证和保存；一个来源不可用不阻止另一个来源的有效快照。
+- `totals` 必须采用来源返回的汇总指标，不得通过相加 `pages` 推算；不得纳入用户级或其他非聚合数据。不得把 GA4/GSC 快照写进 `seo/index_history.jsonl` 或覆盖 SiteIndex 维护的数据。
+- 只有在来源请求、完整性检查和格式校验均成功后才替换对应快照。认证/权限/网络失败、响应不完整或写入失败时保留旧文件；如果原文件不存在，则保持缺失并报告原因。写入同目录临时文件后原子替换，使用 UTF-8 无 BOM、2 空格缩进并以换行结尾；写后重新读取并核对 `source`、项目资源、日期范围和指标。
+- 两个文件分别提交，不能因一个失败而清空或重写另一个。SiteIndex 只读展示这些快照，不会替 Agent 获取数据或刷新数据。
+
+#### 可复制的最小合成示例
+
+以下片段只演示结构；站点与页面地址均使用保留测试域 `.example.test`，不得把示例指标当作项目事实。
+
+GA4（`DATA_ROOT/analytics/ga4.json`）：
+
+```json
+{
+  "version": 1,
+  "source": "ga4",
+  "site_url": "https://shop.example.test/",
+  "from": "2026-12-01",
+  "to": "2026-12-07",
+  "updated_at": "2026-12-08T02:00:00Z",
+  "totals": { "sessions": 0, "active_users": null, "key_events": 0 },
+  "pages": [
+    { "url": "https://shop.example.test/", "sessions": 0, "active_users": null, "key_events": 0 }
+  ]
+}
+```
+
+GSC（`DATA_ROOT/analytics/gsc.json`）：
+
+```json
+{
+  "version": 1,
+  "source": "gsc",
+  "site_url": "https://shop.example.test/",
+  "from": "2026-12-01",
+  "to": "2026-12-07",
+  "updated_at": "2026-12-08T02:00:00Z",
+  "totals": { "clicks": 3, "impressions": 20, "ctr": 0.15, "position": 4.2 },
+  "pages": [
+    { "url": "https://shop.example.test/", "clicks": 3, "impressions": 20, "ctr": 0.15, "position": 4.2 }
+  ]
+}
+```
 
 `sku_media.csv` 的 `image_source_preference` 是可选的逐 SKU 来源偏好：`feed` 或 `manual`。空值/缺失表示沿用自动选图；父 SKU 的偏好不传播给子 SKU。`products.jsonl` 的 `image_source` 与 `image_url` 表示当前实际解析出的来源与图片地址。
 
@@ -153,7 +210,7 @@ siteindex ledger delete <project> <ledger> <primary-key> --json
 - JSON 使用 2 空格缩进并以换行结尾。日期为 YYYY-MM-DD；时间为带时区的 ISO 8601；空值为 null。
 - 合并时保留其他行和未知但合法的字段；不要重排字段、改写无关值或修改自动生成数据。
 - 直接落盘应先写同目录临时文件，再原子替换目标文件；不要留下半截文件。
-- 默认只写上述台账路径。README 用户区块仅在用户明确要求时编辑；不要写 index 内自动生成的数据。
+- 默认只写上述台账路径；GA4/GSC 文件只能按本 Skill 的专门快照流程写入。README 用户区块仅在用户明确要求时编辑；不要写入 SiteIndex 维护的其他数据。
 
 ## 不得编造
 

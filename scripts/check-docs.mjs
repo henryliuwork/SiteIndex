@@ -116,7 +116,7 @@ const dataSpec = read("docs/DATA_SPEC.md");
 const pathConstants = read("packages/shared/src/paths.ts");
 const knownDataFiles = new Set([
   ...[...pathConstants.matchAll(/:\s*"(?:index|_site-index)\/([^"]+)"/g)].map((match) => match[1]),
-  ...[...dataSpec.matchAll(/`((?:catalog|inventory|seo|content|ledgers|views|logs|design|site|gsc|todos|reports|archive)\/[A-Za-z0-9_.<>*-]+(?:\/[A-Za-z0-9_.<>*-]+)*)`/g)].map((match) => match[1]),
+  ...[...dataSpec.matchAll(/`((?:analytics|catalog|inventory|seo|content|ledgers|views|logs|design|site|gsc|todos|reports|archive)\/[A-Za-z0-9_.<>*-]+(?:\/[A-Za-z0-9_.<>*-]+)*)`/g)].map((match) => match[1]),
 ]);
 const knownDataDirs = new Set([
   ...[...knownDataFiles].flatMap((file) => {
@@ -145,6 +145,8 @@ const criticalFields = new Map([
   ["inventory/latest.jsonl", ["sku", "stock_status", "qty", "checked_at"]],
   ["inventory/events/YYYY-MM.jsonl", ["date", "sku", "type", "from", "to"]],
   ["inventory/daily_summary.csv", ["date", "category", "total", "in_stock", "out_of_stock", "preorder", "unknown"]],
+  ["analytics/ga4.json", ["version", "source", "site_url", "from", "to", "updated_at", "totals", "pages", "url", "sessions", "active_users", "key_events"]],
+  ["analytics/gsc.json", ["version", "source", "site_url", "from", "to", "updated_at", "totals", "pages", "url", "clicks", "impressions", "ctr", "position"]],
   ["seo/pages.jsonl", ["url", "page_type", "status_code", "indexable", "in_sitemap", "last_crawled"]],
   ["seo/issues.jsonl", ["url", "rule", "severity", "detail", "status", "first_seen", "last_seen"]],
   ["seo/links.jsonl", ["from", "to", "anchor"]],
@@ -157,6 +159,13 @@ for (const [file, fields] of criticalFields) {
       failures.push(`[skills/siteindex-data/SKILL.md] ${file} 缺少关键字段：${field}`);
     }
   }
+}
+for (const [file, value] of [
+  ["analytics/ga4.json", "source=`ga4`"],
+  ["analytics/gsc.json", "source=`gsc`"],
+]) {
+  const row = dataSkill.split("\n").find((line) => line.includes(`DATA_ROOT/${file} |`)) ?? "";
+  assertContains("skills/siteindex-data/SKILL.md", row, value, `${file} 的来源标记应与文件一致`);
 }
 
 const workspaceManifest = JSON.parse(read("templates/workspace/_site-index/workspace.json"));
