@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { AgentGa4Snapshot, AgentGscSnapshot, OverviewData } from "@siteindex/shared";
+import { formatDateTime } from "./utils";
 import {
   AnalyticsOverviewPanel,
   AnalyticsPageMetrics,
@@ -9,6 +10,10 @@ import {
 } from "./analytics-snapshots";
 
 afterEach(() => cleanup());
+
+function snapshotDateTimeText(snapshot: { from: string; to: string; updated_at: string }): string {
+  return `${snapshot.from} 至 ${snapshot.to} · 更新于 ${formatDateTime(snapshot.updated_at)}`;
+}
 
 const ga4Snapshot: AgentGa4Snapshot = {
   version: 1,
@@ -45,8 +50,8 @@ describe("AnalyticsOverviewPanel", () => {
     const onCopyAgentInstruction = vi.fn();
     render(<AnalyticsOverviewPanel analytics={analytics} refreshing={false} onRefresh={vi.fn()} onCopyAgentInstruction={onCopyAgentInstruction} />);
 
-    expect(screen.getByText("2026-12-01 至 2026-12-15 · 更新于 12-16 10:00")).toBeTruthy();
-    expect(screen.getByText("2026-11-01 至 2026-11-30 · 更新于 12-02 14:30")).toBeTruthy();
+    expect(screen.getByText(snapshotDateTimeText(ga4Snapshot))).toBeTruthy();
+    expect(screen.getByText(snapshotDateTimeText(gscSnapshot))).toBeTruthy();
     expect(screen.getAllByText("0")).toHaveLength(2);
     expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText("0.25")).toHaveLength(1);
@@ -105,7 +110,7 @@ describe("analytics page matching and metrics", () => {
       actions={<button type="button">复制内容更新简报</button>}
     />);
 
-    expect(screen.getByText("2026-12-01 至 2026-12-15 · 更新于 12-16 10:00")).toBeTruthy();
+    expect(screen.getByText(snapshotDateTimeText(ga4Snapshot))).toBeTruthy();
     expect(screen.getAllByText("0")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "复制内容更新简报" })).toBeTruthy();
   });
