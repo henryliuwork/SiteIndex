@@ -86,6 +86,15 @@ async function renderSettings(initialEntry: string, omitGsc = false, initialGscP
 }
 
 describe("项目设置单页区块", () => {
+  it("集成分区挂载 ERP 设置表单且没有嵌套表单", async () => {
+    await renderSettings("/p/demo/settings/config?section=integrations");
+    const endpoint = await screen.findByLabelText("ERP 接口地址");
+    const form = endpoint.closest("form");
+    expect(form).toBeTruthy();
+    expect(form?.parentElement?.closest("form")).toBeNull();
+    expect(document.querySelectorAll("form")).toHaveLength(1);
+  });
+
   it("目录检查弹窗不切换设置区并保留未保存配置草稿", async () => {
     const { mockApi, updateConfig } = await renderSettings("/p/demo/settings/config?section=crawl");
     const updateDirectory = vi.spyOn(mockApi.workspace!, "updateDirectory");

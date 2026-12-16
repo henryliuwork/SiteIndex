@@ -4,11 +4,11 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Download, ExternalLink, FileText, Image as ImageIcon, MoreHorizontal, Plus, RefreshCw, Settings2, Tag, Trash2, TrendingUp, X } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { EXIT, type HistoryRange, type InventorySummary, type InventoryTimelineRange, type InventoryTimelineSegment, type ListQuery, type ProductFilters, type ProductFull, type ProductVariantStock, type SkuGroupingRule, type SkuRecord, type SkuStockFilters, type SkuStockView, type StockStatus, type TagStat } from "@siteindex/shared";
+import { EXIT, type ErpSnapshot, type ErpStatus, type HistoryRange, type InventorySummary, type InventoryTimelineRange, type InventoryTimelineSegment, type ListQuery, type ProductFilters, type ProductFull, type ProductVariantStock, type SkuGroupingRule, type SkuRecord, type SkuStockFilters, type SkuStockView, type StockStatus, type TagStat } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, Drawer, DrawerKeyValueList, DrawerList, DrawerMetricGrid, DrawerSection, DrawerState, FilterBar, FilterCheckbox, formatDateTime, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, Select, SummaryLine, TableToolbar, useToast, stockTone } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, Drawer, DrawerKeyValueList, DrawerList, DrawerMetricGrid, DrawerSection, DrawerState, FilterBar, FilterCheckbox, formatDateTime, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, Select, SummaryLine, TableToolbar, useToast, stockTone, erpSnapshotQueryKey } from "../components";
 import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
 import { formatInventoryDetailDuration, formatInventoryTableDuration, InventoryHistoryCell, InventoryRateCell } from "./inventory/table-cells";
 import { hasFeedlessProductCollection } from "./project-settings-config/product-source";
@@ -17,6 +17,7 @@ import { SkuGroupingRuleDrawer } from "./products/sku-grouping-drawer";
 import { InventoryTrendDrawer } from "./products/trend-drawer";
 import { formatInStockVariants, formatPriceRange, formatProductPrice, isPositivePrice, productStockStatus, matchesFilteredStockRows, matchesProductManagementSearch, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus, type ProductManagementRow } from "./products/merged-rows";
 import { ProductScenarioSection } from "./products/drawer/scenario-sections";
+import { ErpResultsDrawer, erpResultColumns } from "./products/erp-results-drawer";
 
 const stockOptions = [
   { value: "all", label: "全部" }, { value: "in_stock", label: "有货" }, { value: "out_of_stock", label: "缺货" },
@@ -38,6 +39,13 @@ const summaryMetrics: readonly SummaryMetric[] = ["in_stock", "changed", "out_of
 
 function parseSummaryMetric(value: string | null): SummaryMetric | null {
   return summaryMetrics.find((metric) => metric === value) ?? null;
+}
+
+function erpSnapshotMatchesCurrentScope(snapshot: ErpSnapshot | null | undefined, status: ErpStatus | undefined): snapshot is ErpSnapshot {
+  return Boolean(snapshot && status?.connected && status.scope
+    && snapshot.scope.brand === status.scope.brand
+    && snapshot.scope.shop === status.scope.shop
+    && snapshot.scope.country === status.scope.country);
 }
 
 function initialQuery(): ProductManagementQuery { return { page: 1, pageSize: 50, filters: { parent_only: true } }; }
@@ -568,6 +576,7 @@ export function ProductsPage() {
   const [categoriesExpanded, setCategoriesExpanded] = useState(false);
   const [trendDrawerOpen, setTrendDrawerOpen] = useState(false);
   const [groupingDrawerOpen, setGroupingDrawerOpen] = useState(false);
+  const [erpDrawerOpen, setErpDrawerOpen] = useState(false);
   const [tagDialogOpen, setTagDialogOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [report, setReport] = useState<string | null>(null);
@@ -581,6 +590,19 @@ export function ProductsPage() {
   const [guardAbortRunId, setGuardAbortRunId] = useState<string | null>(null);
 
   const projectQuery = useQuery({ queryKey: projectQueryKeys.detail(id), queryFn: () => api.projects.get(id) });
+  const erpSnapshotQuery = useQuery({
+    queryKey: erpSnapshotQueryKey(id),
+    queryFn: () => api.erp!.snapshot(id),
+    enabled: Boolean(api.erp?.snapshot),
+    retry: false,
+  });
+  const erpStatusQuery = useQuery({
+    queryKey: ["erp-status", id],
+    queryFn: () => api.erp!.status(id),
+    enabled: Boolean(api.erp?.status),
+    retry: false,
+  });
+  const erpColumns = useMemo(erpResultColumns, []);
   const parentOnly = Boolean(query.filters?.parent_only);
   const productListQuery = useQuery({
     queryKey: ["products-merged", id, parentOnly, query.filters?.tag, query.filters?.source],
@@ -609,6 +631,8 @@ export function ProductsPage() {
   };
   const project = projectQuery.data?.summary;
   const config = projectQuery.data?.config;
+  const erpSnapshot = erpSnapshotQuery.data;
+  const showErpResults = erpSnapshotMatchesCurrentScope(erpSnapshot, erpStatusQuery.data) && erpSnapshot.rows.length > 0;
   const feedlessCollectionConfigured = hasFeedlessProductCollection(config);
   const watchedCategories = config?.categories.watched ?? [];
   const groupingEnabled = config?.sku_grouping?.enabled === true;
@@ -652,7 +676,7 @@ export function ProductsPage() {
   useEffect(() => {
     parentPreferenceProject.current = null;
     setQuery(initialQuery());
-    setSelectedRow(null); setDrawerSegment("overview"); setSelectedHistorySku(""); setHistoryRange(30); setTrendSelection(null); setShowDefaultCategories(null); setCategoriesExpanded(false); setTrendDrawerOpen(false); setGroupingDrawerOpen(false); setTagDialogOpen(false); setReportOpen(false); setDeleteTag(null); setGuardAbortRunId(null);
+    setSelectedRow(null); setDrawerSegment("overview"); setSelectedHistorySku(""); setHistoryRange(30); setTrendSelection(null); setShowDefaultCategories(null); setCategoriesExpanded(false); setTrendDrawerOpen(false); setGroupingDrawerOpen(false); setErpDrawerOpen(false); setTagDialogOpen(false); setReportOpen(false); setDeleteTag(null); setGuardAbortRunId(null);
   }, [id]);
   useEffect(() => {
     if (!projectQuery.data || parentPreferenceProject.current === id) return;
@@ -785,6 +809,7 @@ export function ProductsPage() {
         { label: "查看今日日报", onSelect: () => void openReport(), icon: <FileText size={14} /> },
         { label: "标签管理", onSelect: () => setTagDialogOpen(true), icon: <Tag size={14} /> },
         { label: "SKU 父子规则预览与设置", onSelect: () => setGroupingDrawerOpen(true), icon: <Settings2 size={14} /> },
+        ...(showErpResults ? [{ label: "ERP 销量与库存", onSelect: () => setErpDrawerOpen(true) }] : []),
       ]}
     />}>
     <div className="si-page si-products-page">
@@ -897,6 +922,20 @@ export function ProductsPage() {
       onManage={openCategorySettings}
       onSelectCategory={(category) => { onFilter("category", category); setTrendDrawerOpen(false); }}
     />
+    {erpSnapshot && <ErpResultsDrawer
+      open={erpDrawerOpen && showErpResults}
+      onOpenChange={setErpDrawerOpen}
+      projectId={id}
+      summary={<span>{erpSnapshot.from} 至 {erpSnapshot.to} · 同步于 {formatDateTime(erpSnapshot.synced_at)} · {erpSnapshot.scope.brand} / {erpSnapshot.scope.shop} / {erpSnapshot.scope.country}</span>}
+      rows={erpSnapshot.rows}
+      columns={erpColumns}
+      getRowId={(row) => row.sku}
+      getWebsiteSku={(row) => row.sku}
+      needsReview={(row) => row.match !== "matched"}
+      loading={erpSnapshotQuery.isLoading}
+      error={erpSnapshotQuery.isError ? erpSnapshotQuery.error : null}
+      onRetry={() => void erpSnapshotQuery.refetch()}
+    />}
     <Drawer open={reportOpen} onOpenChange={setReportOpen} title="今日日报">
       <DrawerState
         loading={reportLoading}
