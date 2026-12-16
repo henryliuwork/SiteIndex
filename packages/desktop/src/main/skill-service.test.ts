@@ -186,15 +186,15 @@ describe("desktop skill service", () => {
     const image = await service.get("siteindex-edm-manual-image");
     const tags = await service.get("sku-media-enrich");
 
-    expect(image.info.reads).toContain("index/catalog/skus.jsonl");
-    expect(image.info.writes).toContain("index/ledgers/sku_media.csv");
+    expect(image.info.reads).toContain("DATA_ROOT/catalog/skus.jsonl");
+    expect(image.info.writes).toContain("DATA_ROOT/ledgers/sku_media.csv");
     expect(image.body).toContain("siteindex edm set-image <项目路径> --sku <sku> --url");
     expect(image.body).toContain("CLI 默认扩展到整组时，不得用它代替逐 SKU 操作。");
     expect(image.body).toContain("siteindex views <项目路径>");
     expect(image.body).toContain("多个商品");
     expect(image.body).toContain("签名或到期参数");
-    expect(tags.info.writes).toEqual(["index/ledgers/sku_tags.csv"]);
-    expect(tags.info.reads).not.toContain("index/ledgers/sku_media.csv");
+    expect(tags.info.writes).toEqual(["DATA_ROOT/ledgers/sku_tags.csv"]);
+    expect(tags.info.reads).not.toContain("DATA_ROOT/ledgers/sku_media.csv");
     expect(tags.body).toContain("siteindex-edm-manual-image");
     expect(tags.body).toContain("不得在本 Skill 中直接写入 `sku_media.csv`");
   });

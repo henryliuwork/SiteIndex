@@ -7,7 +7,7 @@ reads:
   - edm.sku_index
   - edm.profile
 writes:
-  - ledgers/edm_campaigns
+  - DATA_ROOT/ledgers/edm_campaigns.jsonl
 ---
 
 # siteindex-edm-plan
@@ -19,7 +19,7 @@ writes:
 - 无法读取映射或配置缺失时先询问用户，不创建猜测的目录。
 - 缺少必要运行参数时先向用户提问，并将用户确认的信息写入 `edm.profile` 对应文件。
 - 外部邮件服务和连接信息一律视为项目配置项；不记录账号、连接标识或受众 ID。
-- 运行结果写入 `ledgers/edm_campaigns` 台账；不得改写自动导出的 SKU 清单。
+- 运行记录写入 `DATA_ROOT/ledgers/edm_campaigns.jsonl` 台账；不得改写自动导出的 SKU 清单。
 
 一个技能承担规划侧的全部工作：策略规范（发什么类型、多久发、什么时候发）、具体时间段的 campaign 计划（发哪几封、推哪些品、主题行怎么写）、以及 ESP 历史表现同步与分析（为前两者提供数据依据）。
 **不做**：不制作 HTML、不操作邮件平台的写接口。成品邮件交给 `siteindex-edm-build`，授权后的草稿操作交给 `siteindex-edm-mc-send`。

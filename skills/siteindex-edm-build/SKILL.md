@@ -10,7 +10,7 @@ reads:
   - edm.strategy
   - edm.emails
 writes:
-  - ledgers/edm_campaigns
+  - DATA_ROOT/ledgers/edm_campaigns.jsonl
   - edm.emails
 ---
 
@@ -20,10 +20,10 @@ writes:
 
 - 首先读取 `_site-index/workspace.json`。所有板块和 EDM 文件路径必须按其中的逻辑键解析，不得硬编码目录名或根据旧项目习惯推断位置。
 - 商品清单使用 `edm.sku_index`；运行配置使用 `edm.profile`；邮件模板、策略和成品目录分别使用 `edm.templates`、`edm.strategy`、`edm.emails`。
-- 映射缺失或逻辑键没有路径时先询问用户，不猜测路径；`edm.emails` 已映射但目录不存在时，按映射创建输出目录。
+- 映射缺失或逻辑键没有路径时先询问用户，不猜测路径。草稿优先写入用户明确指定的审核位置，否则使用 `edm.emails`；仅在目标无冲突时创建该目录，遇到已有目录冲突或同名文件时停止并报告，不创建平行目录、不覆盖文件。
 - 只有旧的 campaign brief 流程确实缺少必需参数时才询问，并先读取映射到的 `edm.profile`；不得因本次草稿任务缺配置就自行创建或改写 profile。
 - 外部邮件服务和连接信息一律视为项目配置项；不记录账号、连接标识或受众 ID。
-- 运行结果写入 `ledgers/edm_campaigns` 台账；不得改写自动导出的 SKU 清单。
+- 运行记录写入 `DATA_ROOT/ledgers/edm_campaigns.jsonl` 台账；不得改写自动导出的 SKU 清单。
 
 ## 用户交接优先级（v1.2）
 
@@ -33,7 +33,7 @@ writes:
 2. 用户提供完整 HTML 时，将整份 HTML 作为草稿基础，不拆壳、不重建结构；用户提供片段时，可从 `edm.templates` 复用已有片段补齐。保留原有版式、CSS、响应式规则和已配置参数，只填充邮件所需内容。不得因此引入新渲染器或编辑器。
 3. 使用“复制本期选品给 Agent”交接时，内容只包含用户勾选的 SKU，并直接用于填充，包括商品名称、链接、实际图片 URL 与来源、价格与币种、库存状态和最后核验时间；每个 SKU 的显式图片来源选择是最终结果，不替换 URL、不按旧的主题筛选规则重新选品，也不要求逐项确认。“复制图片 URL”只复制逐行 URL，供用户直接粘贴，不作为完整选品交接。没有显式来源选择时沿用项目数据给出的实际图片。其他产品事实只从映射的数据或用户材料读取，不得编造。
 4. 仅在模板选择确有歧义，或必填内容在用户材料、模板和已配置数据中都缺失/冲突时，提出针对缺项的简短问题；不要求用户重复已给材料，不为完整资料强制补写 `edm.profile`。
-5. 将结果写入映射的 `edm.emails`，文件名以 `-draft.html` 结尾。此交接流程只产出草稿，不自动改名为 `-ready.html`、不发送、不排期；校验/发送准备仅在用户另行要求时执行相应旧模式。
+5. 草稿优先写入用户明确指定的审核位置；未指定时写入映射的 `edm.emails`，文件名以 `-draft.html` 结尾。只在无冲突时创建映射目标，不覆盖已有文件或创建平行目录。此交接流程只产出草稿，不自动改名为 `-ready.html`、不发送、不排期；校验/发送准备仅在用户另行要求时执行相应旧模式。
 6. WordPress 上传是单独的可选操作，只在用户明确要求时使用；REST 配置或应用程序密码缺失时标为“未启用”，不得阻止普通复制、选品交接或草稿生成，也不得主动索要凭据。
 
 ## 旧模式准备步骤（用户交接优先级满足时跳过）
@@ -103,7 +103,7 @@ C 与 D 经常同时出现（新 campaign 拼接后往往要修 teaser 与间距
 - Preview text 按平台字段和用户要求设置，不擅自在 HTML 正文中添加；需要后台设置时交给 siteindex-edm-mc-send。
 - CTA 配色按配置的类型规则（促销用 urgency 黄底绿字，educational 不用黄）
 ## B4. 输出
-邮件草稿目录使用 workspace.paths.edm.emails；目录不存在时仅在该映射有效且无冲突时创建。
+邮件草稿按第 0 步的用户审核路径优先规则输出；无用户指定位置时使用 workspace.paths.edm.emails。映射与已有目录冲突时停止，不创建平行目录。
 命名 `{序号}-{`{identifier}`}-{3-5个英文小写连词}-draft.html`，例：`01-`{identifier}`-fall-bird-feeding-guide-draft.html`。
 **输出前自查清单：**
 - [ ] 完整 HTML 的 shell 与所选模板结构一致；不得重复拼接已存在的完整文档。
@@ -124,7 +124,7 @@ C 与 D 经常同时出现（新 campaign 拼接后往往要修 teaser 与间距
 拼装顺序（UTF-8，显式编码见 C4）：
 按模板明确的 shell、header、body、footer 顺序组合；完整 HTML 不再重复拼接。
 shell（`<title>` 取本期 subject）不在片段里；**不再生成 preheader 文本**。
-输出到 workspace.paths.edm.emails，文件名以 -draft.html 结尾；不覆盖已有文件。
+按第 0 步的用户审核路径优先规则输出，文件名以 -draft.html 结尾；不覆盖已有文件或创建平行目录。
 拼完核对三段边界闭合标签完整、body 只有一个 660 容器、含 `*|UNSUB|*`。
 ## C3. Hero 图替换
 模板中标为待替换的 hero 图片只使用用户提供的 banner URL；未提供时不要自行找图或编造。
