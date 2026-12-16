@@ -64,6 +64,12 @@ function testContext(): IpcContext {
       run: vi.fn(async () => ({ runId: "2026-10-28-index-check" })),
       runMedia: vi.fn(async () => ({ runId: "2026-10-28-media" })),
     },
+    erpCredentialVault: {
+      status: vi.fn(async () => ({ connected: false })),
+      save: vi.fn(async () => undefined),
+      getForProject: vi.fn(async () => null),
+    },
+    clientVersion: "0.14.0",
   } as unknown as IpcContext;
 }
 
@@ -183,6 +189,23 @@ describe("IPC handler completeness", () => {
     expect(API_INVOKE_METHODS).toContain("uiState.get");
     expect(API_INVOKE_METHODS).toContain("updates.check");
     expect(API_EVENT_METHODS).toContain("updates.onStatus");
+    expect(registeredSet.has("erp.status")).toBe(true);
+    expect(registeredSet.has("erp.connect")).toBe(true);
+    expect(registeredSet.has("erp.sync")).toBe(true);
+    expect(registeredSet.has("erp.snapshot")).toBe(true);
+  });
+
+  it("routes the ERP status method through the preload bridge without exposing credentials", async () => {
+    const context = testContext();
+    Object.assign(context.erpCredentialVault, {
+      status: vi.fn(async () => ({ connected: true, scope: { brand: "Fixture Brand", shop: "Fixture Shop", country: "Fixture Country" } })),
+    });
+    const api = apiBridgeFor(context);
+
+    await expect(api.erp?.status("demo")).resolves.toEqual({
+      connected: true,
+      scope: { brand: "Fixture Brand", shop: "Fixture Shop", country: "Fixture Country" },
+    });
   });
 
   it("delegates design, categories, and index-check requests to core and the JobManager", async () => {

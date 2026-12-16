@@ -5,6 +5,8 @@ import { createContentHandlers } from "./content.js";
 import type { IpcContext } from "./context.js";
 import { createDesignHandlers } from "./design.js";
 import { createEdmHandlers } from "./edm.js";
+import { createErpHandlers } from "./erp.js";
+import type { ErpFetch } from "../erp-mcp-client.js";
 import { createFilesHandlers } from "./files.js";
 import { createFoldersHandlers } from "./folders.js";
 import { createGscHandlers } from "./gsc.js";
@@ -27,7 +29,7 @@ import { createTodosHandlers } from "./todos.js";
 import { createUpdatesHandlers } from "./updates.js";
 import { createWorkspaceHandlers } from "./workspace.js";
 
-export function createIpcHandlerImplementations(context: IpcContext): IpcHandlerImplementations {
+export function createIpcHandlerImplementations(context: IpcContext, erpFetch?: ErpFetch): IpcHandlerImplementations {
   return {
     ...createAppHandlers(),
     ...createUpdatesHandlers(context),
@@ -43,6 +45,7 @@ export function createIpcHandlerImplementations(context: IpcContext): IpcHandler
     ...createSeoHandlers(context),
     ...createContentHandlers(context),
     ...createEdmHandlers(context),
+    ...createErpHandlers(context, erpFetch),
     ...createGscHandlers(context),
     ...createDesignHandlers(context),
     ...createReadmeHandlers(context),

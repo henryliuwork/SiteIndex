@@ -37,6 +37,7 @@ import { backgroundPolicy, type BackgroundPolicy } from "./background-policy.js"
 import { backgroundSchedulerArgument, createAppTray, updateLoginAutostart, type AppTray } from "./app-background.js";
 import { registerWordPressCredentialHandlers } from "./wordpress-credential-ipc.js";
 import { createWordPressCredentialVault } from "./wordpress-credential-vault.js";
+import { createErpCredentialVault } from "./erp-credential-vault.js";
 import { createWordPressMediaCredentialProvider } from "./wordpress-media-credential-provider.js";
 import { createGscOAuthService } from "./gsc-oauth.js";
 import { isHostedWindowsAcceptanceMode } from "./hosted-acceptance-mode.js";
@@ -147,6 +148,16 @@ if (!hasSingleInstanceLock) {
       localAppData: process.env.LOCALAPPDATA,
       homeDirectory: app.getPath("home"),
       testOnlyAllowLoopbackHttp: hostedWindowsAcceptance,
+      safeStorage: {
+        isAsyncEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
+        encryptStringAsync: (plainText) => safeStorage.encryptStringAsync(plainText),
+        decryptStringAsync: (encrypted) => safeStorage.decryptStringAsync(encrypted),
+      },
+    });
+    const erpCredentialVault = createErpCredentialVault({
+      platform: process.platform,
+      localAppData: process.env.LOCALAPPDATA,
+      homeDirectory: app.getPath("home"),
       safeStorage: {
         isAsyncEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
         encryptStringAsync: (plainText) => safeStorage.encryptStringAsync(plainText),
@@ -579,6 +590,8 @@ if (!hasSingleInstanceLock) {
       syncGscProjectSearchAnalytics: syncProjectSearchAnalytics,
       skills: skillService,
       desktopIntegrations,
+      erpCredentialVault,
+      clientVersion: app.getVersion(),
     });
 
     windowManager.registerContentSecurityPolicy();

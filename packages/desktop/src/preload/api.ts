@@ -14,6 +14,7 @@ type WorkspaceApi = NonNullable<SiteIndexApi["workspace"]>;
 type MediaApi = NonNullable<SiteIndexApi["media"]>;
 type GscApi = NonNullable<SiteIndexApi["gsc"]>;
 type TodosApi = NonNullable<SiteIndexApi["todos"]>;
+type ErpApi = NonNullable<SiteIndexApi["erp"]>;
 
 function decodeIpcError(error: unknown): unknown {
   const message =
@@ -196,6 +197,12 @@ export function createApiBridge(transport: IpcTransport): SiteIndexApi {
       listProperties: (...args) => invoke<GscApi["listProperties"]>("gsc.listProperties", ...args),
       selectProperty: (...args) => invoke<GscApi["selectProperty"]>("gsc.selectProperty", ...args),
       sync: (...args) => invoke<GscApi["sync"]>("gsc.sync", ...args),
+    },
+    erp: {
+      status: (...args) => invoke<ErpApi["status"]>("erp.status", ...args),
+      connect: (...args) => invoke<ErpApi["connect"]>("erp.connect", ...args),
+      sync: (...args) => invoke<ErpApi["sync"]>("erp.sync", ...args),
+      snapshot: (...args) => invoke<ErpApi["snapshot"]>("erp.snapshot", ...args),
     },
     design: {
       get: (...args) => invoke<SiteIndexApi["design"]["get"]>("design.get", ...args),

@@ -18,6 +18,7 @@ import type { SkillService } from "../skill-service.js";
 import type { DesktopIntegrations } from "../desktop-integrations.js";
 import type { AddExistingTimingCallback, AddExistingTraceWriter } from "../add-existing-trace.js";
 import type { GscOAuthService } from "../gsc-oauth.js";
+import type { ErpCredentialVault } from "../erp-credential-vault.js";
 
 export interface IpcDependencies {
   logError?: CoreServiceContext["logError"];
@@ -55,6 +56,8 @@ export interface IpcDependencies {
   ) => Promise<GscSyncResult>;
   skills: SkillService;
   desktopIntegrations: DesktopIntegrations;
+  erpCredentialVault: ErpCredentialVault;
+  clientVersion: string;
 }
 
 export interface IpcContext extends IpcDependencies {
