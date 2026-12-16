@@ -121,14 +121,16 @@ describe("createApiBridge IPC errors", () => {
     expect(invoke).toHaveBeenCalledWith("si:jobs.history", "fixture-project", 50);
   });
 
-  it("forwards workspace checks, creation, and pending import checks", async () => {
+  it("forwards workspace checks, creation, import checks, and directory updates", async () => {
     const check = { ok: true, invalid_entries: [] };
     const created = { path: "C:/Fixture/workspace", created: ["README.md"] };
     const imported = { issues: [], repaired: ["_site-index/workspace.json"] };
+    const updated = { issues: [], repaired: [".siteindex-skills"] };
     const invoke = vi.fn(async (channel: string) => {
       if (channel === "si:workspace.check") return check;
       if (channel === "si:workspace.create") return created;
       if (channel === "si:workspace.importCheck") return imported;
+      if (channel === "si:workspace.updateDirectory") return updated;
       return undefined;
     });
     const bridge = createApiBridge({ invoke, listen: () => () => undefined });
@@ -143,10 +145,12 @@ describe("createApiBridge IPC errors", () => {
     await expect(bridge.workspace?.check("C:/Fixture/workspace")).resolves.toEqual(check);
     await expect(bridge.workspace?.create(workspaceInput)).resolves.toEqual(created);
     await expect(bridge.workspace?.importCheck("fixture-project", { apply: true })).resolves.toEqual(imported);
+    await expect(bridge.workspace?.updateDirectory?.("fixture-project", { apply: true })).resolves.toEqual(updated);
     expect(invoke.mock.calls).toEqual([
       ["si:workspace.check", "C:/Fixture/workspace"],
       ["si:workspace.create", workspaceInput],
       ["si:workspace.importCheck", "fixture-project", { apply: true }],
+      ["si:workspace.updateDirectory", "fixture-project", { apply: true }],
     ]);
   });
 

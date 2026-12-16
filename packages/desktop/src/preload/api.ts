@@ -107,6 +107,7 @@ export function createApiBridge(transport: IpcTransport): SiteIndexApi {
       check: (...args) => invoke<WorkspaceApi["check"]>("workspace.check", ...args),
       create: (...args) => invoke<WorkspaceApi["create"]>("workspace.create", ...args),
       importCheck: (...args) => invoke<WorkspaceApi["importCheck"]>("workspace.importCheck", ...args),
+      updateDirectory: (...args) => invoke<NonNullable<WorkspaceApi["updateDirectory"]>>("workspace.updateDirectory", ...args),
     },
     overview: {
       get: (...args) => invoke<SiteIndexApi["overview"]["get"]>("overview.get", ...args),
