@@ -8,6 +8,54 @@ import type { EdmSkuIndexPath } from "./paths";
 export type ISODate = string; // YYYY-MM-DD
 export type ISODateTime = string; // ISO 8601 带时区
 export type Url = string;
+
+/** 面向项目概览的 GA4 本地快照指标；缺失值为 null，0 保持为 0。 */
+export interface AgentGa4Metrics {
+  sessions: number | null;
+  active_users: number | null;
+  key_events: number | null;
+}
+
+export interface AgentGa4Page extends AgentGa4Metrics {
+  url: Url;
+}
+
+/** 已绑定 Agent 写入、SiteIndex 只读的单项目 GA4 快照。 */
+export interface AgentGa4Snapshot {
+  version: 1;
+  source: "ga4";
+  site_url: Url;
+  from: ISODate;
+  to: ISODate;
+  updated_at: ISODateTime;
+  totals: AgentGa4Metrics;
+  pages: AgentGa4Page[];
+}
+
+/** 面向项目概览的 Search Console 本地快照指标；ctr 为 0–1。 */
+export interface AgentGscMetrics {
+  clicks: number | null;
+  impressions: number | null;
+  ctr: number | null;
+  position: number | null;
+}
+
+export interface AgentGscPage extends AgentGscMetrics {
+  url: Url;
+}
+
+/** 已绑定 Agent 写入、SiteIndex 只读的单项目 GSC 快照。 */
+export interface AgentGscSnapshot {
+  version: 1;
+  source: "gsc";
+  site_url: Url;
+  from: ISODate;
+  to: ISODate;
+  updated_at: ISODateTime;
+  totals: AgentGscMetrics;
+  pages: AgentGscPage[];
+}
+
 export type HistoryRange = 30 | 60 | 90 | "all";
 export type SkuGroupingRule =
   | { type: "suffix"; value: string }

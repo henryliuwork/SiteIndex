@@ -7,6 +7,8 @@
  * 修改需走契约流程（docs/WORKSTREAMS.md §4）。
  */
 import type {
+  AgentGa4Snapshot,
+  AgentGscSnapshot,
   BlogPost,
   CategoryMode,
   DesignTokens,
@@ -430,14 +432,32 @@ export interface OverviewData {
   readme: { overview: string; focus: string };
   agent_instruction: string; // "进入 …，先完整阅读 README.md …"
   changelog: { date: ISODate; text: string }[];
+  /** 已绑定 Agent 提供的本地分析快照；旧 bridge 可省略，两个来源独立报状态。 */
+  analytics?: {
+    ga4: AgentAnalyticsSource<AgentGa4Snapshot>;
+    gsc: AgentAnalyticsSource<AgentGscSnapshot>;
+  };
 }
+
+export type AgentAnalyticsSource<T> =
+  | { state: "missing" }
+  | { state: "invalid"; message: string }
+  | { state: "ready"; data: T };
 
 // ---------- 库存 ----------
 
 export interface InventorySummary {
   as_of: ISODate;
   kpis: Kpi[];
-  trend: { dates: ISODate[]; series: { category: string; rates: (number | null)[] }[] };
+  trend: {
+    dates: ISODate[];
+    series: {
+      category: string;
+      rates: (number | null)[];
+      /** 可选日计数与 dates 同序；null 表示该业务日缺少分类数据。 */
+      counts?: ({ in_stock: number; total: number } | null)[];
+    }[];
+  };
   category_rates: { category: string; rate: number; total: number; watched?: boolean; manual?: boolean }[];
   category_source: CategoryMode;
   timezone?: string;

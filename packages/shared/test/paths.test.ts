@@ -42,6 +42,10 @@ describe("shared contracts", () => {
     expect(workspacePaths.todoHistory).toBe("_site-index/todos/history.jsonl");
     expect(pathsFor("legacy").gscSearchAnalytics).toBe("index/gsc/history.json");
     expect(workspacePaths.gscSearchAnalytics).toBe("_site-index/gsc/history.json");
+    expect(pathsFor("legacy").agentGa4Snapshot).toBe("index/analytics/ga4.json");
+    expect(pathsFor("legacy").agentGscSnapshot).toBe("index/analytics/gsc.json");
+    expect(workspacePaths.agentGa4Snapshot).toBe("_site-index/analytics/ga4.json");
+    expect(workspacePaths.agentGscSnapshot).toBe("_site-index/analytics/gsc.json");
     expect(pathsFor("legacy").erpSnapshot).toBe("index/erp/snapshot.json");
     expect(workspacePaths.erpSnapshot).toBe("_site-index/erp/snapshot.json");
     expect(workspacePaths.readme).toBe(PATHS.readme);
