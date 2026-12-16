@@ -11,7 +11,6 @@ describe("shared IPC method contract", () => {
       "inventory.skuTimeline", "seo.indexHistory",
       "agentActivity.list", "agentActivity.append",
       "gsc.status", "gsc.connect", "gsc.disconnect", "gsc.listProperties", "gsc.selectProperty", "gsc.sync",
-      "erp.status", "erp.connect", "erp.sync", "erp.snapshot",
     ]);
   });
 
@@ -36,7 +35,7 @@ describe("shared IPC method contract", () => {
     }
   });
 
-  it("adds an optional ERP bridge and pending methods with project-scoped snapshot types", () => {
+  it("adds an optional ERP bridge with project-scoped snapshot types", () => {
     const legacyApi: Pick<SiteIndexApi, "erp"> = {};
     const input: ErpConnectInput = {
       endpoint: "https://erp.example.test/api",
@@ -58,7 +57,7 @@ describe("shared IPC method contract", () => {
     expect(snapshot.rows[0]?.match).toBe("matched");
     for (const method of ["erp.status", "erp.connect", "erp.sync", "erp.snapshot"] as const) {
       expect(API_INVOKE_METHODS.filter((entry) => entry === method)).toHaveLength(1);
-      expect(PENDING_HANDLERS).toContain(method);
+      expect(PENDING_HANDLERS).not.toContain(method);
     }
   });
 
