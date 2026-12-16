@@ -272,7 +272,7 @@ describe("desktop skill service", () => {
     const data = await service.get("siteindex-data");
     expect(data.body).toContain("UTF-8 无 BOM、LF 换行");
     expect(data.body).toContain("不得编造 SKU、价格、库存状态或数量、图片 URL");
-    const snapshots = [...data.body.matchAll(/```json\s*([\s\S]*?)```/g)].map(([, json]) => JSON.parse(json));
+    const snapshots = [...data.body.matchAll(/```json\s*([\s\S]*?)```/g)].map(([, json]) => JSON.parse(json!));
     expect(snapshots.map((snapshot) => snapshot.source).sort()).toEqual(["ga4", "gsc"]);
     for (const snapshot of snapshots) {
       expect(snapshot.site_url).toBe("https://shop.example.test/");
