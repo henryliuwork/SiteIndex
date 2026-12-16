@@ -625,6 +625,7 @@ export function ProductsPage() {
   const detailQuery = useQuery({ queryKey: ["product", id, selectedRow?.product.handle], queryFn: () => api.products.get(id, selectedRow?.product.handle ?? ""), enabled: Boolean(selectedRow) });
   const detailStockQuery = useQuery({ queryKey: ["inventory-detail-skus", id], queryFn: () => api.inventory.listSkus(id, { page: 1, pageSize: 0, filters: {} }), enabled: Boolean(selectedRow), staleTime: 60_000 });
   const summaryQuery = useQuery({ queryKey: ["inventory-summary", id, historyRange], queryFn: () => requestInventorySummary(id, historyRange) });
+  const trendCategoriesQuery = useQuery({ queryKey: ["categories", id], queryFn: () => api.categories.get(id), enabled: trendDrawerOpen });
   const openExternal = async (url: string) => {
     try { await api.shell.openExternal(url); toast.success("已打开商品页。"); }
     catch (cause) { toast.error(apiErrorMessage(cause, "无法打开商品页。")); }
@@ -635,6 +636,18 @@ export function ProductsPage() {
   const showErpResults = erpSnapshotMatchesCurrentScope(erpSnapshot, erpStatusQuery.data) && erpSnapshot.rows.length > 0;
   const feedlessCollectionConfigured = hasFeedlessProductCollection(config);
   const watchedCategories = config?.categories.watched ?? [];
+  const trendCategoryNames = useMemo(() => {
+    const names: Record<string, string> = {};
+    for (const category of trendCategoriesQuery.data?.manual ?? []) {
+      names[category.slug] = category.name;
+      names[category.name] = category.name;
+    }
+    for (const category of watchedCategories) {
+      if (category.slug) names[category.slug] = category.name;
+      names[category.name] = category.name;
+    }
+    return names;
+  }, [trendCategoriesQuery.data?.manual, watchedCategories]);
   const groupingEnabled = config?.sku_grouping?.enabled === true;
   const groupingRule: SkuGroupingRule = config?.sku_grouping?.rule ?? { type: "separator", value: "-" };
   const selectedTrendCategories = trendSelection?.projectId === id ? trendSelection.categories : null;
@@ -917,6 +930,7 @@ export function ProductsPage() {
       selectedCategories={selectedTrendCategories}
       onSelectedCategoriesChange={(categories) => setTrendSelection({ projectId: id, categories })}
       watchedCategories={watchedCategories}
+      categoryNames={trendCategoryNames}
       showDefaultCategories={displayDefaultCategories}
       onShowDefaultCategories={setShowDefaultCategories}
       onManage={openCategorySettings}

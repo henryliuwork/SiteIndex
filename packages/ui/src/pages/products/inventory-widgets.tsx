@@ -31,8 +31,8 @@ function categorySourceLabel(summary: InventorySummary, project: ProjectSummary 
 
 export function requestInventorySummary(id: string, range: HistoryRange): Promise<InventorySummary> {
   if (!isMockApi) {
-    if (range !== 30) throw new Error("当前桌面接口仅支持 30 天范围，其他范围将在接口更新后开放。");
-    return api.inventory.summary(id, 30);
+    if (range !== 30 && range !== 90) throw new Error("当前桌面接口仅支持 30 天和 90 天范围。");
+    return api.inventory.summary(id, range);
   }
   const summary = api.inventory.summary as unknown as (projectId: string, historyRange: 14 | HistoryRange) => Promise<InventorySummary>;
   return summary(id, range);
@@ -61,7 +61,7 @@ export const TrendChart = memo(function TrendChart({ summary, range, onRangeChan
     <div className="si-panel-heading si-inventory-chart-heading">
       <h2>分类在线率趋势 · {rangeLabel(range)}</h2>
       <div className="si-inventory-chart-controls">
-        <Select ariaLabel="在线率趋势范围" value={String(range)} onValueChange={(value) => onRangeChange(value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={historyRanges.map((item) => ({ value: String(item.value), label: item.label + (!isMockApi && item.value !== 30 ? "（接口更新后开放）" : ""), disabled: !isMockApi && item.value !== 30 }))} />
+        <Select ariaLabel="在线率趋势范围" value={String(range)} onValueChange={(value) => onRangeChange(value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={historyRanges.map((item) => ({ value: String(item.value), label: item.label + (!isMockApi && item.value !== 30 && item.value !== 90 ? "（接口更新后开放）" : ""), disabled: !isMockApi && item.value !== 30 && item.value !== 90 }))} />
         <details className="si-inventory-trend-picker">
           <summary>选择分类 <span>{visibleSeries.length} / {MAX_TREND_CATEGORY_LIMIT}</span></summary>
           <div className="si-inventory-trend-picker-content">

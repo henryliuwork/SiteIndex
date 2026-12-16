@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { InventorySummary } from "@siteindex/shared";
-import { DEFAULT_TREND_CATEGORY_LIMIT, MAX_TREND_CATEGORY_LIMIT, defaultTrendCategories, toggleTrendCategory, trendPoints } from "./trend";
+import { DEFAULT_TREND_CATEGORY_LIMIT, MAX_TREND_CATEGORY_LIMIT, defaultTrendCategories, toggleTrendCategory, trendAxisDate, trendCountAtDate, trendDeltaPp, trendPoints, type InventoryTrendSeries } from "./trend";
 
 function createSummary(dateCount: number, categoryCount: number, watched: readonly string[] = []): InventorySummary {
   const dates = Array.from({ length: dateCount }, (_, index) => `2026-10-${String(index + 1).padStart(2, "0")}`);
@@ -72,6 +72,26 @@ describe("库存趋势图分类与真实日期", () => {
     expect(source).toContain("disabled={!checked && visibleSeries.length >= MAX_TREND_CATEGORY_LIMIT}");
     expect(source).toContain('id="si-inventory-trend-legend-list" hidden={!legendExpanded}');
     expect(source).not.toContain("<Legend");
+  });
+
+  it("按确切的七天前业务日期比较，缺少该日期时显示横杠", () => {
+    expect(trendDeltaPp(
+      ["2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"],
+      [0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.5],
+    )).toEqual({ text: "-40pp", tone: "danger" });
+    expect(trendDeltaPp(["2026-11-27", "2026-11-29", "2026-12-03"], [0.8, 0.7, 0.6])).toEqual({ text: "—", tone: "neutral" });
+  });
+
+  it("只返回对应业务日期由 Core 提供的历史分子分母", () => {
+    const series: InventoryTrendSeries = { category: "category-01", rates: [0.5, 0.75], counts: [{ in_stock: 1, total: 2 }, null] };
+    const dates = ["2026-12-08", "2026-12-09"];
+    expect(trendCountAtDate(series, dates, "2026-12-08")).toEqual({ in_stock: 1, total: 2 });
+    expect(trendCountAtDate(series, dates, "2026-12-09")).toBeNull();
+    expect(trendCountAtDate({ category: "legacy", rates: [0.5] }, ["2026-12-08"], "2026-12-08")).toBeNull();
+  });
+
+  it("坐标标签来自业务日期本身", () => {
+    expect(trendAxisDate("2026-11-26")).toBe("11-26");
   });
 });
 

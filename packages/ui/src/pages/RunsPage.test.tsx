@@ -73,6 +73,19 @@ async function renderRunsPageWithLogState(status: "running" | "ok" | "failed") {
 }
 
 describe("RunsPage 媒体任务历史", () => {
+  it("四个运行子页签复用标准 Segmented 并在窄布局下正确切换", async () => {
+    await renderRunsPage([]);
+    const group = await screen.findByRole("group", { name: "抓取任务板块" });
+    expect(group.classList.contains("si-segmented")).toBe(true);
+    expect(within(group).getByRole("button", { name: "任务状态" }).getAttribute("aria-pressed")).toBe("true");
+
+    for (const name of ["定时计划", "任务历史", "Agent 活动", "任务状态"]) {
+      fireEvent.click(within(group).getByRole("button", { name }));
+      expect(within(group).getByRole("button", { name }).getAttribute("aria-pressed")).toBe("true");
+      expect(group.querySelectorAll("button.active")).toHaveLength(1);
+    }
+  });
+
   it("上次运行保留最新失败，不被旧成功覆盖，读取失败不冒充尚未运行", async () => {
     const { mockApi, queryClient } = await renderRunsPage([
       { run_id: "latest", job: "daily", started_at: "2026-12-08T08:00:00Z", finished_at: "2026-12-08T08:01:00Z", status: "failed" },

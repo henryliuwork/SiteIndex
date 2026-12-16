@@ -73,6 +73,7 @@ describe("InventoryTrendDrawer (v0.9.8 W3)", () => {
     );
 
     const dialog = screen.getByRole("dialog", { name: /库存趋势与分类在线率/ });
+    expect(screen.queryByRole("tooltip", { name: "库存趋势数据口径说明" })).toBeNull();
     // 吸顶工具条含周期 Segmented（7天/30天/90天）与设置关注分类
     expect(within(dialog).getByRole("group", { name: "在线率趋势周期" })).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "设置关注分类" })).toBeTruthy();
@@ -118,5 +119,66 @@ describe("InventoryTrendDrawer (v0.9.8 W3)", () => {
     );
     const dialog = screen.getByRole("dialog", { name: /库存趋势与分类在线率/ });
     expect(within(dialog).queryByText("未归类")).toBeNull();
+  });
+
+  it("关注分类筛选不丢失其余曲线的分类名称，且同值曲线用独立图例标识", () => {
+    render(
+      <InventoryTrendDrawer
+        open
+        onOpenChange={vi.fn()}
+        summary={makeSummary({
+          trend: { dates: ["2026-12-03"], series: [
+            { category: "bird-feeders", rates: [0.7] },
+            { category: "bird-houses", rates: [0.7] },
+          ] },
+        })}
+        loading={false}
+        error={null}
+        onRetry={vi.fn()}
+        project={undefined}
+        range={30}
+        onRangeChange={vi.fn()}
+        selectedCategories={["bird-feeders", "bird-houses"]}
+        onSelectedCategoriesChange={vi.fn()}
+        watchedCategories={[{ name: "喂鸟器", slug: "bird-feeders" }]}
+        categoryNames={{ "bird-houses": "鸟屋" }}
+        showDefaultCategories={false}
+        onShowDefaultCategories={vi.fn()}
+        onManage={vi.fn()}
+        onSelectCategory={vi.fn()}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: /库存趋势与分类在线率/ });
+    const legend = within(dialog).getByRole("list", { name: "趋势图例" });
+    expect(legend.textContent).toContain("喂鸟器");
+    expect(legend.textContent).toContain("鸟屋");
+    expect(legend.textContent).not.toContain("bird-houses");
+    expect(within(legend).getAllByText("70%")).toHaveLength(2);
+  });
+
+  it("选择 90 天时请求真实的 90 天范围", () => {
+    const onRangeChange = vi.fn();
+    render(
+      <InventoryTrendDrawer
+        open
+        onOpenChange={vi.fn()}
+        summary={makeSummary()}
+        loading={false}
+        error={null}
+        onRetry={vi.fn()}
+        project={undefined}
+        range={30}
+        onRangeChange={onRangeChange}
+        selectedCategories={null}
+        onSelectedCategoriesChange={vi.fn()}
+        watchedCategories={[]}
+        showDefaultCategories
+        onShowDefaultCategories={vi.fn()}
+        onManage={vi.fn()}
+        onSelectCategory={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "90 天" }));
+    expect(onRangeChange).toHaveBeenCalledWith(90);
   });
 });
