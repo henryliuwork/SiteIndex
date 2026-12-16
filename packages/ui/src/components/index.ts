@@ -1,6 +1,7 @@
 export * from "./ApiErrorNotice";
 export * from "./copyable-cell";
 export * from "./drawer-sections";
+export * from "./ErpConnectionPanel";
 export { FilterBar } from "./filter-bar";
 export * from "./filter-popover";
 export * from "./form-controls";
