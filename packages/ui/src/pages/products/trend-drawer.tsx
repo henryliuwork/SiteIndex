@@ -3,10 +3,9 @@ import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { ChevronDown, Star } from "lucide-react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { HistoryRange, InventorySummary, ProjectSummary, WatchedCategory } from "@siteindex/shared";
-import { isMockApi } from "../../api";
 import { Button, Chip, Drawer, DrawerSection, DrawerState, InfoTooltip, Segmented } from "../../components";
 import { selectInventoryCategoryRates } from "../inventory/categories";
-import { DEFAULT_TREND_CATEGORY_LIMIT, MAX_TREND_CATEGORY_LIMIT, defaultTrendCategories, toggleTrendCategory } from "../inventory/trend";
+import { DEFAULT_TREND_CATEGORY_LIMIT, MAX_TREND_CATEGORY_LIMIT, defaultTrendCategories, toggleTrendCategory, trendAxisDate, trendCountAtDate, trendDeltaPp, type InventoryTrendSeries } from "../inventory/trend";
 import "./trend-drawer.css";
 
 type TrendRangeOption = "7" | "30" | "90";
@@ -40,43 +39,6 @@ function categorySourceLabel(summary: InventorySummary, project: ProjectSummary 
   return "URL 规则";
 }
 
-function formatDeltaPp(seriesRates: readonly (number | null)[] | undefined, datesCount: number): { text: string; tone: "ok" | "danger" | "neutral" } {
-  if (!seriesRates || datesCount < 7) return { text: "—", tone: "neutral" };
-  const latest = seriesRates[datesCount - 1];
-  const prev7 = seriesRates[Math.max(0, datesCount - 7)];
-  if (typeof latest !== "number" || typeof prev7 !== "number") return { text: "—", tone: "neutral" };
-  const diff = Math.round((latest - prev7) * 100);
-  if (diff > 0) return { text: `+${diff}pp`, tone: "ok" };
-  if (diff < 0) return { text: `${diff}pp`, tone: "danger" };
-  return { text: "0pp", tone: "neutral" };
-}
-
-function EndOfLineLabel({
-  x,
-  y,
-  index,
-  lastIndex,
-  label,
-  value,
-  color,
-}: {
-  x?: number;
-  y?: number;
-  index?: number;
-  lastIndex: number;
-  label: string;
-  value?: number | null;
-  color: string;
-}) {
-  if (index !== lastIndex || typeof x !== "number" || typeof y !== "number" || typeof value !== "number") return null;
-  const shortName = label.length > 12 ? `${label.slice(0, 11)}…` : label;
-  return (
-    <text x={x + 6} y={y + 4} fill={color} fontSize={11} fontWeight={600} fontFamily="var(--font-sans)">
-      {shortName} {Math.round(value * 100)}%
-    </text>
-  );
-}
-
 interface TrendTooltipPayloadItem {
   dataKey?: string;
   name?: string;
@@ -88,12 +50,16 @@ function TrendTooltipContent({
   active,
   label,
   payload,
-  countsByCategory,
+  categoryLabels,
+  seriesByCategory,
+  dates,
 }: {
   active?: boolean;
   label?: string;
   payload?: readonly TrendTooltipPayloadItem[];
-  countsByCategory: Map<string, { inStock: number; total: number; label: string }>;
+  categoryLabels: Map<string, string>;
+  seriesByCategory: Map<string, InventoryTrendSeries>;
+  dates: readonly string[];
 }) {
   if (!active || !payload?.length) return null;
   return (
@@ -102,19 +68,19 @@ function TrendTooltipContent({
       <div className="si-trend-tooltip-rows">
         {payload.map((entry) => {
           const cat = String(entry.dataKey ?? entry.name ?? "");
-          const info = countsByCategory.get(cat);
           const rate = typeof entry.value === "number" ? entry.value : null;
-          const estimatedInStock = info && rate !== null ? Math.round(rate * info.total) : info?.inStock;
+          const series = seriesByCategory.get(cat);
+          const counts = series ? trendCountAtDate(series, dates, label) : null;
           return (
             <div key={cat} className="si-trend-tooltip-row">
               <span className="si-trend-tooltip-name">
                 <i style={{ backgroundColor: entry.color }} aria-hidden="true" />
-                <span>{info?.label ?? cat}</span>
+                <span>{categoryLabels.get(cat) ?? cat}</span>
               </span>
               <span className="si-trend-tooltip-val">
                 {formatRate(rate)}
-                {info && info.total > 0 && typeof estimatedInStock === "number" && (
-                  <small> ({estimatedInStock}/{info.total})</small>
+                {counts && counts.total > 0 && (
+                  <small> ({counts.in_stock}/{counts.total})</small>
                 )}
               </span>
             </div>
@@ -142,6 +108,7 @@ export interface InventoryTrendDrawerProps {
   onShowDefaultCategories: (show: boolean) => void;
   onManage: () => void;
   onSelectCategory: (category: string) => void;
+  categoryNames?: Readonly<Record<string, string>>;
 }
 
 export function InventoryTrendDrawer({
@@ -161,6 +128,7 @@ export function InventoryTrendDrawer({
   onShowDefaultCategories,
   onManage,
   onSelectCategory,
+  categoryNames = {},
 }: InventoryTrendDrawerProps) {
   const [windowMode, setWindowMode] = useState<TrendRangeOption>(range === 90 ? "90" : "30");
   const [searchTerm, setSearchTerm] = useState("");
@@ -171,25 +139,35 @@ export function InventoryTrendDrawer({
   const selection = selectedCategories ?? defaults;
   const selectedSet = useMemo(() => new Set(selection), [selection]);
 
+  const trendSeries = useMemo(() => summary ? summary.trend.series as readonly InventoryTrendSeries[] : [], [summary]);
   const seriesByCategory = useMemo(() => {
-    const map = new Map<string, (number | null)[]>();
+    const map = new Map<string, InventoryTrendSeries>();
     if (!summary) return map;
-    for (const s of summary.trend.series) map.set(s.category, s.rates);
+    for (const s of trendSeries) map.set(s.category, s);
     return map;
-  }, [summary]);
+  }, [summary, trendSeries]);
+
+  const categoryLabels = useMemo(() => {
+    const map = new Map<string, string>();
+    if (summary) {
+      for (const row of selectInventoryCategoryRates(summary, watchedCategories, true)) map.set(row.category, row.label);
+    }
+    for (const [category, name] of Object.entries(categoryNames)) map.set(category, name);
+    return map;
+  }, [summary, watchedCategories, categoryNames]);
 
   const visibleSeries = useMemo(
-    () => (summary ? summary.trend.series.filter((s) => selectedSet.has(s.category)) : []),
-    [summary, selectedSet],
+    () => trendSeries.filter((s) => selectedSet.has(s.category)),
+    [selectedSet, trendSeries],
   );
 
   const colorByCategory = useMemo(() => {
     const map = new Map<string, string>();
-    visibleSeries.forEach((s, index) => {
+    trendSeries.forEach((s, index) => {
       map.set(s.category, LINE_COLORS[index % LINE_COLORS.length]!);
     });
     return map;
-  }, [visibleSeries]);
+  }, [trendSeries]);
 
   const categoryRows = useMemo(() => {
     if (!summary) return [];
@@ -202,14 +180,6 @@ export function InventoryTrendDrawer({
     });
   }, [summary, watchedCategories, showDefaultCategories]);
 
-  const countsByCategory = useMemo(() => {
-    const map = new Map<string, { inStock: number; total: number; label: string }>();
-    for (const row of categoryRows) {
-      map.set(row.category, { inStock: Math.round(row.rate * row.total), total: row.total, label: row.label });
-    }
-    return map;
-  }, [categoryRows]);
-
   const sliceCount = windowMode === "7" ? 7 : windowMode === "90" ? 90 : 30;
   const slicedDates = useMemo(() => {
     if (!summary) return [];
@@ -221,7 +191,7 @@ export function InventoryTrendDrawer({
     const offset = Math.max(0, summary.trend.dates.length - slicedDates.length);
     return slicedDates.map((date, idx) => {
       const sourceIndex = offset + idx;
-      const point: Record<string, string | number | null> = { day: date.slice(5), fullDate: date };
+      const point: Record<string, string | number | null> = { fullDate: date };
       for (const s of visibleSeries) {
         point[s.category] = s.rates[sourceIndex] ?? null;
       }
@@ -230,21 +200,21 @@ export function InventoryTrendDrawer({
   }, [summary, slicedDates, visibleSeries]);
 
   const availableCategories = useMemo(
-    () => (summary ? summary.trend.series.map((s) => s.category) : []),
-    [summary],
+    () => trendSeries.map((s) => s.category),
+    [trendSeries],
   );
   const filteredPickerCategories = useMemo(() => {
     const needle = searchTerm.trim().toLocaleLowerCase("zh-CN");
     if (!needle) return availableCategories;
     return availableCategories.filter((cat) => {
-      const label = countsByCategory.get(cat)?.label ?? cat;
+      const label = categoryLabels.get(cat) ?? cat;
       return cat.toLocaleLowerCase("zh-CN").includes(needle) || label.toLocaleLowerCase("zh-CN").includes(needle);
     });
-  }, [availableCategories, countsByCategory, searchTerm]);
+  }, [availableCategories, categoryLabels, searchTerm]);
 
   const handleRangeSwitch = (next: TrendRangeOption) => {
     setWindowMode(next);
-    if (next === "90" && isMockApi) {
+    if (next === "90") {
       onRangeChange(90);
     } else if (range !== 30) {
       onRangeChange(30);
@@ -263,7 +233,7 @@ export function InventoryTrendDrawer({
           options={[
             { value: "7", label: "7 天" },
             { value: "30", label: "30 天" },
-            { value: "90", label: "90 天", disabled: !isMockApi },
+            { value: "90", label: "90 天" },
           ]}
           onChange={(val) => handleRangeSwitch(val as TrendRangeOption)}
           ariaLabel="在线率趋势周期"
@@ -288,7 +258,7 @@ export function InventoryTrendDrawer({
               <div className="si-trend-picker-list" role="group" aria-label="趋势图分类">
                 {filteredPickerCategories.length > 0 ? filteredPickerCategories.map((category) => {
                   const checked = selectedSet.has(category);
-                  const display = countsByCategory.get(category)?.label ?? category;
+                  const display = categoryLabels.get(category) ?? category;
                   return (
                     <label key={category} className="si-trend-picker-item">
                       <input
@@ -333,10 +303,6 @@ export function InventoryTrendDrawer({
       title={
         <>
           <span>库存趋势与分类在线率</span>
-          <InfoTooltip
-            content="趋势使用 Core 返回的真实业务日期（UTC）；单日数据保留单点，不补造历史。"
-            label="库存趋势数据口径说明"
-          />
         </>
       }
     >
@@ -363,10 +329,11 @@ export function InventoryTrendDrawer({
               ) : (
                 <div className="si-trend-drawer-plot">
                   <ResponsiveContainer width="100%" height={240}>
-                    <LineChart data={points} margin={{ top: 12, right: 120, bottom: 4, left: 0 }}>
+                    <LineChart data={points} margin={{ top: 12, right: 16, bottom: 4, left: 0 }}>
                       <CartesianGrid stroke="var(--color-line-soft)" vertical={false} />
                       <XAxis
-                        dataKey="day"
+                        dataKey="fullDate"
+                        tickFormatter={trendAxisDate}
                         tick={{ fill: "var(--color-muted)", fontSize: 11 }}
                         tickLine={false}
                         axisLine={false}
@@ -388,36 +355,27 @@ export function InventoryTrendDrawer({
                             active={props.active}
                             label={typeof props.label === "string" ? props.label : undefined}
                             payload={props.payload as readonly TrendTooltipPayloadItem[] | undefined}
-                            countsByCategory={countsByCategory}
+                            categoryLabels={categoryLabels}
+                            seriesByCategory={seriesByCategory}
+                            dates={summary.trend.dates}
                           />
                         )}
                       />
                       {visibleSeries.map((series, index) => {
                         const color = LINE_COLORS[index % LINE_COLORS.length]!;
-                        const displayName = countsByCategory.get(series.category)?.label ?? series.category;
+                        const displayName = categoryLabels.get(series.category) ?? series.category;
                         return (
                           <Line
                             key={series.category}
                             type="monotone"
                             dataKey={series.category}
                             name={displayName}
-                            stroke={color}
+                            stroke={colorByCategory.get(series.category) ?? color}
                             strokeWidth={2.2}
                             dot={hasOneDate ? { r: 3.5 } : false}
                             activeDot={{ r: 4 }}
                             connectNulls={false}
                             isAnimationActive={false}
-                            label={(props) => (
-                              <EndOfLineLabel
-                                x={typeof props.x === "number" ? props.x : undefined}
-                                y={typeof props.y === "number" ? props.y : undefined}
-                                index={props.index}
-                                lastIndex={points.length - 1}
-                                label={displayName}
-                                value={typeof props.value === "number" ? props.value : null}
-                                color={color}
-                              />
-                            )}
                           />
                         );
                       })}
@@ -425,6 +383,13 @@ export function InventoryTrendDrawer({
                   </ResponsiveContainer>
                 </div>
               )}
+              {visibleSeries.length > 0 && <ul className="si-trend-series-legend" aria-label="趋势图例">
+                {visibleSeries.map((series) => <li key={series.category}>
+                  <i style={{ backgroundColor: colorByCategory.get(series.category) }} aria-hidden="true" />
+                  <span>{categoryLabels.get(series.category) ?? series.category}</span>
+                  <strong>{formatRate(series.rates.at(-1))}</strong>
+                </li>)}
+              </ul>}
             </DrawerSection>
 
             <DrawerSection title="分类在线率" meta={`${categoryRows.length} 个分类`}>
@@ -450,7 +415,7 @@ export function InventoryTrendDrawer({
                       const activeColor = colorByCategory.get(item.category);
                       const isShown = Boolean(activeColor);
                       const hasSeries = seriesByCategory.has(item.category);
-                      const delta = formatDeltaPp(seriesByCategory.get(item.category), summary.trend.dates.length);
+                      const delta = trendDeltaPp(summary.trend.dates, seriesByCategory.get(item.category)?.rates);
                       return (
                         <tr key={item.category}>
                           <td>
@@ -506,7 +471,7 @@ export function InventoryTrendDrawer({
                         <td>
                           <div className="si-trend-cat-cell">
                             <span className="si-trend-dot-placeholder" aria-hidden="true" />
-                            <span>未归类</span>
+                            <span title="按项目全部 SKU 统计，不受关注分类筛选影响">未归类（全站）</span>
                           </div>
                         </td>
                         <td><span className="si-muted">—</span></td>

@@ -28,6 +28,47 @@
   height: 240px;
 }
 
+.si-trend-series-legend {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.si-trend-series-legend li {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-line-soft);
+  border-radius: var(--radius-control);
+  color: var(--color-ink-2);
+  font-size: var(--fs-caption);
+}
+
+.si-trend-series-legend i {
+  width: var(--space-2);
+  height: var(--space-2);
+  flex: none;
+  border-radius: 50%;
+}
+
+.si-trend-series-legend span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.si-trend-series-legend strong {
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+
 .si-trend-single-day-note {
   margin: 0;
   color: var(--color-muted);
