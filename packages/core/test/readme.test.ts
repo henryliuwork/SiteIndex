@@ -176,6 +176,7 @@ describe("README automatic blocks", () => {
     expect(blocks["index-summary"]).toContain("新到货 1 · 新缺货 1 · 调价 1 · 上新 1");
     expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/edm-builder/SKILL.md`);
     expect(blocks["data-guide"]).toContain(`| \`${PATHS.keywords}\` |`);
+    expect(blocks["data-guide"]).toContain(`| \`${PATHS.erpSnapshot}\` |`);
     expect(blocks["design-summary"]).toContain("#123456");
     expect(blocks.changelog).toContain("每日同步：成功");
   });
@@ -242,6 +243,7 @@ describe("README automatic blocks", () => {
     expect(generatedAgents.startsWith(userAgents)).toBe(true);
     expect(agentBlocks.map(({ id }) => id)).toEqual(["agents-core", "task-routing", "data-guide", "design-summary", "skills-installed", "esp-presets"]);
     expect(agentBlocks.find(({ id }) => id === "data-guide")?.content).toContain("数据指南（_site-index/）");
+    expect(agentBlocks.find(({ id }) => id === "data-guide")?.content).toContain(`| \`${paths.erpSnapshot}\` |`);
     expect(agentBlocks.find(({ id }) => id === "skills-installed")?.content)
       .toContain(paths.skillsDir + "/demo-skill/SKILL.md" + String.fromCharCode(96) + " · 1.2.3");
     expect(agentBlocks.find(({ id }) => id === "esp-presets")?.content).toContain("mailchimp");
