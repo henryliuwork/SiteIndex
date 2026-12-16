@@ -6,8 +6,9 @@ import { API_INVOKE_METHODS, PENDING_HANDLERS } from "../src/ipc-methods";
 import { CSV_HEADERS, pathsFor } from "../src/paths";
 
 describe("shared IPC method contract", () => {
-  it("tracks pending IPC handlers for unimplemented GSC and v0.9.4/v0.10.0 methods", () => {
+  it("tracks API methods awaiting IPC handlers", () => {
     expect(PENDING_HANDLERS).toEqual([
+      "workspace.updateDirectory",
       "inventory.skuTimeline", "seo.indexHistory",
       "agentActivity.list", "agentActivity.append",
       "gsc.status", "gsc.connect", "gsc.disconnect", "gsc.listProperties", "gsc.selectProperty", "gsc.sync",
@@ -96,6 +97,14 @@ describe("shared IPC method contract", () => {
     });
     expect(API_INVOKE_METHODS.filter((method) => method === "design.get")).toHaveLength(1);
     expect(PENDING_HANDLERS).not.toContain("design.get");
+  });
+
+  it("adds the optional v0.13 workspace update handler to the pending contract list", () => {
+    const legacyWorkspace: Pick<NonNullable<SiteIndexApi["workspace"]>, "updateDirectory"> = {};
+
+    expect(legacyWorkspace.updateDirectory).toBeUndefined();
+    expect(API_INVOKE_METHODS.filter((method) => method === "workspace.updateDirectory")).toHaveLength(1);
+    expect(PENDING_HANDLERS).toContain("workspace.updateDirectory");
   });
 
   it("adds optional EDM discount-tier selection while preserving old tags rows and bridges", () => {

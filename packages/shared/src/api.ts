@@ -969,6 +969,13 @@ export interface SiteIndexApi {
     check(targetDir: string): Promise<WorkspaceCheckResult>;
     create(input: WorkspaceCreateInput): Promise<WorkspaceCreateResult>;
     importCheck(id: ProjectId, opts?: { apply?: boolean }): Promise<WorkspaceImportCheckResult>;
+    /**
+     * 检查并可选只补缺项目目录及内置模板内容，包括项目根目录 `.siteindex-skills`；不会改写已有文件。
+     * 按现有 manifest 解析板块。不能安全推断路径或遇到同名冲突时给出建议，不创建平行目录，也不创建用户数据或凭据。
+     * issue.path 是项目相对路径；auto_fixable=true 表示可新增，false 表示需保留或存在冲突；message 含可读建议。
+     * repaired 只列出本次实际新增的路径。该方法可选以兼容尚未升级的旧 bridge；旧 importCheck 语义不变。
+     */
+    updateDirectory?(id: ProjectId, opts?: { apply?: boolean }): Promise<WorkspaceImportCheckResult>;
   };
   overview: {
     get(id: ProjectId): Promise<OverviewData>;
