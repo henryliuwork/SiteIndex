@@ -22,6 +22,8 @@
 │   ├── site/        robots.txt · sitemaps.json · tech.json
 │   ├── catalog/     skus.jsonl · product_details.jsonl · categories.json
 │   ├── inventory/   latest.jsonl · events/YYYY-MM.jsonl · daily_summary.csv
+│   ├── analytics/   ga4.json · gsc.json（已绑定 Agent 提供的只读快照）
+│   ├── gsc/         history.json（SiteIndex 原生 Search Console 历史）
 │   ├── seo/         pages.jsonl · issues.jsonl · links.jsonl
 │   ├── content/     blog_index.jsonl · keywords.jsonl(台账)
 │   ├── ledgers/     sku_media.csv · sku_tags.csv · edm_campaigns.jsonl · outreach.jsonl
@@ -46,6 +48,7 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 | `index/edm/*`、`_site-index/edm/*` | 用户或 EDM 技能；SiteIndex 的清单导出不会写入项目内固定路径 |
 | `index/site.json` | SiteIndex 设置界面 / 用户手改 |
 | `index/erp/snapshot.json` | 仅 SiteIndex；保存当前项目所选 ERP 范围的归一化快照 |
+| `index/analytics/ga4.json`、`index/analytics/gsc.json` | 已绑定 Agent 写入；SiteIndex 只读展示 |
 | `index/content/keywords.jsonl`、`index/ledgers/*` | agent 与用户，经 `siteindex ledger` 或软件界面；手写须严格遵守格式与排序 |
 | `index/logs/agent_activity.jsonl` | agent 经 `siteindex agent log` 追加写入（软件只读展示，不扫描项目工作目录） |
 | `index/todos/manual-state.jsonl`、`index/todos/history.jsonl` | 软件界面，或 agent 经 `siteindex todo update` / MCP `todo_update` 写入 |
@@ -202,6 +205,8 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 ### 5.6 `inventory/daily_summary.csv`（★date+category）
 `date,category,total,in_stock,out_of_stock,preorder,unknown`；每天每分类一行 + `_all`；只计 active
 
+库存概览趋势的 `InventorySummary.trend.series[]` 可选返回 `counts[]`，与 `dates[]` 按位置一一对应，记录每日 `in_stock` 与 `total`；没有该日分类记录时对应值为 `null`。总数为 0 时在线率不可用，不应显示为 0%。此 API 字段不改变 `daily_summary.csv` 的存储格式。
+
 ### 5.7 `seo/pages.jsonl`（★url · 每周 · sitemap 全部页面，含产品页与博客）
 `url`★ `page_type`✓(`home`/`collection`/`product`/`blog`/`page`/`other`) `status_code`✓ `final_url` `redirect_chain` `response_ms` `title` `title_length` `meta_description` `description_length` `meta_keywords` `h1` `h1_count` `h2` `canonical` `canonical_status`(`self`/`other`/`missing`) `robots_meta` `x_robots_tag` `indexable`✓ `in_sitemap`✓ `google_indexed`(bool?) `index_checked_at` `hreflang` `og` `twitter_card` `schema_types` `schema_errors` `word_count` `images_total` `images_missing_alt` `links_internal_out` `links_external_out` `links_internal_in` `last_crawled`✓
 
@@ -332,6 +337,31 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 - `match` 为 `matched`（唯一映射）、`unmatched`（无映射）、`ambiguous`（映射不确定）或 `shared`（同一 ERP 子 SKU 对应多个网站 SKU；不重复分配销量）。
 - `stock_status` 是美国仓可售状态的来源文本，不是网站可售库存；未知时为 null。
 - 连接变更不迁移旧快照；只有 scope 与当前连接一致的快照才可作为当前范围数据使用。
+
+### 5.23 Agent 分析快照（`analytics/ga4.json`、`analytics/gsc.json`）
+
+legacy 路径为 `index/analytics/ga4.json` 与 `index/analytics/gsc.json`；workspace 路径为 `_site-index/analytics/ga4.json` 与 `_site-index/analytics/gsc.json`，由 `pathsFor(layout).agentGa4Snapshot` / `agentGscSnapshot` 解析。文件由已绑定 Agent 写入，SiteIndex 只读；不保存 OAuth token、凭据或连接信息，也不触发外部请求。两个来源分别读取和校验，一个来源无效不影响另一个来源。
+
+GA4 文件结构：
+
+```json
+{
+  "version": 1,
+  "source": "ga4",
+  "site_url": "https://demo.example.test/",
+  "from": "2026-12-01",
+  "to": "2026-12-07",
+  "updated_at": "2026-12-08T01:00:00Z",
+  "totals": { "sessions": 18, "active_users": 12, "key_events": 2 },
+  "pages": [
+    { "url": "https://demo.example.test/demo-item", "sessions": 5, "active_users": 4, "key_events": 1 }
+  ]
+}
+```
+
+GSC 文件使用相同的外层字段，`source` 为 `gsc`；`totals` 与每个 `pages[]` 项的指标为 `clicks`、`impressions`、`ctr`（0–1）和 `position`。`pages` 可为空。GA4 指标为 `sessions`、`active_users`、`key_events`。每个指标都是必需字段，缺失值写 `null`，真实的 0 保留为 0；`totals` 必须直接使用来源汇总，不能从页面行相加推算。
+
+`site_url` 与每个 `pages[].url` 必须属于当前项目；`from` / `to` 为 `YYYY-MM-DD`，`updated_at` 为带时区的 ISO 8601 时间。读取时需检查版本、来源、时间、指标字段和项目归属；无效文件只将对应来源标为 `invalid`，错误信息不得回显文件内容或敏感信息。概览 API 的 `analytics` 是可选字段以兼容旧 bridge；每个来源分别返回 `{state:"missing"}`、`{state:"invalid",message}` 或 `{state:"ready",data}`。
 
 ## 6. 数据校验规则（validate）
 

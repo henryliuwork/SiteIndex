@@ -48,6 +48,9 @@ export const PATHS = {
   /** Append-only Google index status check history per URL. */
   seoIndexHistory: "index/seo/index_history.jsonl",
   gscSearchAnalytics: "index/gsc/history.json",
+  /** Read-only snapshots supplied by the bound agent; separate from native GSC history. */
+  agentGa4Snapshot: "index/analytics/ga4.json",
+  agentGscSnapshot: "index/analytics/gsc.json",
 
   /** Rule-derived project todos; regenerated from source indexes and deduped by rule plus canonical subject. */
   todos: "index/todos/findings.jsonl",
@@ -118,6 +121,8 @@ const WORKSPACE_PATHS: ProjectPaths = {
   seoLinks: "_site-index/seo/links.jsonl",
   seoIndexHistory: "_site-index/seo/index_history.jsonl",
   gscSearchAnalytics: "_site-index/gsc/history.json",
+  agentGa4Snapshot: "_site-index/analytics/ga4.json",
+  agentGscSnapshot: "_site-index/analytics/gsc.json",
   todos: "_site-index/todos/findings.jsonl",
   todoStates: "_site-index/todos/manual-state.jsonl",
   todoHistory: "_site-index/todos/history.jsonl",
