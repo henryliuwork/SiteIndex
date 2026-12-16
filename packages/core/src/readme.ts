@@ -1,6 +1,7 @@
 import { lstat, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import {
+  SITEINDEX_SKILLS_DIR,
   pathsFor,
   SEO_RULE_LABELS,
   type Category,
@@ -65,6 +66,10 @@ export interface ReadmeAutoContentInput {
   seoIssues?: readonly SeoIssue[];
   edmCampaigns?: readonly EdmCampaign[];
   workspaceAssets?: readonly WorkspaceAssetSection[];
+  /** Project-specific workspace output directory; defaults to the legacy _outputs path. */
+  outputsDir?: string;
+  /** Existing project skill root; workspace generation defaults to the new root while legacy keeps PATHS.skillsDir. */
+  skillsDir?: string;
 }
 
 function markerError(): Error & { code: "CONFIG_INVALID" } {
@@ -180,8 +185,9 @@ function cell(value: string | number): string {
   return String(value).replaceAll("|", "\\|").replace(/\r?\n/g, "<br>");
 }
 
-function taskRouting(paths: ProjectPaths, layout: ProjectLayout = "legacy"): string {
-  const skill = (name: string) => `\`${paths.skillsDir}/${name}/SKILL.md\``;
+function taskRouting(paths: ProjectPaths, layout: ProjectLayout = "legacy", skillsDir?: string, outputsDir = "_outputs"): string {
+  const root = skillsDir ?? (layout === "workspace" ? SITEINDEX_SKILLS_DIR : paths.skillsDir);
+  const skill = (name: string) => `\`${root}/${name}/SKILL.md\``;
   const rows = [
     ["全局认知（5分钟必读）", skill("siteindex-data"), `\`README.md\`、\`${paths.contextBrief}\``, "进入项目先读此简报，掌握全站分类、政策、现有工作区文档与待办"],
     ["写 EDM（策划/制作/发送）", `${skill("siteindex-edm-plan")} · ${skill("siteindex-edm-build")} · ${skill("siteindex-edm-mc-send")}（旧：${skill("edm-builder")}）`, `\`${paths.productsView}\`、\`${paths.edmCampaigns}\`、\`${paths.designBrand}\``, layout === "workspace" ? "`04-edm/emails/` + campaign 台账" : "用户指定的目录"],
@@ -192,6 +198,12 @@ function taskRouting(paths: ProjectPaths, layout: ProjectLayout = "legacy"): str
     ["页面 / 视觉设计", skill("page-design"), `\`${paths.designTokens}\`、\`${paths.designBrand}\``, layout === "workspace" ? "`06-site-updates/` 或 `_outputs/`" : "用户指定的目录"],
     ["补充项目说明", skill("project-readme"), "README 用户区块", "README 用户区块"],
   ];
+  const defaultOutputLabel = String.fromCharCode(96) + "_outputs/" + String.fromCharCode(96);
+  const configuredOutputLabel = String.fromCharCode(96) + outputsDir + "/" + String.fromCharCode(96);
+  for (const row of rows) {
+    const destination = row[3] ?? "";
+    row[3] = destination.replaceAll(defaultOutputLabel, configuredOutputLabel);
+  }
   return [
     "## 任务路由",
     "",
@@ -370,7 +382,8 @@ export function buildReadmeAutoContent(input: ReadmeAutoContentInput): ReadmeAut
 
   const openHighIssues = (input.seoIssues ?? []).filter((issue) => issue.status === "open" && issue.severity === "high");
   const openMidIssues = (input.seoIssues ?? []).filter((issue) => issue.status === "open" && issue.severity === "mid");
-  const pendingOutputs = input.workspaceAssets?.find((sec) => sec.dir === "_outputs")?.files ?? [];
+  const outputsDir = input.outputsDir ?? "_outputs";
+  const pendingOutputs = input.workspaceAssets?.find((sec) => sec.dir === outputsDir)?.files ?? [];
   const quickActionLines: string[] = [];
   if (openHighIssues.length || openMidIssues.length) {
     quickActionLines.push(`- 待修复 SEO 问题：高优 **${openHighIssues.length}** 项 · 中优 **${openMidIssues.length}** 项`);
@@ -400,8 +413,11 @@ export function buildReadmeAutoContent(input: ReadmeAutoContentInput): ReadmeAut
   ].join("\n");
 
   return {
-    "index-summary": indexSummary,
-    "task-routing": taskRouting(paths, layout),
+    "index-summary": indexSummary.replaceAll(
+      String.fromCharCode(96) + "_outputs/" + String.fromCharCode(96),
+      String.fromCharCode(96) + outputsDir + "/" + String.fromCharCode(96),
+    ),
+    "task-routing": taskRouting(paths, layout, input.skillsDir, outputsDir),
     "data-guide": dataGuide(paths),
     "design-summary": designSummary(input.designTokens, paths),
     changelog: changelog(input.runs),
@@ -441,8 +457,10 @@ async function extractMarkdownHeading(filePath: string, fileSize: number): Promi
 export async function scanWorkspaceAssets(
   projectPath: string,
   configuredSections?: readonly string[],
+  outputsDirectory = "_outputs",
 ): Promise<WorkspaceAssetSection[]> {
-  const dirs = ["_outputs", ...(configuredSections?.length ? configuredSections : DEFAULT_SCAN_SECTIONS.slice(1))];
+  const outputsDir = outputsDirectory;
+  const dirs = [outputsDir, ...(configuredSections?.length ? configuredSections : DEFAULT_SCAN_SECTIONS.slice(1))];
   const uniqueDirs = [...new Set(dirs)];
   const sections: WorkspaceAssetSection[] = [];
 
@@ -542,9 +560,10 @@ export function buildContextBriefMarkdown(input: ReadmeAutoContentInput): string
     `- 官方社媒主页：${Object.keys(socialLinks).length ? Object.entries(socialLinks).sort(([a], [b]) => compareKeys(a, b)).map(([k, v]) => `${k}: ${v}`).join(" · ") : "—"}`,
   );
 
+  const outputsDir = input.outputsDir ?? "_outputs";
   if (input.workspaceAssets?.length) {
     lines.push("", "## 3. 工作区现有资产与待审清单（只读目录索引）");
-    const outputsSec = input.workspaceAssets.find((s) => s.dir === "_outputs");
+    const outputsSec = input.workspaceAssets.find((s) => s.dir === outputsDir);
     if (outputsSec) {
       if (outputsSec.files.length === 0) {
         lines.push("- **`_outputs/`（待审产物）**：当前为空（无待办审核项）");
@@ -555,7 +574,7 @@ export function buildContextBriefMarkdown(input: ReadmeAutoContentInput): string
         }
       }
     }
-    for (const sec of input.workspaceAssets.filter((s) => s.dir !== "_outputs")) {
+    for (const sec of input.workspaceAssets.filter((s) => s.dir !== outputsDir)) {
       if (sec.files.length === 0) {
         lines.push(`- **\`${sec.dir}/\`**：暂无用户或 Agent 归档文件（仅板块 README.md）`);
       } else {
@@ -663,5 +682,8 @@ export function buildContextBriefMarkdown(input: ReadmeAutoContentInput): string
   }
 
   lines.push("");
-  return lines.join("\n");
+  return lines.join("\n").replaceAll(
+    String.fromCharCode(96) + "_outputs/" + String.fromCharCode(96),
+    String.fromCharCode(96) + outputsDir + "/" + String.fromCharCode(96),
+  );
 }

@@ -1,7 +1,7 @@
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { pathsFor, type CreateWorkspaceOnlyInput } from "@siteindex/shared";
+import { SITEINDEX_SKILLS_DIR, pathsFor, type CreateWorkspaceOnlyInput } from "@siteindex/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCoreService, type CoreServiceContext } from "../src/service";
 import { readJsonl } from "../src/io/jsonl";
@@ -82,7 +82,7 @@ describe("projects.createWorkspaceOnly", () => {
     expect(result.id).toBe("demo");
     expect(config.workspace?.esp_presets).toEqual(["mailchimp"]);
     expect(manifest.esp_presets).toEqual(["mailchimp"]);
-    expect(await readFile(path.join(project, paths.skillsDir, "presets", "esp.mailchimp.md"), "utf8")).toBeTruthy();
+    expect(await readFile(path.join(project, SITEINDEX_SKILLS_DIR, "presets", "esp.mailchimp.md"), "utf8")).toBeTruthy();
   }, 30_000);
 
   it("blocks a second workspace for the same normalized domain before creating its folder", async () => {

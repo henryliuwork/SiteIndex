@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createCoreService, type CoreService } from "@siteindex/core";
-import { pathsFor, type AppSettings, type CreateWorkspaceOnlyInput } from "@siteindex/shared";
+import { SITEINDEX_SKILLS_DIR, pathsFor, type AppSettings, type CreateWorkspaceOnlyInput } from "@siteindex/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createProjectCatalog, type ProjectCatalog } from "../project-catalog.js";
 import { createProjectsHandlers } from "./projects.js";
@@ -146,11 +146,11 @@ describe("projects.createWorkspaceOnly Desktop flow", () => {
     await expect(readFile(path.join(workspacePath, workspacePaths.site), "utf8")).resolves.toContain(
       new URL(domain).hostname,
     );
-    await expect(readFile(path.join(workspacePath, workspacePaths.skillsManifest), "utf8")).resolves.toContain(
+    await expect(readFile(path.join(workspacePath, SITEINDEX_SKILLS_DIR, "manifest.json"), "utf8")).resolves.toContain(
       "siteindex-data",
     );
     await expect(
-      readFile(path.join(workspacePath, workspacePaths.skillsDir, "presets", "esp.mailchimp.md"), "utf8"),
+      readFile(path.join(workspacePath, SITEINDEX_SKILLS_DIR, "presets", "esp.mailchimp.md"), "utf8"),
     ).resolves.toBeTruthy();
     expect(harness.notifyProjectChanged).toHaveBeenCalledWith("workspace-demo");
     expect(harness.settingsChanged).toHaveBeenCalledWith(await harness.settingsStore.get(), false);
