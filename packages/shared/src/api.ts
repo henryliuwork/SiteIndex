@@ -146,6 +146,49 @@ export interface GscSyncInput {
   mode: GscSyncMode;
 }
 
+/** ERP connection input; credentials are supplied to Desktop and are never project-file data. */
+export interface ErpConnectInput {
+  endpoint: string;
+  username: string;
+  password: string;
+  brand: string;
+  shop: string;
+  country: string;
+}
+
+/** Selected ERP business scope for one project. */
+export interface ErpScope {
+  brand: string;
+  shop: string;
+  country: string;
+}
+
+/** Local connection state only; credentials are not exposed. */
+export interface ErpStatus {
+  connected: boolean;
+  scope?: ErpScope;
+}
+
+/** One website SKU's normalized match to the source ERP tables. */
+export interface ErpRow {
+  /** Website SKU; never replaced with an ERP identifier. */
+  sku: string;
+  erp_sku: string | null;
+  sales_30d: number | null;
+  /** Raw sellable status text from the configured US warehouse, not website availability. */
+  stock_status: string | null;
+  match: "matched" | "unmatched" | "ambiguous" | "shared";
+}
+
+/** Normalized project snapshot; raw source tables and credentials are not included. */
+export interface ErpSnapshot {
+  scope: ErpScope;
+  synced_at: string;
+  from: string;
+  to: string;
+  rows: ErpRow[];
+}
+
 export type PageSize = 0 | 20 | 50 | 100 | 200;
 
 export interface PageResult<T> {
@@ -1132,6 +1175,13 @@ export interface SiteIndexApi {
   agentActivity?: {
     list(id: ProjectId, limit?: number): Promise<AgentActivityEntry[]>;
     append?(id: ProjectId, input: AppendAgentActivityInput): Promise<AgentActivityEntry>;
+  };
+  /** ERP credentials and network access are owned by Desktop; Core receives source tables only during save. */
+  erp?: {
+    status(id: ProjectId): Promise<ErpStatus>;
+    connect(id: ProjectId, input: ErpConnectInput): Promise<ErpStatus>;
+    sync(id: ProjectId): Promise<ErpSnapshot>;
+    snapshot(id: ProjectId): Promise<ErpSnapshot | null>;
   };
   schedule: {
     get(id: ProjectId): Promise<ScheduleState>;

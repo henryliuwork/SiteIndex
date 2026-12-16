@@ -18,6 +18,7 @@
 │   ├── context-brief.md          面向 AI Agent 的 5 分钟全局认知简报（含工作区资产只读索引）
 │   ├── .runner.json              执行设备
 │   ├── .lock                     运行锁（仅运行中存在）
+│   ├── erp/        snapshot.json  归一化 ERP 快照（不含凭据与原始表）
 │   ├── site/        robots.txt · sitemaps.json · tech.json
 │   ├── catalog/     skus.jsonl · product_details.jsonl · categories.json
 │   ├── inventory/   latest.jsonl · events/YYYY-MM.jsonl · daily_summary.csv
@@ -44,6 +45,7 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 | `index/`（下列台账除外） | 仅 SiteIndex（执行设备的定时任务，或用户手动触发） |
 | `index/edm/*`、`_site-index/edm/*` | 用户或 EDM 技能；SiteIndex 的清单导出不会写入项目内固定路径 |
 | `index/site.json` | SiteIndex 设置界面 / 用户手改 |
+| `index/erp/snapshot.json` | 仅 SiteIndex；保存当前项目所选 ERP 范围的归一化快照 |
 | `index/content/keywords.jsonl`、`index/ledgers/*` | agent 与用户，经 `siteindex ledger` 或软件界面；手写须严格遵守格式与排序 |
 | `index/logs/agent_activity.jsonl` | agent 经 `siteindex agent log` 追加写入（软件只读展示，不扫描项目工作目录） |
 | `index/todos/manual-state.jsonl`、`index/todos/history.jsonl` | 软件界面，或 agent 经 `siteindex todo update` / MCP `todo_update` 写入 |
@@ -307,6 +309,29 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 ```
 - 字段：`id`（字符串主键）、`recorded_at`（ISO 时间戳）、`agent`（非空名称）、`task`（非空任务说明）、`outputs`（项目内相对路径数组，正斜杠；路径越出项目根目录时拒绝写入，返回 `PATH_OUTSIDE_PROJECT`）。
 - 缺失该文件视为空列表，旧项目无需迁移。
+
+### 5.22 `erp/snapshot.json`（单项目当前范围快照）
+
+路径由 `pathsFor(layout).erpSnapshot` 解析：legacy 布局为 `index/erp/snapshot.json`，workspace 布局为 `_site-index/erp/snapshot.json`。此文件只保存归一化结果，不保存连接凭据或原始 links / sales / stock 表；连接状态与凭据由 Desktop 管理。读取方须将 `scope` 与当前连接范围比较，范围不一致时不得展示为当前店铺数据。同步失败时保留此前有效快照。
+
+```json
+{
+  "scope": { "brand": "DEMO", "shop": "DEMO-STORE", "country": "US" },
+  "synced_at": "2026-12-16T00:00:00Z",
+  "from": "2026-11-16",
+  "to": "2026-12-16",
+  "rows": [
+    { "sku": "DEMO001", "erp_sku": "ERP-DEMO001", "sales_30d": 8, "stock_status": "Available", "match": "matched" }
+  ]
+}
+```
+
+- `scope`：本次连接选定的 `brand`、`shop`、`country`。
+- `synced_at`：同步完成时间；`from` / `to`：ERP 返回的统计区间。
+- `rows` 中 `sku` 始终是网站 SKU；`erp_sku` 为对应 ERP SKU，未匹配时为 null。`sales_30d` 仅在唯一映射时填入销量，其余情况为 null。
+- `match` 为 `matched`（唯一映射）、`unmatched`（无映射）、`ambiguous`（映射不确定）或 `shared`（同一 ERP 子 SKU 对应多个网站 SKU；不重复分配销量）。
+- `stock_status` 是美国仓可售状态的来源文本，不是网站可售库存；未知时为 null。
+- 连接变更不迁移旧快照；只有 scope 与当前连接一致的快照才可作为当前范围数据使用。
 
 ## 6. 数据校验规则（validate）
 
