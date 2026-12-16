@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { SITEINDEX_SKILLS_DIR, pathsFor, type SiteConfig, type WorkspaceCreateInput } from "@siteindex/shared";
@@ -58,6 +59,7 @@ describe("workspace.create", () => {
     };
     const skills = JSON.parse(await readFile(path.join(target, SITEINDEX_SKILLS_DIR, "manifest.json"), "utf8")) as {
       skills: { name: string; version: string }[];
+      hashes: Record<string, string>;
     };
     const readme = await readFile(path.join(target, "README.md"), "utf8");
     const agents = await readFile(path.join(target, "AGENTS.md"), "utf8");
@@ -77,6 +79,9 @@ describe("workspace.create", () => {
     expect(manifest.paths["seo.blog"]).toBe("03-seo/blog");
     expect(skills.skills.length).toBeGreaterThan(0);
     expect(skills.skills.some((skill) => skill.name === "edm-builder")).toBe(false);
+    const skillName = skills.skills[0]!.name;
+    const skillContent = await readFile(path.join(target, SITEINDEX_SKILLS_DIR, skillName, "SKILL.md"), "utf8");
+    expect(skills.hashes[skillName]).toBe(createHash("sha256").update(skillContent).digest("hex"));
     expect(await readFile(path.join(target, ".env"), "utf8")).toContain("API Key");
     expect(await readFile(path.join(target, ".gitignore"), "utf8")).toContain(".env");
     expect(readme).toContain("workspace-map");

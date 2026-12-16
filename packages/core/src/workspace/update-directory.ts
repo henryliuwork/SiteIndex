@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PATHS, SITEINDEX_SKILLS_DIR, pathsFor, type WorkspaceImportCheckResult, type WorkspaceImportIssue } from "@siteindex/shared";
 import { compareKeys } from "../io/compare";
+import { hashSkillContent } from "../io/skill-hash";
 
 interface WorkspaceSection {
   id: string;
@@ -20,6 +21,7 @@ interface WorkspaceManifest {
 interface SkillEntry {
   name: string;
   version: string;
+  hash: string;
 }
 
 interface UpdateOptions {
@@ -397,7 +399,7 @@ async function builtInSkills(templateRoot: string): Promise<{ root: string; entr
     try {
       const markdown = await readFile(path.join(root, child.name, "SKILL.md"), "utf8");
       const version = /^version:\s*["']?([^"'\r\n]+)/mu.exec(markdown)?.[1]?.trim() || "0.0.0";
-      entries.push({ name: child.name, version });
+      entries.push({ name: child.name, version, hash: hashSkillContent(markdown) });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -453,7 +455,11 @@ async function planSkills(projectRoot: string, templateRoot: string, plan: Plan)
     }
   } else if (manifestState.kind === "missing") {
     if (existingSkillFiles.size === 0) {
-      const contents = JSON.stringify({ schema_version: "1.0", skills: skills.entries }, null, 2) + "\n";
+      const contents = JSON.stringify({
+        schema_version: "1.0",
+        skills: skills.entries.map(({ name, version }) => ({ name, version })),
+        hashes: Object.fromEntries(skills.entries.map(({ name, hash }) => [name, hash])),
+      }, null, 2) + "\n";
       plan.files.set(manifestRelative, { contents });
       issue(plan, { path: manifestRelative, code: "skills_manifest_missing", message: "缺少项目 Skill 清单，可安全创建。", auto_fixable: true });
     } else {

@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { SITEINDEX_SKILLS_DIR, pathsFor } from "@siteindex/shared";
@@ -71,10 +72,11 @@ describe("workspace.updateDirectory", () => {
     await writeFileUnder(projectRoot, "01-brand/custom/notes.txt", "Keep this custom file.\n");
     await writeFileUnder(projectRoot, "_outputs(todo)/review.md", "# Keep this pending work\n");
     await writeFileUnder(projectRoot, workspacePaths.skillsDir + "/demo-skill/SKILL.md", "---\nversion: 1.0.0\n---\nCustomized skill content.\n");
-    await writeFileUnder(projectRoot, workspacePaths.skillsManifest, JSON.stringify({
+    const existingSkillsManifest = JSON.stringify({
       schema_version: "1.0",
       skills: [{ name: "demo-skill", version: "1.0.0" }],
-    }, null, 2) + "\n");
+    }, null, 2) + "\n";
+    await writeFileUnder(projectRoot, workspacePaths.skillsManifest, existingSkillsManifest);
 
     const result = await updateWorkspaceDirectory(projectRoot, { apply: true, templateDir: templateOption });
 
@@ -95,6 +97,7 @@ describe("workspace.updateDirectory", () => {
     expect(await readFile(path.join(projectRoot, "01-brand/custom/notes.txt"), "utf8")).toBe("Keep this custom file.\n");
     expect(await readFile(path.join(projectRoot, workspacePaths.skillsDir, "demo-skill/SKILL.md"), "utf8"))
       .toBe("---\nversion: 1.0.0\n---\nCustomized skill content.\n");
+    expect(await readFile(path.join(projectRoot, workspacePaths.skillsManifest), "utf8")).toBe(existingSkillsManifest);
     expect(await readFile(path.join(projectRoot, "_outputs(todo)/review.md"), "utf8")).toContain("Keep this pending work");
     await expect(readdir(path.join(projectRoot, "_outputs"))).rejects.toMatchObject({ code: "ENOENT" });
     await expect(readdir(path.join(projectRoot, SITEINDEX_SKILLS_DIR))).rejects.toMatchObject({ code: "ENOENT" });
@@ -110,7 +113,13 @@ describe("workspace.updateDirectory", () => {
     const freshProject = await makeProject(path.join(root, "fresh"));
     const fresh = await updateWorkspaceDirectory(freshProject, { apply: true, templateDir: templateOption });
     expect(fresh.repaired).toContain(SITEINDEX_SKILLS_DIR);
-    expect(await readFile(path.join(freshProject, SITEINDEX_SKILLS_DIR, "manifest.json"), "utf8")).toContain("demo-skill");
+    const freshManifest = JSON.parse(await readFile(path.join(freshProject, SITEINDEX_SKILLS_DIR, "manifest.json"), "utf8")) as {
+      skills: { name: string }[];
+      hashes: Record<string, string>;
+    };
+    const demoSkill = await readFile(path.join(freshProject, SITEINDEX_SKILLS_DIR, "demo-skill/SKILL.md"), "utf8");
+    expect(freshManifest.skills.map(({ name }) => name)).toContain("demo-skill");
+    expect(freshManifest.hashes["demo-skill"]).toBe(createHash("sha256").update(demoSkill).digest("hex"));
     expect(await readFile(path.join(freshProject, SITEINDEX_SKILLS_DIR, "second-skill/SKILL.md"), "utf8")).toContain("Second built in skill");
 
     const conflictingProject = await makeProject(path.join(root, "conflicting"));

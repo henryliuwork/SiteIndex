@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { INIT_STEPS, PATHS, pathsFor, type CreateProjectInput, type DetectResult, type JobProgress, type SiteConfig } from "@siteindex/shared";
@@ -326,9 +327,14 @@ describe("project service", () => {
     expect(config).not.toHaveProperty("workspace_folders");
     expect(await readJsonl(path.join(projectPath, PATHS.skus))).toEqual([]);
     expect(await readJsonl(path.join(projectPath, PATHS.runs))).toEqual([]);
-    const manifest = JSON.parse(await readFile(path.join(projectPath, PATHS.skillsManifest), "utf8")) as { skills: { name: string }[] };
+    const manifest = JSON.parse(await readFile(path.join(projectPath, PATHS.skillsManifest), "utf8")) as {
+      skills: { name: string }[];
+      hashes: Record<string, string>;
+    };
     expect(manifest.skills.length).toBeGreaterThan(0);
-    expect(await readFile(path.join(projectPath, PATHS.skillsDir, manifest.skills[0]!.name, "SKILL.md"), "utf8")).toContain("version:");
+    const skillContent = await readFile(path.join(projectPath, PATHS.skillsDir, manifest.skills[0]!.name, "SKILL.md"), "utf8");
+    expect(skillContent).toContain("version:");
+    expect(manifest.hashes[manifest.skills[0]!.name]).toBe(createHash("sha256").update(skillContent).digest("hex"));
     expect(await readdir(projectPath)).not.toContain("seo");
     expect(await readdir(projectPath)).not.toContain("产品");
     expect(await readdir(projectPath)).not.toContain("custom");
