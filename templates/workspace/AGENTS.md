@@ -16,8 +16,9 @@
 ## 二、两条基本原则（适用 GrokBot / QwenPaw / OpenMausBot / Claude Code / Codex 等多 Agent）
 
 1. **板块目录只放产物**：每个板块固定少量子目录，需要分组时按当期需要临时建。
-2. **数据路径使用 `siteindex-data` 定义的 `DATA_ROOT`**：按项目布局读取数据；agent 只读，允许写入的台账只能通过 `siteindex ledger upsert`（或已提供的 MCP 写入工具），不要直接编辑自动生成文件。常用数据后缀：
+2. **数据路径使用 `siteindex-data` 定义的 `DATA_ROOT`**：按项目布局读取数据；SiteIndex 维护的数据文件只读。允许写入的台账只能通过 `siteindex ledger upsert`（或已提供的 MCP 写入工具）；GA4/GSC 两个可选聚合快照仅允许已绑定授权账号的 Agent 按 `siteindex-data` 专门流程原子更新。不要直接编辑其他自动生成文件。常用数据后缀：
    - 产品与库存：`DATA_ROOT/views/products.jsonl`、`DATA_ROOT/views/sku_stock.jsonl`、`DATA_ROOT/inventory/latest.jsonl`
+   - 可选分析快照：`DATA_ROOT/analytics/ga4.json`、`DATA_ROOT/analytics/gsc.json`；只包含来源汇总与页面聚合指标。
    - ERP（可选）：只读 `DATA_ROOT/erp/snapshot.json`，按 siteindex-data 核对经营范围、时间和 SKU 关系。
    - SEO 与收录：`DATA_ROOT/seo/pages.jsonl`、`DATA_ROOT/seo/issues.jsonl`、`DATA_ROOT/seo/index_history.jsonl`
    - 博客管理：`DATA_ROOT/content/blog_index.jsonl`、`DATA_ROOT/content/keywords.jsonl`
