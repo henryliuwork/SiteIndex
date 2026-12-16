@@ -25,5 +25,14 @@ export function createWorkspaceHandlers(context: IpcContext): IpcHandlerImplemen
         }
         return result;
       }),
+    "workspace.updateDirectory": (id, options) =>
+      context.withProject(id, async (projectId) => {
+        const updateOptions = options as Parameters<IpcContext["core"]["workspace"]["updateDirectory"]>[1];
+        const projectPath = context.projects.resolveProject(projectId);
+        if (updateOptions?.apply) await context.assertProjectStorageLocal(projectPath);
+        const result = await context.core.workspace.updateDirectory(projectId, updateOptions);
+        if (result.repaired.length > 0) context.core.invalidate(projectPath);
+        return result;
+      }),
   };
 }

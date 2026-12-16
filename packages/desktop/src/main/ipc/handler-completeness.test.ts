@@ -23,6 +23,7 @@ function testContext(): IpcContext {
         check: vi.fn(async () => ({ ok: true, invalid_entries: [] })),
         create: vi.fn(async () => ({ path: "C:/projects/demo", created: ["README.md"] })),
         importCheck: vi.fn(async () => ({ issues: [], repaired: [] })),
+        updateDirectory: vi.fn(async () => ({ issues: [], repaired: [] })),
       },
       invalidate: vi.fn(),
       design: { get: vi.fn(async () => ({ tokens: null, screenshots: [] })) },
@@ -51,6 +52,7 @@ function testContext(): IpcContext {
         })),
       },
     },
+    assertProjectStorageLocal: vi.fn(async () => undefined),
     projects: { resolveProject: vi.fn(() => "C:/projects/demo") },
     saveEdmSkuIndex: vi.fn(async () => ({
       status: "created" as const,
@@ -347,6 +349,30 @@ describe("IPC handler completeness", () => {
 
     await expect(handler?.("demo", { apply: true })).resolves.toEqual(repairedResult);
     expect(context.core.workspace.importCheck).toHaveBeenNthCalledWith(2, "demo", { apply: true });
+    expect(context.core.invalidate).toHaveBeenCalledWith("C:/projects/demo");
+  });
+
+  it("forwards workspace directory updates, guards applied writes, and invalidates repaired projects", async () => {
+    const context = testContext();
+    const implementations = createIpcHandlerImplementations(context);
+    const handler = implementations["workspace.updateDirectory"];
+    const checkResult = {
+      issues: [{ path: ".siteindex-skills", code: "directory_missing", message: "缺少技能目录。", auto_fixable: true }],
+      repaired: [],
+    };
+    const appliedResult = { issues: [], repaired: [".siteindex-skills"] };
+    vi.mocked(context.core.workspace.updateDirectory)
+      .mockResolvedValueOnce(checkResult)
+      .mockResolvedValueOnce(appliedResult);
+
+    await expect(handler?.("demo")).resolves.toEqual(checkResult);
+    expect(context.core.workspace.updateDirectory).toHaveBeenNthCalledWith(1, "demo", undefined);
+    expect(context.assertProjectStorageLocal).not.toHaveBeenCalled();
+    expect(context.core.invalidate).not.toHaveBeenCalled();
+
+    await expect(handler?.("demo", { apply: true })).resolves.toEqual(appliedResult);
+    expect(context.assertProjectStorageLocal).toHaveBeenCalledWith("C:/projects/demo");
+    expect(context.core.workspace.updateDirectory).toHaveBeenNthCalledWith(2, "demo", { apply: true });
     expect(context.core.invalidate).toHaveBeenCalledWith("C:/projects/demo");
   });
 
