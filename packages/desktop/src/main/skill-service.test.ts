@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectId, SkillPlatform } from "@siteindex/shared";
 import { createSkillService, type SkillProject } from "./skill-service.js";
-import { pathsFor, type ProjectLayout } from "@siteindex/shared";
+import { pathsFor, SITEINDEX_SKILLS_DIR, type ProjectLayout } from "@siteindex/shared";
 
 const temporaryDirectories: string[] = [];
 
@@ -49,6 +49,60 @@ afterEach(async () => {
 });
 
 describe("desktop skill service", () => {
+  it("uses the project-root skills directory for new workspaces", async () => {
+    const root = await temporaryDirectory("siteindex-skill-root-");
+    const projectPath = path.join(root, "project");
+    const source = path.join(root, "bundled");
+    await projectConfig(projectPath, "workspace");
+    await mkdir(path.join(projectPath, "_site-index"), { recursive: true });
+    await writeFile(path.join(projectPath, "_site-index", "workspace.json"), JSON.stringify({
+      version: "1.0",
+      layout: "workspace",
+      paths: { "skills.dir": ".siteindex-skills", "skills.manifest": ".siteindex-skills/manifest.json" },
+    }));
+    await writeSkill(source, "blog-writer", "1.0.0");
+    const service = skillService(source, path.join(root, "home"), [{ id: "project", path: projectPath }]);
+
+    await expect(service.targets("blog-writer")).resolves.toContainEqual(expect.objectContaining({
+      target_id: "project:project",
+      dir: path.join(projectPath, ".siteindex-skills", "blog-writer"),
+    }));
+    await service.install("blog-writer", "project:project");
+
+    await expect(readFile(path.join(projectPath, ".siteindex-skills", "blog-writer", "SKILL.md"), "utf8"))
+      .resolves.toContain("name: blog-writer");
+    await expect(readFile(path.join(projectPath, ".siteindex-skills", "manifest.json"), "utf8"))
+      .resolves.toContain("blog-writer");
+    await expect(readFile(path.join(projectPath, "_site-index", "skills", "manifest.json"), "utf8"))
+      .rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("stops instead of writing to parallel skill roots", async () => {
+    const root = await temporaryDirectory("siteindex-skill-roots-conflict-");
+    const projectPath = path.join(root, "project");
+    const source = path.join(root, "bundled");
+    await projectConfig(projectPath, "workspace");
+    await mkdir(path.join(projectPath, "_site-index"), { recursive: true });
+    await writeFile(path.join(projectPath, "_site-index", "workspace.json"), JSON.stringify({
+      version: "1.0",
+      layout: "workspace",
+      paths: { "skills.dir": ".siteindex-skills" },
+    }));
+    await mkdir(path.join(projectPath, ".siteindex-skills"), { recursive: true });
+    await mkdir(path.join(projectPath, "_site-index", "skills"), { recursive: true });
+    await writeSkill(source, "blog-writer", "1.0.0");
+    const service = skillService(source, path.join(root, "home"), [{ id: "project", path: projectPath }]);
+
+    await expect(service.install("blog-writer", "project:project")).rejects.toMatchObject({
+      code: "CONFIG_INVALID",
+      message: expect.stringContaining("多套 Skill 目录"),
+    });
+    await expect(readFile(path.join(projectPath, ".siteindex-skills", "manifest.json"), "utf8"))
+      .rejects.toMatchObject({ code: "ENOENT" });
+    await expect(readFile(path.join(projectPath, "_site-index", "skills", "manifest.json"), "utf8"))
+      .rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("uses the workspace layout, includes missing copies in has_update, and preserves legacy manifest entries", async () => {
     const root = await temporaryDirectory("siteindex-skill-workspace-");
     const projectPath = path.join(root, "project");
@@ -99,10 +153,10 @@ describe("desktop skill service", () => {
     await writeSkill(source, "blog-writer", "1.0.0");
     const service = skillService(source, path.join(root, "home"), [{ id: "project", path: projectPath }]);
     await service.install("blog-writer", "project:project");
-    const file = path.join(projectPath, pathsFor("legacy").skillsDir, "blog-writer", "SKILL.md");
+    const file = path.join(projectPath, SITEINDEX_SKILLS_DIR, "blog-writer", "SKILL.md");
     const modified = (await readFile(file, "utf8")) + "\nUser edit\n";
     await writeFile(file, modified);
-    const manifestFile = path.join(projectPath, pathsFor("legacy").skillsManifest);
+    const manifestFile = path.join(projectPath, SITEINDEX_SKILLS_DIR, "manifest.json");
     const manifest = await readFile(manifestFile, "utf8");
     await expect(service.install("blog-writer", "project:project")).rejects.toMatchObject({
       code: "CONFIG_INVALID", message: expect.stringContaining("本地修改"),
@@ -221,12 +275,12 @@ describe("desktop skill service", () => {
       status: "latest",
     });
     const installedContent = await readFile(
-      path.join(projectPath, "_agent", "skills", "blog-writer", "SKILL.md"),
+      path.join(projectPath, SITEINDEX_SKILLS_DIR, "blog-writer", "SKILL.md"),
       "utf8",
     );
     expect(installedContent).toContain("version: 1.1.0");
     await expect(
-      readFile(path.join(projectPath, "_agent", "skills", "manifest.json"), "utf8").then((value) => JSON.parse(value)),
+      readFile(path.join(projectPath, SITEINDEX_SKILLS_DIR, "manifest.json"), "utf8").then((value) => JSON.parse(value)),
     ).resolves.toMatchObject({ version: 1, skills: { "blog-writer": "1.1.0" },
       hashes: { "blog-writer": expect.stringMatching(/^[a-f0-9]{64}$/) } });
     await expect(service.get("blog-writer")).resolves.toMatchObject({ info: { has_update: false } });
@@ -316,10 +370,10 @@ describe("desktop skill service", () => {
     await service.syncAllProjects();
     for (const project of [firstProject, secondProject]) {
       await expect(
-        readFile(path.join(project.path, "_agent", "skills", "stock-report", "SKILL.md"), "utf8"),
+        readFile(path.join(project.path, SITEINDEX_SKILLS_DIR, "stock-report", "SKILL.md"), "utf8"),
       ).resolves.toContain("name: stock-report");
       const manifest = JSON.parse(
-        await readFile(path.join(project.path, "_agent", "skills", "manifest.json"), "utf8"),
+        await readFile(path.join(project.path, SITEINDEX_SKILLS_DIR, "manifest.json"), "utf8"),
       ) as {
         version: number;
         skills: Record<string, string>;

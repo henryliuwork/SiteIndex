@@ -137,7 +137,6 @@ export const API_EVENT_METHODS = [
 ] as const;
 
 export const PENDING_HANDLERS: readonly string[] = [
-  "workspace.updateDirectory",
   "inventory.skuTimeline",
   "seo.indexHistory",
   "agentActivity.list",

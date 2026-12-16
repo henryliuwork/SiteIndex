@@ -1,15 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { assertProjectStorageLocal as assertCoreProjectStorageLocal, pathsForProject } from "@siteindex/core";
 import {
   PATHS,
+  SITEINDEX_SKILLS_DIR,
   type ProjectId,
   type SkillInfo,
   type SkillPlatform,
   type SkillTargetStatus,
   type SiteIndexError,
+  pathsFor,
 } from "@siteindex/shared";
 
 export interface SkillProject {
@@ -155,6 +157,71 @@ function isMissingFile(error: unknown): boolean {
   return isRecord(error) && error.code === "ENOENT";
 }
 
+async function projectSkillsDirectory(projectPath: string): Promise<string> {
+  const projectRoot = path.resolve(projectPath);
+  const projectPaths = await pathsForProject(projectRoot);
+  const workspaceIndex = pathsFor("workspace").index;
+  let mappedDirectory: string | undefined;
+
+  if (projectPaths.index === workspaceIndex) {
+    const manifestPath = path.join(projectRoot, workspaceIndex, "workspace.json");
+    let manifest: unknown;
+    try {
+      manifest = JSON.parse(await readFile(manifestPath, "utf8")) as unknown;
+    } catch (error) {
+      if (!isMissingFile(error)) {
+        if (error instanceof SyntaxError) {
+          throw skillError("CONFIG_INVALID", "项目 workspace.json 无法解析，未选择 Skill 写入目录。", "_site-index/workspace.json");
+        }
+        throw error;
+      }
+    }
+    if (manifest !== undefined) {
+      if (!isRecord(manifest) || (manifest.paths !== undefined && !isRecord(manifest.paths))) {
+        throw skillError("CONFIG_INVALID", "项目 workspace.json 的路径映射无效，未选择 Skill 写入目录。", "_site-index/workspace.json");
+      }
+      const configured = isRecord(manifest.paths) ? manifest.paths["skills.dir"] : undefined;
+      if (configured !== undefined) {
+        if (typeof configured !== "string" || !configured.trim() || configured.includes("\\")
+          || path.posix.isAbsolute(configured)
+          || configured.split("/").some((part) => !part || part === "." || part === "..")) {
+          throw skillError("CONFIG_INVALID", "项目 workspace.json 中的 Skill 目录不是安全的项目相对路径。", "_site-index/workspace.json");
+        }
+        mappedDirectory = configured;
+      }
+    }
+  }
+
+  const candidates = [...new Set([
+    mappedDirectory,
+    SITEINDEX_SKILLS_DIR,
+    pathsFor("workspace").skillsDir,
+    pathsFor("legacy").skillsDir,
+  ].filter((candidate): candidate is string => Boolean(candidate)))];
+  const existing: string[] = [];
+  for (const relative of candidates) {
+    const absolute = path.resolve(projectRoot, ...relative.split("/"));
+    const fromRoot = path.relative(projectRoot, absolute);
+    if (!fromRoot || fromRoot === ".." || fromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(fromRoot)) {
+      throw skillError("CONFIG_INVALID", "Skill 目录映射必须位于项目根目录内。", relative);
+    }
+    try {
+      const entry = await lstat(absolute);
+      if (entry.isSymbolicLink() || !entry.isDirectory()) {
+        throw skillError("CONFIG_INVALID", "Skill 目录路径已被其他类型内容占用，未写入文件。", relative);
+      }
+      existing.push(relative);
+    } catch (error) {
+      if (!isMissingFile(error)) throw error;
+    }
+  }
+
+  if (existing.length > 1) {
+    throw skillError("CONFIG_INVALID", `发现多套 Skill 目录（${existing.join("、")}），已停止写入以避免产生重复副本。`);
+  }
+  return path.resolve(projectRoot, ...(existing[0] ?? mappedDirectory ?? SITEINDEX_SKILLS_DIR).split("/"));
+}
+
 async function atomicWrite(filePath: string, content: string): Promise<void> {
   await mkdir(path.dirname(filePath), { recursive: true });
   const temporaryPath = `${filePath}.tmp-${process.pid}-${randomUUID()}`;
@@ -255,7 +322,7 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
   async function infoWithUpdate(document: SkillDocument, projects: SkillProject[]): Promise<SkillInfo> {
     let hasUpdate = false;
     for (const project of projects) {
-      const installed = await installedVersion(path.join(project.path, (await pathsForProject(project.path)).skillsDir), document.info.name);
+      const installed = await installedVersion(await projectSkillsDirectory(project.path), document.info.name);
       if (
         installed === null ||
         (compareVersions(installed, document.info.version) === -1 ||
@@ -274,7 +341,7 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
     const projectTargets: SkillTarget[] = await Promise.all(projects.map(async (project) => ({
       targetId: `project:${project.id}`,
       name: `${project.id} 项目`,
-      directory: path.resolve(project.path, (await pathsForProject(project.path)).skillsDir),
+      directory: await projectSkillsDirectory(project.path),
       projectPath: project.path,
     })));
     const defaultTargets: SkillTarget[] = [
@@ -462,7 +529,7 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
       // leave a partially synchronized batch behind.
       await Promise.all(projects.map(({ path: projectPath }) => assertProjectStorageLocal(projectPath)));
       const directories = await Promise.all(projects.map(async (project) =>
-        path.resolve(project.path, (await pathsForProject(project.path)).skillsDir)));
+        projectSkillsDirectory(project.path)));
       for (const directory of directories) await readManifest(path.join(directory, path.basename(PATHS.skillsManifest)));
       const skipped: string[] = [];
       for (const project of projects) {
