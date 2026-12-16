@@ -1,6 +1,6 @@
 ---
 name: siteindex-data
-version: 1.2.0
+version: 1.3.0
 description: SiteIndex 项目数据目录、字段、查询命令与台账写入规则的基础参考。所有 SiteIndex 场景 skill 应先遵循本 skill。
 reads:
   - README.md
@@ -56,6 +56,10 @@ Skill 查找顺序：优先读取 `workspace.paths.skills.dir`（模板默认 `.
 - DATA_ROOT/site/：robots.txt、sitemaps.json、tech.json（全站免邮/退换/保修政策、关键页面 URL、联系方式与社媒链接）。
 - DATA_ROOT/catalog/：sku 主表、产品详情、分类。
 - DATA_ROOT/inventory/：当前库存、库存事件、每日分类汇总。
+- DATA_ROOT/erp/snapshot.json（可选，只读）：先核对 scope 中的品牌、店铺、国家，并说明统计区间 from 至 to 和同步时间 synced_at。文件缺失时仅报告网站数据。
+  - 按 rows[].sku 关联网站 SKU。只有 match 为 matched 且 sales_30d 有值时才引用近 30 个完整日的销量。零是有效值，缺失不能填零。
+  - unmatched、ambiguous、shared 分别表示未匹配、多个候选、多个网站 SKU 共用一个 ERP 子 SKU。列出待核对项，不分摊或重复累计销量。
+  - stock_status 是 ERP 美国仓可售状态。原样引用，不推算补货数量或售罄天数。网站是否可购买仍查网站库存。Magento 变更只提出人工处理建议。
 - DATA_ROOT/seo/：页面、问题、内链。
 - DATA_ROOT/content/：博客索引和关键词映射台账。
 - DATA_ROOT/ledgers/：手动首图、产品标签、EDM campaign、外链去重台账。

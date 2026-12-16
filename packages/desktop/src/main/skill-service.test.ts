@@ -254,7 +254,7 @@ describe("desktop skill service", () => {
     expect(skills).toHaveLength(11);
     expect(skills.every((skill) => skill.reads.length > 0)).toBe(true);
     for (const [name, version] of [
-      ["siteindex-data", "1.2.0"],
+      ["siteindex-data", "1.3.0"],
       ["siteindex-edm-plan", "1.1.0"],
       ["siteindex-edm-build", "1.2.0"],
       ["siteindex-edm-mc-send", "1.0.0"],
