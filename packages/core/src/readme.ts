@@ -217,6 +217,7 @@ function dataGuide(paths: ProjectPaths): string {
   const rows = [
     [paths.contextBrief, "5 分钟全局认知简报（品牌/分类价格带/政策/工作区资产/Top待办）", "—", "SiteIndex"],
     [paths.site, "站点配置、品牌、抓取与 EDM 设置", "—", "用户 / SiteIndex"],
+    [paths.erpSnapshot, "ERP 商品对应关系、近 30 个完整日销量与美国仓可售状态快照", "sku", "SiteIndex"],
     [paths.tech, "全站政策（免邮/退换/保修）、关键页面 URL、客服与社媒", "—", "SiteIndex"],
     [paths.skus, "SKU 主表（含变体属性、custom_labels、Feed 卖点）", "sku", "SiteIndex"],
     [paths.productDetails, "产品详情、真实短描述、核心卖点、规格表与 FAQ", "handle", "SiteIndex"],

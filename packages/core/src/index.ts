@@ -44,6 +44,8 @@ export { createCoreService } from "./service";
 export type { CoreService, CoreServiceContext } from "./service";
 export { syncProjectSearchAnalytics } from "./gsc/project-service";
 export type { GscProjectSyncOptions } from "./gsc/project-service";
+export { readErpSnapshot, saveErpSnapshot } from "./erp/snapshot";
+export type { SaveErpSnapshotInput } from "./erp/snapshot";
 
 export { backupJobOutputs, type JobBackupResult } from "./io/job-backup";
 export {
