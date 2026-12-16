@@ -5,7 +5,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { EXIT, type AttentionItem, type OverviewData, type SeoIssue } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
 import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Notice, PageFrame, ProjectHeader, ProjectTabPanel, useToast } from "../components";
+import { AnalyticsOverviewPanel, ApiErrorNotice, Button, Notice, PageFrame, ProjectHeader, ProjectTabPanel, useToast } from "../components";
 import { ProductModule, SeoModule, TodoModule } from "./overview/core-modules";
 import { ContentModule, DesignModule, JobsModule } from "./overview/secondary-modules";
 import { OverviewSummary, attentionDestination, labelAttentionText } from "./overview/summary";
@@ -13,6 +13,7 @@ import { AgentAccessDrawer } from "./overview/agent-drawer";
 import { DataHealthBar } from "./overview/data-health";
 import { issueLabels } from "./seo/labels";
 import { hasFeedlessProductCollection } from "./project-settings-config/product-source";
+import { buildAnalyticsAgentInstruction } from "./analytics/agent-instruction";
 function projectPath(path: string, file: string): string {
   return path.replace(/[\\/]+$/, "") + (path.includes("\\") ? "\\" : "/") + file;
 }
@@ -111,6 +112,21 @@ export function OverviewPage() {
   };
 
   const copyInstruction = () => withToast(() => api.shell.copyText(overview?.agent_instruction ?? ""), "已复制 agent 接入指令。", "复制 agent 接入指令失败。");
+  const copyAnalyticsInstruction = (source: "ga4" | "gsc") => {
+    if (!project) return;
+    const sourceState = overview?.analytics?.[source];
+    const availableRange = sourceState?.state === "ready"
+      ? { from: sourceState.data.from, to: sourceState.data.to }
+      : null;
+    const instruction = buildAnalyticsAgentInstruction(source, {
+      id: project.summary.id,
+      name: project.summary.name,
+      domain: project.summary.domain,
+      path: project.summary.path,
+    }, availableRange);
+    const label = source === "ga4" ? "GA4" : "Search Console";
+    void withToast(() => api.shell.copyText(instruction), `已复制 ${label} Agent 更新指令。`, `复制 ${label} Agent 更新指令失败。`);
+  };
   const validateFiles = async () => {
     try {
       const report = await api.files.validate(id);
@@ -171,6 +187,8 @@ export function OverviewPage() {
     <ProjectTabPanel projectId={summary.id} tab="overview">
     <div className="si-overview-content">
     <DataHealthBar projectId={id} runs={jobsQuery.data} runsError={jobsQuery.isError} inventory={productQuery.data} seo={seoSummaryQuery.data} />
+    {overview && <AnalyticsOverviewPanel analytics={overview.analytics} refreshing={overviewQuery.isFetching}
+      onRefresh={() => void overviewQuery.refetch()} onCopyAgentInstruction={copyAnalyticsInstruction} />}
     {running && <Notice tone="info" title="每日同步进行中">{syncMessage || "正在同步项目数据…"}</Notice>}
     {guardAbortRunId && <Notice tone="warn" title="每日同步被商品消失比例保护拦截" action={<Button size="small" onClick={() => navigate(`/p/${id}/runs?run=${encodeURIComponent(guardAbortRunId)}`)}>查看运行记录</Button>}>本次同步未执行；可在运行记录中查看拦截原因。</Notice>}
     {summary.sync.state === "failed" && !running && <Notice tone="error" title="最近一次同步失败">请查看运行记录中的原因，或重新同步。</Notice>}

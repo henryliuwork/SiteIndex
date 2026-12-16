@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Clipboard } from "lucide-react";
-import type { BlogPost } from "@siteindex/shared";
+import type { BlogPost, OverviewData } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../../api";
 import { Button, useToast } from "../../components";
 import { buildContentUpdateBrief } from "./update-brief";
@@ -10,11 +10,17 @@ export function CopyContentUpdateBriefButton({
   url,
   article,
   fallbackTitle,
+  analytics,
+  analyticsUnavailable,
+  analyticsLoading = false,
 }: {
   projectId: string;
   url: string;
   article?: BlogPost | null;
   fallbackTitle?: string | null;
+  analytics?: OverviewData["analytics"];
+  analyticsUnavailable?: boolean;
+  analyticsLoading?: boolean;
 }) {
   const [copying, setCopying] = useState(false);
   const toast = useToast();
@@ -23,7 +29,7 @@ export function CopyContentUpdateBriefButton({
     if (copying) return;
     setCopying(true);
     try {
-      const brief = await buildContentUpdateBrief(api, projectId, url, article, fallbackTitle);
+      const brief = await buildContentUpdateBrief(api, projectId, url, article, fallbackTitle, analytics, analyticsUnavailable);
       await api.shell.copyText(brief.text);
       toast.success(brief.missingFields.length
         ? `内容更新简报已复制，包含 ${brief.missingFields.length} 项待补充信息。`
@@ -35,7 +41,7 @@ export function CopyContentUpdateBriefButton({
     }
   };
 
-  return <Button size="small" icon={<Clipboard size={14} />} disabled={copying} onClick={() => void copyBrief()}>
-    {copying ? "正在整理简报…" : "复制内容更新简报"}
+  return <Button size="small" icon={<Clipboard size={14} />} disabled={copying || analyticsLoading} onClick={() => void copyBrief()}>
+    {analyticsLoading ? "正在读取分析数据…" : copying ? "正在整理简报…" : "复制内容更新简报"}
   </Button>;
 }

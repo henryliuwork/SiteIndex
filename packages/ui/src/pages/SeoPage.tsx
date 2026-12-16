@@ -11,7 +11,7 @@ import type {
 } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
 import { projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerList, DrawerSection, DrawerState, EmptyState, FilterBar, InfoTooltip, KpiCard, LengthBadge, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, formatDateTime, useToast } from "../components";
+import { AnalyticsPageMetrics, ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerList, DrawerSection, DrawerState, EmptyState, FilterBar, InfoTooltip, KpiCard, LengthBadge, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, formatDateTime, useToast } from "../components";
 import { SeoFilterChip, SeoMultiFilter, SeoSingleFilter } from "./seo/filters";
 import { SeoScenarioSections } from "./seo/drawer/scenario-sections";
 import { CopyContentUpdateBriefButton } from "./content/copy-content-update-brief";
@@ -201,6 +201,7 @@ export function SeoPage() {
   const linksQuery = useQuery({ queryKey: ["seo", "links", id, linkQuery], queryFn: () => api.seo.listLinks(id, linkQuery), placeholderData: keepPreviousData });
   const orphansQuery = useQuery({ queryKey: ["seo", "orphans", id], queryFn: () => api.seo.orphanPages(id) });
   const detailQuery = useQuery({ queryKey: ["seo", "page", id, selectedUrl], queryFn: () => api.seo.getPage(id, selectedUrl ?? ""), enabled: Boolean(selectedUrl) && !selectedUnindexed });
+  const analyticsOverviewQuery = useQuery({ queryKey: ["overview", id], queryFn: () => api.overview.get(id), enabled: Boolean(selectedUrl) && !selectedUnindexed });
   const unindexedIssuesQuery = useQuery({ queryKey: ["seo", "issues", id, "unindexed", selectedUrl],
     queryFn: async () => (await api.seo.listIssues(id, { page: 1, pageSize: 0, search: selectedUrl! })).rows.filter((issue) => issue.url === selectedUrl),
     enabled: Boolean(selectedUrl && selectedUnindexed) });
@@ -586,11 +587,17 @@ export function SeoPage() {
           emptyDescription="没有找到该页面的 SEO 数据。"
         >
           {detailQuery.data && <>
-            {detailQuery.data.page_type === "blog" && <CopyContentUpdateBriefButton projectId={id} url={detailQuery.data.url} fallbackTitle={detailQuery.data.title} />}
+            {detailQuery.data.page_type === "blog" && <CopyContentUpdateBriefButton projectId={id} url={detailQuery.data.url} fallbackTitle={detailQuery.data.title}
+              analytics={analyticsOverviewQuery.data?.analytics} analyticsUnavailable={analyticsOverviewQuery.isError && !analyticsOverviewQuery.data}
+              analyticsLoading={analyticsOverviewQuery.isLoading && !analyticsOverviewQuery.data} />}
             <SeoDetail
               page={detailQuery.data} titleRange={titleRange} descriptionRange={descriptionRange}
               onOpen={() => void openPage(detailQuery.data!.url)} onCheckIndex={() => void checkSingleIndex(detailQuery.data!.url)}
             />
+            {analyticsOverviewQuery.data && <AnalyticsPageMetrics source="gsc"
+              state={analyticsOverviewQuery.data.analytics?.gsc ?? { state: "missing" }} pageUrl={detailQuery.data.url} />}
+            {analyticsOverviewQuery.isError && !analyticsOverviewQuery.data && <Notice tone="error" title="Search Console 页面数据读取失败"
+              action={<Button size="small" onClick={() => void analyticsOverviewQuery.refetch()}>重试</Button>}>项目分析快照读取失败。</Notice>}
           </>}
         </DrawerState>
       </>} />}

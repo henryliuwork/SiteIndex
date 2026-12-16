@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { Keyword, SeoIssue, SeoLink } from "@siteindex/shared";
 import { createMockApi } from "../../mock";
 import { buildContentUpdateBrief } from "./update-brief";
+import { analyticsForPage } from "../analytics/fixtures";
+import { formatDateTime } from "../../components";
 
 describe("内容更新简报", () => {
   it("整理文章、待处理问题、目标关键词、内链来源与本地起草指引", async () => {
@@ -30,11 +32,27 @@ describe("内容更新简报", () => {
     expect(brief.text).toContain("虚构主题指南");
     expect(brief.text).toContain("出链：https://demo-store.example.test/collections/demo-category-1（锚文本：查看分类）");
     expect(brief.text).toContain(`最近抓取 ${article.last_crawled}`);
-    expect(brief.text).toContain("_site-index/gsc/history.json");
-    expect(brief.text).toContain("同一页面与日期窗口");
+    expect(brief.text).toContain("## 已有分析快照");
+    expect(brief.text).not.toContain("当前 UI 接口没有");
+    expect(brief.text).not.toContain("_site-index/gsc/history.json");
+    expect(brief.text).toContain("GSC 分析快照缺失");
     expect(brief.text).toContain("在本地起草更新稿");
     expect(brief.text).toContain("回到同一 URL 复核");
-    expect(brief.missingFields).toContain("当前 UI 接口未提供 URL 级 GSC 指标；如项目已有本地历史，可按同一页面和日期窗口核对");
+    expect(brief.missingFields).toContain("GSC 分析快照缺失");
+  });
+
+  it("将唯一匹配的 GA4 与 Search Console 页面指标及各自来源时间写入简报", async () => {
+    const api = createMockApi();
+    const article = (await api.content.listBlog("demo", { page: 1, pageSize: 1, filters: {} })).rows[0]!;
+    const analytics = analyticsForPage(article.url);
+    const brief = await buildContentUpdateBrief(api, "demo", article.url, article, undefined, analytics);
+
+    expect(brief.text).toContain("会话 17；活跃用户 11；关键事件 2");
+    expect(brief.text).toContain("点击 5；展现 82；点击率 6.1%；平均排名 7.6");
+    expect(brief.text).toContain(`2026-11-01 至 2026-11-28；更新时间：${formatDateTime("2026-11-29T12:30:00Z")}`);
+    expect(brief.text).toContain(`2026-10-31 至 2026-11-27；更新时间：${formatDateTime("2026-11-29T13:45:00Z")}`);
+    expect(brief.missingFields).not.toContain("GA4 分析快照缺失");
+    expect(brief.missingFields).not.toContain("GSC 分析快照缺失");
   });
 
   it("读取失败与无结果会作为缺失状态写进简报而不伪装为空数据", async () => {
