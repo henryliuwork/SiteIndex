@@ -1,13 +1,5 @@
 # 04-edm
-
-## 放什么
-邮件模板、月度计划、邮件成品和发送节奏规范。
-
-## 命名
-邮件成品按 `YYYY/MM` 归档；草稿与待审项目保持状态标记。
-
-## 谁写谁读
-agent 生成可审阅内容；排期与发送由用户明确确认后执行。
-
-## 与数据层的关系
-运行参数读取 `_site-index/edm/edm-profile.md`；SKU 清单读取 `_site-index/edm/sku-index.md`。
+任务：规划活动并按选品资料和模板生成本地邮件草稿；发送或排期需用户明确授权。
+Skill：siteindex-edm-plan、siteindex-edm-build、siteindex-edm-mc-send、siteindex-edm-manual-image。
+读取：EDM 工作目录按 workspace.paths.edm.templates、edm.planner、edm.strategy、edm.emails、edm.profile、edm.sku_index 逻辑键；商品事实按 siteindex-data 从 DATA_ROOT 读取。
+产出：草稿写入 workspace.paths.edm.emails，以 -draft.html 结尾；不覆盖已有文件，冲突则停止。

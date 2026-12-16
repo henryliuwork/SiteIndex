@@ -13,7 +13,7 @@ writes: []
 
 ## 读哪些数据
 
-只读取 README 中需要编辑的用户区块及其相邻上下文。不要读取工作目录或遍历项目文件；不要改动 index/、_agent/、AGENTS.md、CLAUDE.md，也不要改 README 自动生成区块。
+只读取 README 中需要编辑的用户区块及其相邻上下文。不要读取工作目录或遍历项目文件；不要改动 DATA_ROOT/、_agent/、AGENTS.md、CLAUDE.md，也不要改 README 自动生成区块。
 
 ## 如何筛选判断
 

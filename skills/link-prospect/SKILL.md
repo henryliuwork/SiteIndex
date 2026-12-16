@@ -3,10 +3,10 @@ name: link-prospect
 version: 1.1.0
 description: 按用户给定方向寻找潜在外链合作网站，核实证据并通过 LinkFlow 去重录入。
 reads:
-  - index/site.json
-  - index/ledgers/outreach.jsonl
+  - DATA_ROOT/site.json
+  - DATA_ROOT/ledgers/outreach.jsonl
 writes:
-  - index/ledgers/outreach.jsonl
+  - DATA_ROOT/ledgers/outreach.jsonl
 ---
 
 # link-prospect
@@ -15,7 +15,7 @@ writes:
 
 ## 读哪些数据
 
-读取 index/site.json 的 domain、brand、markets、seo.core_keywords、seo.competitors、integrations.linkflow；读取 index/ledgers/outreach.jsonl 中已有 domain 以去重。方向、数量、网站类型和目标市场未提供时先询问用户。
+读取 DATA_ROOT/site.json 的 domain、brand、markets、seo.core_keywords、seo.competitors、integrations.linkflow；读取 DATA_ROOT/ledgers/outreach.jsonl 中已有 domain 以去重。方向、数量、网站类型和目标市场未提供时先询问用户。
 
 ## 如何筛选判断
 
@@ -26,4 +26,4 @@ writes:
 
 ## 写哪些台账
 
-仅将已成功录入 LinkFlow 的域名合并写入 index/ledgers/outreach.jsonl，主键为小写 domain；记录真实 added_at、status、linkflow_id、topic、note、target_url 与 live_link。按 DATA_SPEC §5.15 排序并保留字段顺序。逐项说明录入成功、失败及原因。
+仅将已成功录入 LinkFlow 的域名合并写入 DATA_ROOT/ledgers/outreach.jsonl，主键为小写 domain；记录真实 added_at、status、linkflow_id、topic、note、target_url 与 live_link。按 DATA_SPEC §5.15 排序并保留字段顺序。逐项说明录入成功、失败及原因。

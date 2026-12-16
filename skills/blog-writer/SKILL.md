@@ -4,17 +4,17 @@ version: 1.2.0
 description: 基于项目数据规划、撰写或准备已有博客的本地 SEO 更新草稿，并在需要时登记关键词映射。
 reads:
   - README.md
-  - index/context-brief.md
-  - index/site.json
-  - index/site/tech.json
-  - index/content/keywords.jsonl
-  - index/content/blog_index.jsonl
-  - index/seo/pages.jsonl
-  - index/seo/issues.jsonl
-  - index/seo/links.jsonl
-  - index/views/products.jsonl
+  - DATA_ROOT/context-brief.md
+  - DATA_ROOT/site.json
+  - DATA_ROOT/site/tech.json
+  - DATA_ROOT/content/keywords.jsonl
+  - DATA_ROOT/content/blog_index.jsonl
+  - DATA_ROOT/seo/pages.jsonl
+  - DATA_ROOT/seo/issues.jsonl
+  - DATA_ROOT/seo/links.jsonl
+  - DATA_ROOT/views/products.jsonl
 writes:
-  - index/content/keywords.jsonl
+  - DATA_ROOT/content/keywords.jsonl
 
 ---
 
@@ -24,7 +24,7 @@ writes:
 
 ## 读哪些数据
 
-先读 README 与 `index/context-brief.md` 掌握品牌定位、分类价格带、全站政策与现有博客资产；再读 `index/site.json` 的 brand、locale、seo.core_keywords；`index/content/keywords.jsonl`、`index/content/blog_index.jsonl`（含 `excerpt` 首段摘要与 `faq_questions` 已覆盖的 FAQ 问题）、`index/seo/pages.jsonl`、`index/views/products.jsonl`（含商品 `short_description`、`highlights` 卖点与 `specs` 规格表）。涉及分类导购时读取 `index/catalog/categories.json`（含 `intro_excerpt`、`price_min/max`、`top_handles`）。
+先读 README 与 `DATA_ROOT/context-brief.md` 掌握品牌定位、分类价格带、全站政策与现有博客资产；再读 `DATA_ROOT/site.json` 的 brand、locale、seo.core_keywords；`DATA_ROOT/content/keywords.jsonl`、`DATA_ROOT/content/blog_index.jsonl`（含 `excerpt` 首段摘要与 `faq_questions` 已覆盖的 FAQ 问题）、`DATA_ROOT/seo/pages.jsonl`、`DATA_ROOT/views/products.jsonl`（含商品 `short_description`、`highlights` 卖点与 `specs` 规格表）。涉及分类导购时读取 `DATA_ROOT/catalog/categories.json`（含 `intro_excerpt`、`price_min/max`、`top_handles`）。
 
 ## 如何筛选判断
 
@@ -39,6 +39,6 @@ writes:
 
 ## 写哪些台账
 
-仅在用户确认登记关键词映射时，经 `siteindex ledger upsert <project> keywords --rows <file|-> --json` 合并更新关键词台账（workspace 为 `_site-index/content/keywords.jsonl`）。命令不可用时保留待提交副本，不直接覆盖台账。
+仅在用户确认登记关键词映射时，经 `siteindex ledger upsert <project> keywords --rows <file|-> --json` 合并更新关键词台账（文件为 `DATA_ROOT/content/keywords.jsonl`）。命令不可用时保留待提交副本，不直接覆盖台账。
 
 新记录必填 `keyword`（小写）、`target_url`（真实 URL 或 null）、`role`（`primary`/`secondary`）、`intent`（`informational`/`commercial`/`transactional`/`navigational`）、`cluster`（字符串）、`status`（`planned`/`drafting`/`live`）及 `updated_at`（`YYYY-MM-DD`，CLI 可补当天日期）。这些业务字段必须反映用户确认的计划；没有确认的主题不要占用台账。观测状态与主题分类不能替代 intent/status 枚举。字段顺序、主键排序和编码由 CLI 维护，提交后按 siteindex-data 指引校验回读。
