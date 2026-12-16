@@ -10,6 +10,7 @@ import {
   type SiteConfig,
 } from "@siteindex/shared";
 import { atomicWrite } from "../io/atomic-write";
+import { hashSkillContent } from "../io/skill-hash";
 import { writeCsv } from "../io/csv";
 import { assertProjectStorageLocal } from "../io/project-storage";
 
@@ -91,6 +92,7 @@ async function copySkills(templatePath: string, projectPath: string): Promise<vo
   try { entries = await readdir(sourceRoot, { withFileTypes: true }); }
   catch { throw createError("PROJECT_NOT_FOUND", "找不到软件内置 skills 目录。", sourceRoot); }
   const skills: { name: string; version: string }[] = [];
+  const hashes: Record<string, string> = {};
   for (const entry of entries.filter((item) => item.isDirectory()).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
     const source = path.join(sourceRoot, entry.name);
     let markdown: string;
@@ -99,6 +101,7 @@ async function copySkills(templatePath: string, projectPath: string): Promise<vo
     const version = /^version:\s*["']?([^\r\n"']+)/mu.exec(markdown)?.[1]?.trim() || "0.0.0";
     await cp(source, path.join(projectPath, PATHS.skillsDir, entry.name), { recursive: true, force: false, errorOnExist: false });
     skills.push({ name: entry.name, version });
+    hashes[entry.name] = hashSkillContent(markdown);
   }
   if (!skills.length) throw createError("PROJECT_NOT_FOUND", "软件内置 skills 目录为空。", sourceRoot);
   const manifestPath = path.join(projectPath, PATHS.skillsManifest);
@@ -106,7 +109,7 @@ async function copySkills(templatePath: string, projectPath: string): Promise<vo
     await access(manifestPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    await atomicWrite(manifestPath, `${JSON.stringify({ schema_version: "1.0", skills }, null, 2)}\n`);
+    await atomicWrite(manifestPath, `${JSON.stringify({ schema_version: "1.0", skills, hashes }, null, 2)}\n`);
   }
 }
 

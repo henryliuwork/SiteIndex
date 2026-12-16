@@ -12,6 +12,7 @@ import {
   type WorkspaceCreateResult,
 } from "@siteindex/shared";
 import { compareKeys } from "../io/compare";
+import { hashSkillContent } from "../io/skill-hash";
 import { assertProjectStorageLocal } from "../io/project-storage";
 import { normalizeSiteDomain } from "../projects/create-guard";
 import { PROJECT_ENV_TEMPLATE, createConfig } from "../projects/create";
@@ -299,7 +300,7 @@ function autoBlocks(manifest: WorkspaceManifest, config: SiteConfig, skills: rea
   };
 }
 
-async function listSkills(templateDir: string): Promise<{ root: string; entries: SkillManifestEntry[] }> {
+async function listSkills(templateDir: string): Promise<{ root: string; entries: SkillManifestEntry[]; hashes: Record<string, string> }> {
   const root = path.resolve(templateDir, "../../skills");
   let children;
   try {
@@ -308,18 +309,20 @@ async function listSkills(templateDir: string): Promise<{ root: string; entries:
     throw workspaceError("PROJECT_NOT_FOUND", "找不到软件内置 skills 目录。", root);
   }
   const entries: SkillManifestEntry[] = [];
+  const hashes: Record<string, string> = {};
   for (const child of children.filter((entry) => entry.isDirectory()).sort((left, right) => compareKeys(left.name, right.name))) {
     if (child.name === "edm-builder") continue;
     try {
       const markdown = await readFile(path.join(root, child.name, "SKILL.md"), "utf8");
       const version = /^version:\s*["']?([^"'\r\n]+)/mu.exec(markdown)?.[1]?.trim() || "0.0.0";
       entries.push({ name: child.name, version });
+      hashes[child.name] = hashSkillContent(markdown);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
   if (!entries.length) throw workspaceError("PROJECT_NOT_FOUND", "软件内置 skills 目录为空。", root);
-  return { root, entries };
+  return { root, entries, hashes };
 }
 
 async function ensureDirectory(directory: string, target: string, createdDirectories: string[]): Promise<void> {
@@ -549,7 +552,7 @@ export async function createWorkspaceFiles(
     }
     await writeExclusive(
       path.join(target, SITEINDEX_SKILLS_DIR, "manifest.json"),
-      JSON.stringify({ schema_version: "1.0", skills: skillSet.entries }, null, 2) + "\n",
+      JSON.stringify({ schema_version: "1.0", skills: skillSet.entries, hashes: skillSet.hashes }, null, 2) + "\n",
       createdFiles,
     );
     for (const preset of selectedPresets) {
