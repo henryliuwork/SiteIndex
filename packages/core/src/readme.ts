@@ -225,6 +225,8 @@ function dataGuide(paths: ProjectPaths): string {
     [paths.inventoryLatest, "当前库存与持续天数", "sku", "SiteIndex"],
     [`${paths.eventsDir}/YYYY-MM.jsonl`, "到货、缺货、调价、上新、下架事件", "date+sku+type", "SiteIndex"],
     [paths.dailySummary, "每日分类库存汇总", "date+category", "SiteIndex"],
+    [paths.agentGa4Snapshot, "Agent 提供的 GA4 汇总与页面快照（SiteIndex 只读）", "url", "已绑定 Agent"],
+    [paths.agentGscSnapshot, "Agent 提供的 GSC 汇总与页面快照（SiteIndex 只读）", "url", "已绑定 Agent"],
     [paths.seoPages, "SEO 页面", "url", "SiteIndex"],
     [paths.seoIssues, "SEO 问题", "url+rule", "SiteIndex"],
     [paths.seoLinks, "站内链接", "from+to+anchor", "SiteIndex"],

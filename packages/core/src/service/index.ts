@@ -153,6 +153,7 @@ import {
 } from "../readme";
 import { readTodoRules, saveTodoRules } from "../todos/rules-store";
 import { appendAgentActivity, readAgentActivity } from "../agent-activity";
+import { readAgentAnalyticsSnapshots } from "../analytics-snapshots";
 
 export interface CoreServiceContext {
   resolveProject(id: ProjectId): string;
@@ -1127,13 +1128,16 @@ function inventorySummary(snapshot: ProjectSnapshot, range: InventorySummaryRang
   const dates = selectInventoryDates(snapshot.dailySummary, range);
   const categories = [...new Set(snapshot.dailySummary.map((row) => row.category).filter((category) => category !== "_all"))].sort(codeUnitCompare);
   const byCategoryDate = new Map(snapshot.dailySummary.map((row) => [`${row.category}\u0000${row.date}`, row]));
-  const trend = categories.map((category) => ({
-    category,
-    rates: dates.map((date) => {
-      const row = byCategoryDate.get(`${category}\u0000${date}`);
-      return row ? row.total ? row.in_stock / row.total : 0 : null;
-    }),
-  }));
+  const trend = categories.map((category) => {
+    const rows = dates.map((date) => byCategoryDate.get(`${category}\u0000${date}`));
+    return {
+      category,
+      rates: rows.map((row) => {
+        return row && row.total > 0 ? row.in_stock / row.total : null;
+      }),
+      counts: rows.map((row) => row ? { in_stock: row.in_stock, total: row.total } : null),
+    };
+  });
   const totals = summaryTotals(snapshot.dailySummary, snapshot.asOf);
   const rate = totals.total ? totals.in_stock / totals.total : 0;
   const categoryRates = snapshot.config.categories.watched === undefined
@@ -2814,6 +2818,12 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
     get: async (id): Promise<OverviewData> => {
       const projectPath = resolve(id);
       const snapshot = await load(projectPath);
+      const projectPaths = pathsFor(await resolveProjectLayout(projectPath));
+      const analytics = await readAgentAnalyticsSnapshots({
+        ga4Path: path.join(projectPath, projectPaths.agentGa4Snapshot),
+        gscPath: path.join(projectPath, projectPaths.agentGscSnapshot),
+        projectUrl: snapshot.config.base_url,
+      });
       const readme = await readFile(await projectFilePath(projectPath, PATHS.readme), "utf8").catch(() => "");
       const userBlocks = readmeUserBlocks(readme);
       const activeSkus = snapshot.skus.filter((row) => row.status === "active").length;
@@ -2842,13 +2852,15 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       }
       const changelog = [...snapshot.runs].sort((a, b) => codeUnitCompare(b.started_at, a.started_at)).slice(0, 8)
         .map((run) => ({ date: run.started_at.slice(0, 10), text: `${run.job} · ${run.status}` }));
-      return {
+      const result = {
         kpis,
         attention,
         readme: { overview: userBlocks.overview, focus: userBlocks.focus },
         agent_instruction: `进入 ${path.basename(projectPath)} 后，先完整阅读 README.md，再按任务读取对应 index/ 数据。`,
         changelog,
+        analytics,
       };
+      return result;
     },
   };
 
