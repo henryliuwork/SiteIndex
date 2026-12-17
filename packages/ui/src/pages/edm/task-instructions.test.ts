@@ -17,6 +17,9 @@ describe("EDM 页面任务指令", () => {
     expect(instruction).toContain("workspace.paths.edm.planner");
     expect(instruction).toContain("workspace.paths.edm.emails");
     expect(instruction).toContain("campaign_id");
+    expect(instruction).toContain("本次用户或项目 README 指定的待审位置优先");
+    expect(instruction).toContain("没有预选 handles");
+    expect(instruction).toContain("从本项目商品视图读取");
     expect(instruction).toContain("不得发送、排期、发布");
   });
 
@@ -25,5 +28,6 @@ describe("EDM 页面任务指令", () => {
     expect(instruction).toContain("状态明确为 sent");
     expect(instruction).toContain("campaign_id");
     expect(instruction).toContain("不查询外部邮件平台");
+    expect(instruction).toContain("本次用户或项目 README 指定的待审位置优先");
   });
 });

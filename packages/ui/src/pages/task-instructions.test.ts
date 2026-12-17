@@ -24,13 +24,16 @@ describe("项目任务指令", () => {
     expect(instruction).toContain("DATA_ROOT");
     expect(instruction).toContain("优先列出 3–5 项");
     expect(instruction).toContain("from、to、updated_at");
-    expect(instruction).toContain("不覆盖、不发布");
+    expect(instruction).toContain("不覆盖原文或既有文件，不发布");
+    expect(instruction).toContain("本次用户或项目 README 指定的待审位置优先");
   });
 
   it("未指定 URL 时仅处理已记录的 pending_review 条目", () => {
     const instruction = buildContentReviewInstruction(project);
     expect(instruction).toContain("siteindex todo list demo --status pending_review");
     expect(instruction).toContain("不得全站扫描");
+    expect(instruction).toContain("只筛选与 SEO / 内容更新复核相关且带原文 URL 的条目");
+    expect(instruction).toContain("忽略其他类型待办");
   });
 
   it("指定 URL 时只复核该 URL 并保留单页简报入口", () => {
