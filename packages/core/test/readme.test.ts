@@ -188,7 +188,7 @@ describe("README automatic blocks", () => {
   });
 
   it("uses only past sent campaigns for cooling while showing each real activity status", () => {
-    const brief = buildContextBriefMarkdown({
+    const input: ReadmeAutoContentInput = {
       site: { domain: "shop.example.test", platform: "woocommerce" },
       asOf: "2026-10-21",
       activeSkus: 1,
@@ -204,19 +204,30 @@ describe("README automatic blocks", () => {
         { campaign_id: "synthetic-scheduled", date: "2026-10-20", theme: "Scheduled", status: "scheduled", handles: ["demo-scheduled"] },
         { campaign_id: "synthetic-sent-fallback", date: "2026-10-15", theme: "Sent fallback", status: "sent", send_date: null, handles: ["demo-fallback"] },
         { campaign_id: "synthetic-sent-priority", date: "2026-10-10", theme: "Sent priority", status: "sent", send_date: "2026-10-20", handles: ["demo-priority"] },
+        { campaign_id: "synthetic-exact-boundary", date: "2026-09-30", theme: "Boundary", status: "sent", handles: ["demo-boundary"] },
         { campaign_id: "synthetic-future-sent", date: "2026-10-16", theme: "Future sent", status: "sent", send_date: "2026-10-22", handles: ["demo-future"] },
       ],
-    });
+    };
+    const brief = buildContextBriefMarkdown(input);
 
     const cooldownLine = brief.split("\n").find((line) => line.includes("当前处于冷却期内的商品"));
     expect(cooldownLine).toContain("`demo-fallback`、`demo-priority`");
+    expect(cooldownLine).toContain("自 2026-10-01 起");
     expect(cooldownLine).not.toContain("`demo-draft`");
     expect(cooldownLine).not.toContain("`demo-scheduled`");
     expect(cooldownLine).not.toContain("`demo-future`");
+    expect(cooldownLine).not.toContain("`demo-boundary`");
     expect(brief).toContain("synthetic-draft`（2026-10-20 · draft）");
     expect(brief).toContain("synthetic-scheduled`（2026-10-20 · scheduled）");
     expect(brief).toContain("synthetic-future-sent`（2026-10-22 · sent）");
     expect(brief).toContain("草稿、排期和未来记录不计");
+
+    const zeroCooldown = buildContextBriefMarkdown({
+      ...input,
+      site: { ...input.site, edm: { cooldown_days: 0 } },
+      edmCampaigns: [{ campaign_id: "synthetic-zero-cooldown", date: "2026-10-21", theme: "Sent", status: "sent", handles: ["demo-today"] }],
+    });
+    expect(zeroCooldown.split("\n").find((line) => line.includes("当前处于冷却期内的商品"))).toContain("（冷却为 0 天）：无");
   });
 
   it("refreshes the project README without changing user-maintained sections", async () => {

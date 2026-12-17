@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { CSV_HEADERS, pathsFor, type ProjectLayout } from "@siteindex/shared";
@@ -38,7 +38,7 @@ interface SyntheticMedia {
   image_source_preference?: "feed" | "manual" | null;
 }
 
-async function makeProject(layout: ProjectLayout = "legacy", options: { grouping?: boolean } = {}) {
+async function makeProject(layout: ProjectLayout = "legacy", options: { grouping?: boolean; timezone?: string } = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), "siteindex-edm-scenarios-"));
   TEMP_DIRS.push(temp);
   const projectPath = path.join(temp, "synthetic-project");
@@ -48,6 +48,7 @@ async function makeProject(layout: ProjectLayout = "legacy", options: { grouping
     schema_version: "1.0",
     domain: "shop.example.test",
     currency: "USD",
+    ...(options.timezone ? { timezone: options.timezone } : {}),
     edm: { cooldown_days: 21, image_priority: ["feed", "manual"], discount_tiers: [10] },
     ...(options.grouping ? { sku_grouping: { enabled: true, rule: { type: "separator", value: "-" } } } : {}),
   })}\n`, "utf8");
@@ -458,6 +459,40 @@ describe("EDM scenario queries", () => {
 
     result = await api.edm.campaignSafety("synthetic", query);
     expect(result.data?.findings).toContainEqual(expect.objectContaining({ code: "cooldown_active", sku: "DEMO-COOLDOWN" }));
+
+    await writeJsonl(projectPath, paths.edmCampaigns, [
+      { campaign_id: "synthetic-exact-boundary", date: "2026-11-09", send_date: null, theme: "Synthetic campaign", status: "sent", handles: ["demo-demo-cooldown"] },
+    ]);
+    result = await api.edm.campaignSafety("synthetic", query);
+    expect(result.data?.findings).not.toContainEqual(expect.objectContaining({ code: "cooldown_active" }));
+
+    const sitePath = path.join(projectPath, paths.site);
+    const site = JSON.parse(await readFile(sitePath, "utf8")) as Record<string, unknown>;
+    site.edm = { cooldown_days: 0, image_priority: ["feed", "manual"], discount_tiers: [10] };
+    await writeFile(sitePath, `${JSON.stringify(site)}\n`, "utf8");
+    await writeJsonl(projectPath, paths.edmCampaigns, [
+      { campaign_id: "synthetic-zero-cooldown", date: "2026-11-30", send_date: null, theme: "Synthetic campaign", status: "sent", handles: ["demo-demo-cooldown"] },
+    ]);
+    result = await api.edm.campaignSafety("synthetic", query);
+    expect(result.data?.findings).not.toContainEqual(expect.objectContaining({ code: "cooldown_active" }));
+  });
+
+  it("uses the project timezone for candidate and missing-image as-of dates", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-13T01:00:00.000Z"));
+    const { projectPath, paths } = await makeProject("legacy", { timezone: "America/Los_Angeles" });
+    await populate(projectPath, paths, {
+      skus: [{ sku: "DEMO-TZ", handle: "demo-tz" }],
+      campaigns: [
+        { campaign_id: "synthetic-local-day", date: "2026-11-12", theme: "Synthetic campaign", status: "sent", handles: ["demo-tz"] },
+        { campaign_id: "synthetic-utc-day", date: "2026-11-13", theme: "Synthetic campaign", status: "sent", handles: ["demo-tz"] },
+      ],
+    });
+
+    const api = service(projectPath);
+    const candidates = await api.edm.candidates("synthetic", { parent_only: false, stock: "any" });
+    expect(candidates.data?.rows[0]?.last_featured).toBe("2026-11-12");
+    const gaps = await api.edm.mediaGaps("synthetic", { parent_only: false });
+    expect(gaps.data?.rows).toContainEqual(expect.objectContaining({ sku: "DEMO-TZ", reason: "missing" }));
   });
 
   it("does not claim a clear preflight when required indexed inputs are absent", async () => {

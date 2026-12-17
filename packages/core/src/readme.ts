@@ -19,7 +19,7 @@ import {
   type SiteTechProfile,
 } from "@siteindex/shared";
 import { compareKeys } from "./io/compare";
-import { sentCampaignDate } from "./edm/campaign-history";
+import { isInCampaignCooldown, sentCampaignDate } from "./edm/campaign-history";
 
 export const README_AUTO_BLOCK_TITLES = {
   "index-summary": "数据概况",
@@ -650,16 +650,16 @@ export function buildContextBriefMarkdown(input: ReadmeAutoContentInput): string
     .sort((a, b) => compareKeys(b.send_date ?? b.date, a.send_date ?? a.date))
     .slice(0, 5);
   const cooldownDays = input.site.edm?.cooldown_days ?? 21;
-  const cooldownCutoff = dateOffset(input.asOf, -cooldownDays);
+  const cooldownCutoff = cooldownDays > 0 ? dateOffset(input.asOf, 1 - cooldownDays) : null;
   const cooldownHandles = [...new Set((input.edmCampaigns ?? []).flatMap((campaign) => {
     const sentDate = sentCampaignDate(campaign, input.asOf);
-    return sentDate && sentDate >= cooldownCutoff ? campaign.handles ?? [] : [];
+    return sentDate && isInCampaignCooldown(sentDate, input.asOf, cooldownDays) ? campaign.handles ?? [] : [];
   }))].sort(compareKeys);
   lines.push(
     "",
     "## 6. 近期 EDM 活动与推品冷却期",
     `- 冷却期规则：${cooldownDays} 天内已发送商品避免重复主推；仅 status=sent 且 send_date（缺失时回退 date）不晚于基准日的记录计入，草稿、排期和未来记录不计`,
-    `- 当前处于冷却期内的商品（自 ${cooldownCutoff} 起）：${cooldownHandles.length ? cooldownHandles.map((h) => `\`${h}\``).join("、") : "无"}`,
+    `- 当前处于冷却期内的商品${cooldownCutoff ? `（自 ${cooldownCutoff} 起）` : "（冷却为 0 天）"}：${cooldownHandles.length ? cooldownHandles.map((h) => `\`${h}\``).join("、") : "无"}`,
     ...(recentCampaigns.length
       ? recentCampaigns.map((c) => `- \`${c.campaign_id}\`（${c.send_date ?? c.date} · ${c.status}）：${c.theme}${c.subject ? ` · "${c.subject}"` : ""} → 涉及商品：${(c.handles ?? []).map((h) => `\`${h}\``).join("、") || "—"}`)
       : ["- 暂无 EDM 活动记录"]),

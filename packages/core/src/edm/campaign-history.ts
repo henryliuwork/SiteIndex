@@ -6,3 +6,8 @@ export function sentCampaignDate(campaign: Pick<EdmCampaign, "date" | "send_date
   const date = campaign.send_date || campaign.date;
   return date && date <= asOf ? date : null;
 }
+
+export function isInCampaignCooldown(sentDate: string, asOf: string, cooldownDays: number): boolean {
+  const elapsedDays = Math.floor((Date.parse(`${asOf}T00:00:00Z`) - Date.parse(`${sentDate}T00:00:00Z`)) / 86_400_000);
+  return elapsedDays >= 0 && elapsedDays < cooldownDays;
+}

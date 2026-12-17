@@ -72,7 +72,7 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function dateInTimezone(now: Date, timezone: string): ISODate {
+export function dateInTimezone(now: Date, timezone: string): ISODate {
   const values = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
     year: "numeric",
