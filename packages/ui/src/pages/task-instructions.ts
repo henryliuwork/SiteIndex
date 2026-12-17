@@ -1,0 +1,46 @@
+export interface ProjectTaskContext {
+  projectId: string;
+  projectName: string;
+  projectPath: string;
+  domain: string;
+  baseUrl: string;
+}
+
+function oneLine(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim() || "未提供";
+}
+
+export function projectTaskIdentity(context: ProjectTaskContext): string {
+  return [
+    `项目：${oneLine(context.projectName)}（ID：${oneLine(context.projectId)}）`,
+    `项目路径：${oneLine(context.projectPath)}`,
+    `站点域名：${oneLine(context.domain)}`,
+    `站点 URL：${oneLine(context.baseUrl)}`,
+    "先核对当前项目 README.md、AGENTS.md 与 site.json 的身份一致；若不一致，停止并报告，不得读取其他项目。",
+  ].join("\n");
+}
+
+export function buildContentOpportunityInstruction(context: ProjectTaskContext): string {
+  return [
+    "# 本周 SEO 与内容机会任务",
+    projectTaskIdentity(context),
+    "读取当前项目已配置的 .siteindex-skills/siteindex-data 与 blog-writer；旧 Skill 路径只按 siteindex-data 规则只读兼容。根据 _site-index/workspace.json 解析 DATA_ROOT 与工作区路径，不猜测目录。",
+    "结合本项目有记录的 SEO 问题/页面/内链、博客索引、关键词、相关库存，以及可用 GA4 / Search Console 快照，优先列出 3–5 项有直接证据的机会；不足 3 项时少列，不凑数。每项写明原文 URL、更新理由、关键词、已知内链、来源与采集时间。",
+    "只用当前项目数据。分析快照核对 source 与 site_url，保留各自原始 from、to、updated_at；不扩大窗口，不把缺失或过期指标写成 0。",
+    "机会清单写入 README/用户指定的待审目录，或使用映射的 workspace.paths.outputs。选定已有文章后，按 blog-writer 在 workspace.paths.seo.blog 生成一份本地更新稿，含改前/改后、SEO 标题与描述、内链建议和人工步骤；保留原文 URL，不覆盖、不发布。",
+  ].join("\n\n");
+}
+
+export function buildContentReviewInstruction(context: ProjectTaskContext, targetUrl?: string): string {
+  const normalizedUrl = targetUrl?.trim();
+  return [
+    "# SEO 与内容结果复核任务",
+    projectTaskIdentity(context),
+    "读取当前项目的 siteindex-data 与 blog-writer Skill，按 workspace.json 映射解析数据目录。只检查已有记录，不猜测或补造 URL、指标、发布日期或结果。",
+    normalizedUrl
+      ? `本次唯一目标 URL：${oneLine(normalizedUrl)}。只复核这个 URL；如为博客文章，使用页面详情中现有的“复制内容更新简报”作为上下文。`
+      : `没有指定 URL。只处理命令 siteindex todo list ${oneLine(context.projectId)} --status pending_review 返回的待复核记录；没有记录时报告“无待复核条目”，不得全站扫描或自行新增目标。`,
+    "按同一 URL 对照现有 SEO 问题、关键词、内链、博客索引及可用 GA4 / Search Console 快照。标明实际来源与 from、to、updated_at；缺失、来源不一致或窗口不可比时写“无法判断影响”，不推算效果。",
+    "输出为本地复核记录，放入 README/用户指定的待审目录，或映射的 workspace.paths.outputs；若创建博客更新稿，遵循 blog-writer 的 workspace.paths.seo.blog 规则。保留原文和自动维护数据，不覆盖、不发布。只有用户确认已人工更新并明确要求后，才按同一 URL 重抓复核。",
+  ].join("\n\n");
+}

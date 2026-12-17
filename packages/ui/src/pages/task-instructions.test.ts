@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { buildContentOpportunityInstruction, buildContentReviewInstruction, projectTaskIdentity } from "./task-instructions";
+
+const project = {
+  projectId: "demo",
+  projectName: "Synthetic demo",
+  projectPath: "C:/synthetic/demo-project",
+  domain: "demo-store.example.test",
+  baseUrl: "https://demo-store.example.test",
+};
+
+describe("项目任务指令", () => {
+  it("携带当前项目路径和站点身份，并提醒核对项目", () => {
+    const instruction = projectTaskIdentity(project);
+    expect(instruction).toContain("C:/synthetic/demo-project");
+    expect(instruction).toContain("demo-store.example.test");
+    expect(instruction).toContain("https://demo-store.example.test");
+    expect(instruction).toContain("不得读取其他项目");
+  });
+
+  it("内容机会只用有证据的项目记录和快照日期，不凑数、不发布", () => {
+    const instruction = buildContentOpportunityInstruction(project);
+    expect(instruction).toContain("blog-writer");
+    expect(instruction).toContain("DATA_ROOT");
+    expect(instruction).toContain("优先列出 3–5 项");
+    expect(instruction).toContain("from、to、updated_at");
+    expect(instruction).toContain("不覆盖、不发布");
+  });
+
+  it("未指定 URL 时仅处理已记录的 pending_review 条目", () => {
+    const instruction = buildContentReviewInstruction(project);
+    expect(instruction).toContain("siteindex todo list demo --status pending_review");
+    expect(instruction).toContain("不得全站扫描");
+  });
+
+  it("指定 URL 时只复核该 URL 并保留单页简报入口", () => {
+    const url = "https://demo-store.example.test/blog/synthetic-guide";
+    const instruction = buildContentReviewInstruction(project, url);
+    expect(instruction).toContain(`本次唯一目标 URL：${url}`);
+    expect(instruction).toContain("复制内容更新简报");
+    expect(instruction).not.toContain("siteindex todo list");
+  });
+});

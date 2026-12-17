@@ -9,6 +9,7 @@ import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
 import { AnalyticsPageMetrics, ApiErrorNotice, Button, Chip, DataTable, DetailPanel, DrawerState, FilterBar, FilterPill, InfoTooltip, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, TableToolbar, formatDateTime, useToast } from "../components";
 import { blogIndexNotice, blogRecognitionCounts, blogRecognitionNeedsRecrawl, getBlogRecognitionConfigUpdatedAt, hasBlogRecognitionConfig } from "./content/blog-recognition";
 import { CopyContentUpdateBriefButton } from "./content/copy-content-update-brief";
+import { buildContentOpportunityInstruction, buildContentReviewInstruction } from "./task-instructions";
 import { ContentCalendarView, articleSchemaLabel } from "./content/ContentCalendarView";
 
 type ContentView = "blog" | "calendar" | "keywords";
@@ -228,6 +229,22 @@ export function ContentPage() {
   if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在加载项目信息…</div>;
   if (projectQuery.isError || !project) return <ApiErrorNotice page label="项目内容加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
 
+  const taskContext = {
+    projectId: id,
+    projectName: project.name,
+    projectPath: project.path,
+    domain: project.domain,
+    baseUrl: projectQuery.data?.config.base_url ?? "",
+  };
+  const copyPageInstruction = async (text: string, label: string) => {
+    try {
+      await api.shell.copyText(text);
+      toast.success(`${label}已复制。`);
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause, `${label}复制失败，剪贴板未更新。`));
+    }
+  };
+
   const blogRecognitionNote = `博客识别配置：Sitemap ${blogConfigCounts.sitemaps} 条、URL 规则 ${blogConfigCounts.rules} 条；最近识别${seoSummaryQuery.isLoading ? "时间读取中" : seoSummaryQuery.isError ? "时间读取失败" : lastRecognizedAt ? `于 ${formatDateTime(lastRecognizedAt)}` : "时间未知"}`;
   const tableToolbar = <TableToolbar className="si-content-toolbar si-content-toolbar-table"
     left={<>
@@ -244,7 +261,11 @@ export function ContentPage() {
     </>}
   />;
 
-  return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="content" hasTabPanel actions={<><Button variant="primary" disabled={recrawlStarting || Boolean(recrawlRunId) || !project.path} onClick={() => void recrawlBlogs()}>{recrawlStarting ? "正在启动…" : recrawlRunId ? "抓取中…" : "重新抓取博客"}</Button><Button onClick={() => navigate(`/p/${id}/settings/config?section=blog-recognition`)}>博客识别设置</Button></>} overflow={[{ label: "导出 CSV", onSelect: () => void exportRows() }]} />}>
+  return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="content" hasTabPanel actions={<><Button variant="primary" disabled={recrawlStarting || Boolean(recrawlRunId) || !project.path} onClick={() => void recrawlBlogs()}>{recrawlStarting ? "正在启动…" : recrawlRunId ? "抓取中…" : "重新抓取博客"}</Button><Button onClick={() => navigate(`/p/${id}/settings/config?section=blog-recognition`)}>博客识别设置</Button></>} overflow={[
+    { label: "导出 CSV", onSelect: () => void exportRows() },
+    { label: "复制本期内容任务指令", onSelect: () => void copyPageInstruction(buildContentOpportunityInstruction(taskContext), "内容任务指令") },
+    { label: "复制内容结果复核指令", onSelect: () => void copyPageInstruction(buildContentReviewInstruction(taskContext, selected && "title" in selected ? selected.url : undefined), "内容结果复核指令") },
+  ]} />}>
     <div className="si-page si-content-page">
     <ProjectTabPanel projectId={project.id} tab="content">
     {recrawlProgress && <Notice tone="info" title="博客抓取进行中">{recrawlProgress}</Notice>}

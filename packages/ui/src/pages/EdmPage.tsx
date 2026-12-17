@@ -19,6 +19,7 @@ import { EDM_MEDIA_HISTORY_LIMIT, selectEdmMediaDisplay } from "./edm/media-hist
 import { EdmWorkflowPrototype } from "./edm/workflow-prototype";
 import { buildSelectedImageUrlCopy, refreshEdmImageQueries, usedImageUrl } from "./edm/image-state";
 import { buildEdmAgentHandoff } from "./edm/agent-handoff";
+import { buildEdmPlanningInstruction, buildEdmReviewInstruction } from "./edm/task-instructions";
 
 type ImageView = NonNullable<SkuImageFilters["view"]> | "all";
 function viewFromUrl(params: URLSearchParams): ImageView {
@@ -359,6 +360,13 @@ function EdmPageContent({
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
+  const taskContext = {
+    projectId: id,
+    projectName: project.name,
+    projectPath: project.path,
+    domain: project.domain,
+    baseUrl: siteUrl,
+  };
   const queryClient = useQueryClient();
   const groupingEnabled = skuGrouping?.enabled === true;
   const mediaRunSnapshot = useSyncExternalStore(
@@ -652,6 +660,14 @@ function EdmPageContent({
       toast.success("edm-builder 指令已复制。");
     } catch (cause) { toast.error(apiErrorMessage(cause, "复制指令失败。")); }
   };
+  const copyPageInstruction = async (text: string, label: string) => {
+    try {
+      await api.shell.copyText(text);
+      toast.success(`${label}已复制。`);
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause, `${label}复制失败，剪贴板未更新。`));
+    }
+  };
   const openProjectFolder = async () => {
     try { await api.shell.openPath(project.path); toast.success("已打开项目文件夹。"); }
     catch (cause) { toast.error(apiErrorMessage(cause, "无法打开项目文件夹。")); }
@@ -784,6 +800,8 @@ function EdmPageContent({
   return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="edm" hasTabPanel actions={exportCapability.available ? <Button variant="primary" disabled={exportMutation.isPending || exportSafetyBlocked} onClick={startExport}>{exportMutation.isPending ? "正在准备 SKU 清单…" : "导出 SKU 清单"}</Button> : undefined} overflow={[
       ...(isMockApi ? [{ label: "交互模拟（仅本地演示，不会上传或写入台账）", onSelect: () => setMediaDemoOpen(true) }] : []),
       ...(!isMockApi && recoveredMediaRun ? [{ label: "最近图片任务结果", onSelect: () => setMediaHistoryDrawerOpen(true) }] : []),
+    { label: "复制本期 EDM 任务指令", onSelect: () => void copyPageInstruction(buildEdmPlanningInstruction(taskContext), "EDM 任务指令") },
+    { label: "复制 EDM 结果复核指令", onSelect: () => void copyPageInstruction(buildEdmReviewInstruction(taskContext), "EDM 结果复核指令") },
     ]} />}>
     <div className="si-page si-edm-page">
     <ProjectTabPanel projectId={project.id} tab="edm">

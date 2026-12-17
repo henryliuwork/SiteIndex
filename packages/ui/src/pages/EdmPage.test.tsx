@@ -625,6 +625,28 @@ describe("EdmPage D-5", () => {
   }, 15_000);
 });
 
+describe("EdmPage 任务指令复制", () => {
+  it("从页头更多菜单复制本期任务指令", async () => {
+    const { mockApi } = await renderEdmPage(true);
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制本期 EDM 任务指令" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
+    expect(copyText.mock.calls[0]?.[0]).toContain("siteindex-edm-plan");
+    expect(copyText.mock.calls[0]?.[0]).toContain("项目路径：");
+    expect(copyText.mock.calls[0]?.[0]).toContain("站点域名：demo-store.example.test");
+    expect(await screen.findByText("EDM 任务指令已复制。")).toBeTruthy();
+  });
+
+  it("剪贴板失败时显示错误且不声称已复制", async () => {
+    const { mockApi } = await renderEdmPage(true);
+    vi.spyOn(mockApi.shell, "copyText").mockRejectedValue(new Error("合成剪贴板故障"));
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制 EDM 结果复核指令" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("合成剪贴板故障");
+  });
+});
+
 describe("EdmPage media preparation prototype", () => {
   it("仅跳过已有台账 URL，Feed JPG/PNG 直接记录，WebP 进入上传候选", async () => {
     const rows = [
