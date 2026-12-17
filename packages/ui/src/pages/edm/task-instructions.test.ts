@@ -20,14 +20,22 @@ describe("EDM 页面任务指令", () => {
     expect(instruction).toContain("本次用户或项目 README 指定的待审位置优先");
     expect(instruction).toContain("没有预选 handles");
     expect(instruction).toContain("从本项目商品视图读取");
+    expect(instruction).toContain("status=sent");
+    expect(instruction).toContain("日期优先 send_date，缺失时回退 date");
+    expect(instruction).toContain("排除 draft、scheduled 与未来记录");
+    expect(instruction).toContain("DATA_SPEC 默认 21 天");
     expect(instruction).toContain("不得发送、排期、发布");
   });
 
   it("活动复核只依据已记录的 sent 本地数据，不联外查询", () => {
     const instruction = buildEdmReviewInstruction(project);
-    expect(instruction).toContain("状态明确为 sent");
+    expect(instruction).toContain("只有 status=sent 才归类为已发送");
     expect(instruction).toContain("campaign_id");
     expect(instruction).toContain("不查询外部邮件平台");
     expect(instruction).toContain("本次用户或项目 README 指定的待审位置优先");
+    expect(instruction).toContain("活动列表保留 ledger 原始 status");
+    expect(instruction).toContain("只有 status=sent 才归类为已发送");
+    expect(instruction).toContain("draft 与 scheduled 保留原状态");
+    expect(instruction).toContain("排除未来记录");
   });
 });
