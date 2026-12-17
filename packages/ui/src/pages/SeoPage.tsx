@@ -15,6 +15,7 @@ import { AnalyticsPageMetrics, ApiErrorNotice, Button, Chip, DataTable, Drawer, 
 import { SeoFilterChip, SeoMultiFilter, SeoSingleFilter } from "./seo/filters";
 import { SeoScenarioSections } from "./seo/drawer/scenario-sections";
 import { CopyContentUpdateBriefButton } from "./content/copy-content-update-brief";
+import { buildContentOpportunityInstruction, buildContentReviewInstruction } from "./task-instructions";
 import { SeoPageTable, queryFromUrl } from "./seo/page-table";
 import { SeoUrlCell } from "./seo/url-cell";
 import { searchTextFromSearchParams, seoRouteFiltersFromSearchParams, updateSeoSearchParams, type SeoSearchParamPatch, type SeoView } from "./seo/query-params";
@@ -513,6 +514,21 @@ export function SeoPage() {
 
   if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在加载项目信息…</div>;
   if (projectQuery.isError || !project) return <ApiErrorNotice page label="项目 SEO 页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
+  const taskContext = {
+    projectId: id,
+    projectName: project.name,
+    projectPath: project.path,
+    domain: project.domain,
+    baseUrl: projectQuery.data?.config.base_url ?? "",
+  };
+  const copyPageInstruction = async (text: string, label: string) => {
+    try {
+      await api.shell.copyText(text);
+      toast.success(`${label}已复制。`);
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause, `${label}复制失败，剪贴板未更新。`));
+    }
+  };
 
   return <PageFrame kind="project" scroll="table" header={<ProjectHeader
       project={project}
@@ -524,6 +540,8 @@ export function SeoPage() {
         <Button icon={<FileDown size={14} />} onClick={() => void exportIssues()}>导出</Button>
       </>}
       overflow={[
+        { label: "复制本期 SEO 任务指令", onSelect: () => void copyPageInstruction(buildContentOpportunityInstruction(taskContext), "SEO 任务指令") },
+        { label: "复制 SEO 结果复核指令", onSelect: () => void copyPageInstruction(buildContentReviewInstruction(taskContext, selectedUrl ?? undefined), "SEO 结果复核指令") },
         { label: runKind === "crawl" ? "正在重新抓取…" : "重新抓取 SEO 数据", onSelect: () => void recrawl(), disabled: busy, icon: <RefreshCw size={14} /> },
         ...(setIssueStatus && (api.seo.listPageRows || issueQuery.filters?.status === "open") ? [{ label: `批量处理当前筛选结果（${filteredIssueCount} 条）`, onSelect: () => void handleBulkResolve(), disabled: busy || (Boolean(api.seo.listPageRows) && (allPageRowsQuery.isFetching || allPageRowsQuery.isError)) || filteredIssueCount === 0 }] : []),
       ]}

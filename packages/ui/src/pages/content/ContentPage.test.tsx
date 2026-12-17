@@ -192,6 +192,37 @@ describe("ContentPage 博客重新抓取", () => {
   }, 25_000);
 });
 
+describe("ContentPage 任务指令复制", () => {
+  it("从页头更多菜单复制本期内容任务指令并显示成功提示", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const mockApi = createMockApi();
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+    setTestApiOverrides({ api: mockApi, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider>
+      <MemoryRouter initialEntries={["/p/demo/content"]}><Routes><Route path="/p/:id/content" element={<ContentPage />} /></Routes></MemoryRouter>
+    </ToastProvider></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制本期内容任务指令" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
+    expect(copyText.mock.calls[0]?.[0]).toContain("项目路径：");
+    expect(copyText.mock.calls[0]?.[0]).toContain("blog-writer");
+    expect(await screen.findByText("内容任务指令已复制。")).toBeTruthy();
+  });
+
+  it("剪贴板失败时显示错误提示", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const mockApi = createMockApi();
+    vi.spyOn(mockApi.shell, "copyText").mockRejectedValue(new Error("合成剪贴板故障"));
+    setTestApiOverrides({ api: mockApi, apiErrorMessage: (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback });
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider>
+      <MemoryRouter initialEntries={["/p/demo/content"]}><Routes><Route path="/p/:id/content" element={<ContentPage />} /></Routes></MemoryRouter>
+    </ToastProvider></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制内容结果复核指令" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("合成剪贴板故障");
+  });
+});
+
 describe("ContentPage DataTable 列契约", () => {
   it.each([
     [true, false, "有文章 Schema"], [false, true, "缺少文章 Schema"],
