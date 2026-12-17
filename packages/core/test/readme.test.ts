@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { PATHS, pathsFor, type DesignTokens, type ProjectLayout, type SiteConfig } from "@siteindex/shared";
 import {
   buildReadmeAutoContent,
+  buildContextBriefMarkdown,
   createCoreService,
   parseReadmeAutoBlocks,
   replaceReadmeAutoBlocks,
@@ -168,6 +169,7 @@ describe("README automatic blocks", () => {
       ],
       designTokens: tokens,
       runs: [{ run_id: "run-1", job: "daily", started_at: "2026-10-21T02:04:00-07:00", finished_at: null, status: "ok" }],
+      edmCampaigns: [],
     };
     const blocks = buildReadmeAutoContent(input);
     expect(Object.keys(blocks)).toEqual(Object.keys(emptyContents));
@@ -175,12 +177,57 @@ describe("README automatic blocks", () => {
     expect(blocks["index-summary"]).toContain("85.0%（较 7 天前 +5.0pt）");
     expect(blocks["index-summary"]).toContain("新到货 1 · 新缺货 1 · 调价 1 · 上新 1");
     expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/edm-builder/SKILL.md`);
+    expect(blocks["task-routing"]).toContain("按 campaign_id 区分 draft/scheduled/sent");
     expect(blocks["data-guide"]).toContain(`| \`${PATHS.keywords}\` |`);
+    expect(blocks["data-guide"]).toContain("仅截至基准日已 sent 的 handles 计入冷却");
     expect(blocks["data-guide"]).toContain(`| \`${PATHS.erpSnapshot}\` |`);
     expect(blocks["data-guide"]).toContain(`| \`${PATHS.agentGa4Snapshot}\` |`);
     expect(blocks["data-guide"]).toContain(`| \`${PATHS.agentGscSnapshot}\` |`);
     expect(blocks["design-summary"]).toContain("#123456");
     expect(blocks.changelog).toContain("每日同步：成功");
+  });
+
+  it("uses only past sent campaigns for cooling while showing each real activity status", () => {
+    const input: ReadmeAutoContentInput = {
+      site: { domain: "shop.example.test", platform: "woocommerce" },
+      asOf: "2026-10-21",
+      activeSkus: 1,
+      activeProducts: 1,
+      categories: 0,
+      blogPosts: 0,
+      dailySummary: [],
+      events: [],
+      designTokens: null,
+      runs: [],
+      edmCampaigns: [
+        { campaign_id: "synthetic-draft", date: "2026-10-20", theme: "Draft", status: "draft", handles: ["demo-draft"] },
+        { campaign_id: "synthetic-scheduled", date: "2026-10-20", theme: "Scheduled", status: "scheduled", handles: ["demo-scheduled"] },
+        { campaign_id: "synthetic-sent-fallback", date: "2026-10-15", theme: "Sent fallback", status: "sent", send_date: null, handles: ["demo-fallback"] },
+        { campaign_id: "synthetic-sent-priority", date: "2026-10-10", theme: "Sent priority", status: "sent", send_date: "2026-10-20", handles: ["demo-priority"] },
+        { campaign_id: "synthetic-exact-boundary", date: "2026-09-30", theme: "Boundary", status: "sent", handles: ["demo-boundary"] },
+        { campaign_id: "synthetic-future-sent", date: "2026-10-16", theme: "Future sent", status: "sent", send_date: "2026-10-22", handles: ["demo-future"] },
+      ],
+    };
+    const brief = buildContextBriefMarkdown(input);
+
+    const cooldownLine = brief.split("\n").find((line) => line.includes("当前处于冷却期内的商品"));
+    expect(cooldownLine).toContain("`demo-fallback`、`demo-priority`");
+    expect(cooldownLine).toContain("自 2026-10-01 起");
+    expect(cooldownLine).not.toContain("`demo-draft`");
+    expect(cooldownLine).not.toContain("`demo-scheduled`");
+    expect(cooldownLine).not.toContain("`demo-future`");
+    expect(cooldownLine).not.toContain("`demo-boundary`");
+    expect(brief).toContain("synthetic-draft`（2026-10-20 · draft）");
+    expect(brief).toContain("synthetic-scheduled`（2026-10-20 · scheduled）");
+    expect(brief).toContain("synthetic-future-sent`（2026-10-22 · sent）");
+    expect(brief).toContain("草稿、排期和未来记录不计");
+
+    const zeroCooldown = buildContextBriefMarkdown({
+      ...input,
+      site: { ...input.site, edm: { cooldown_days: 0 } },
+      edmCampaigns: [{ campaign_id: "synthetic-zero-cooldown", date: "2026-10-21", theme: "Sent", status: "sent", handles: ["demo-today"] }],
+    });
+    expect(zeroCooldown.split("\n").find((line) => line.includes("当前处于冷却期内的商品"))).toContain("（冷却为 0 天）：无");
   });
 
   it("refreshes the project README without changing user-maintained sections", async () => {

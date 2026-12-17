@@ -30,6 +30,8 @@ import { edmFamilies } from "./families";
 import { isValidPrice } from "../products/price";
 import { sanitizeProductImageUrl } from "../products/image-url";
 import { normalizeEdmImageSourceUrl, normalizeEdmImageUrl, normalizeEdmProductUrl, resolveEdmImages } from "./sku-index";
+import { isInCampaignCooldown, sentCampaignDate } from "./campaign-history";
+import { dateInTimezone } from "../views/build";
 
 type SourceState = "ok" | "missing" | "invalid" | "unreadable";
 
@@ -42,6 +44,7 @@ interface SourceRows<T> {
 
 interface SiteEdmSettings {
   currency: string;
+  timezone: string;
   cooldownDays: number;
   discountTiers: readonly number[] | null;
   grouping: { enabled: boolean; rule: SkuGroupingRule } | null;
@@ -246,7 +249,11 @@ async function readSiteSource(projectPath: string, relativePath: string): Promis
     }
     return {
       field, source, state: "ok",
-      rows: { currency: value.currency.toUpperCase(), cooldownDays, discountTiers, grouping },
+      rows: {
+        currency: value.currency.toUpperCase(),
+        timezone: typeof value.timezone === "string" && value.timezone.trim() ? value.timezone : "UTC",
+        cooldownDays, discountTiers, grouping,
+      },
     };
   } catch {
     return { field, source, state: "invalid", rows: null };
@@ -383,7 +390,7 @@ function groupedStatus(statuses: readonly StockStatus[]): StockStatus {
   return "unknown";
 }
 
-function candidateRows(sources: EdmSources, parentOnly: boolean, extras: ScenarioAnomaly[], featuredThrough?: string): CandidateRow[] | null {
+function candidateRows(sources: EdmSources, parentOnly: boolean, extras: ScenarioAnomaly[], featuredThrough: string): CandidateRow[] | null {
   if (sources.skus.state !== "ok" || !sources.skus.rows) return null;
   const skus = sources.skus.rows.filter((row) => row.status === "active").sort((left, right) => compareKeys(left.sku, right.sku));
   const skuCounts = new Map<string, number>();
@@ -428,7 +435,7 @@ function candidateRows(sources: EdmSources, parentOnly: boolean, extras: Scenari
   }
 }
 
-function baseCandidateRows(sources: EdmSources, featuredThrough?: string): CandidateRow[] {
+function baseCandidateRows(sources: EdmSources, featuredThrough: string): CandidateRow[] {
   const skus = sources.skus.rows ?? [];
   const stockRows = sources.stock.rows ?? [];
   const stockBySku = new Map<string, StockRow[]>();
@@ -437,8 +444,8 @@ function baseCandidateRows(sources: EdmSources, featuredThrough?: string): Candi
   const tags = ledgerBySku(sources.tags.rows, "sku");
   const featuredByHandle = new Map<string, string>();
   for (const campaign of sources.campaigns.rows ?? []) {
-    const featuredDate = campaign.send_date || campaign.date;
-    if (featuredThrough && featuredDate > featuredThrough) continue;
+    const featuredDate = sentCampaignDate(campaign, featuredThrough);
+    if (!featuredDate) continue;
     for (const handle of campaign.handles) {
       if (featuredDate > (featuredByHandle.get(handle) ?? "")) featuredByHandle.set(handle, featuredDate);
     }
@@ -614,7 +621,8 @@ function applyLimit<T>(rows: readonly T[], limit: number | undefined): T[] {
 export async function readEdmCandidates(projectPath: string, query: EdmCandidatesQuery): Promise<ScenarioQueryResult<EdmCandidatesData>> {
   const sources = await readEdmSources(projectPath);
   const extras = sourceAnomalies(sources);
-  const rows = candidateRows(sources, query.parent_only !== false, extras);
+  const today = dateInTimezone(new Date(Date.now()), sources.site.rows?.timezone ?? "UTC");
+  const rows = candidateRows(sources, query.parent_only !== false, extras, today);
   if (!rows) return { data: null, metadata: metadata(sources, extras) };
   const filtered = filteredCandidates(rows, query);
   const total = filtered.length;
@@ -628,7 +636,8 @@ export async function readEdmCandidates(projectPath: string, query: EdmCandidate
 export async function readEdmMediaGaps(projectPath: string, query: EdmMediaGapsQuery): Promise<ScenarioQueryResult<EdmMediaGapsData>> {
   const sources = await readEdmSources(projectPath);
   const extras = sourceAnomalies(sources);
-  const rows = candidateRows(sources, query.parent_only !== false, extras);
+  const today = dateInTimezone(new Date(Date.now()), sources.site.rows?.timezone ?? "UTC");
+  const rows = candidateRows(sources, query.parent_only !== false, extras, today);
   if (!rows) return { data: null, metadata: metadata(sources, extras) };
   const bySku = new Map(rows.map((row) => [row.candidate.sku, row]));
   const gaps = rows.filter((row) => row.candidate.image_url === null)
@@ -648,10 +657,6 @@ export async function readEdmMediaGaps(projectPath: string, query: EdmMediaGapsQ
     });
   const total = filtered.length;
   return { data: { rows: applyLimit(filtered, query.limit), total }, metadata: metadata(sources, extras) };
-}
-
-function dateDistance(from: string, to: string): number {
-  return Math.floor((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
 function finding(code: EdmCampaignSafetyFinding["code"], severity: EdmCampaignSafetyFinding["severity"], sku: string | undefined, message: string, field?: string): EdmCampaignSafetyFinding {
@@ -691,8 +696,7 @@ export async function readEdmCampaignSafety(projectPath: string, query: EdmCampa
       || sources.site.state === "ok" && (tiers === null || !tiers.includes(item.discount_tier)))) {
       findings.push(finding("discount_tier_invalid", "warning", sku, "折扣档位不在项目配置的可用档位中。", "ledgers.sku_tags.discount_tier"));
     }
-    if (item.last_featured && dateDistance(item.last_featured, query.campaign_date) >= 0
-      && dateDistance(item.last_featured, query.campaign_date) < (site?.cooldownDays ?? 21)) {
+    if (item.last_featured && isInCampaignCooldown(item.last_featured, query.campaign_date, site?.cooldownDays ?? 21)) {
       findings.push(finding("cooldown_active", "warning", sku, "商品仍处于 EDM 冷却期。", "last_featured"));
     }
     if (site?.currency && (row.currencyMismatch || item.currency !== null && item.currency !== site.currency)) {

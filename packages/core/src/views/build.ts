@@ -22,6 +22,7 @@ import { recoverDailyOutputTransaction } from "../jobs/daily-output-transaction"
 import { groupSkuIds } from "../inventory/sku-grouping";
 import { buildPriceHistory } from "../inventory/price-history";
 import { sanitizeProductImageUrl } from "../products/image-url";
+import { sentCampaignDate } from "../edm/campaign-history";
 
 const PRODUCT_FIELDS = [
   "handle", "product_id", "title", "url", "category", "categories", "price_min", "price_max",
@@ -71,7 +72,7 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function dateInTimezone(now: Date, timezone: string): ISODate {
+export function dateInTimezone(now: Date, timezone: string): ISODate {
   const values = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
     year: "numeric",
@@ -131,7 +132,7 @@ export function buildProductViews(
 
   const featured = new Map<string, ISODate>();
   for (const campaign of campaigns) {
-    const date = campaign.send_date || campaign.date;
+    const date = sentCampaignDate(campaign, today);
     if (!date) continue;
     for (const handle of campaign.handles ?? []) {
       if (date > (featured.get(handle) ?? "")) featured.set(handle, date);

@@ -19,6 +19,7 @@ import {
   type SiteTechProfile,
 } from "@siteindex/shared";
 import { compareKeys } from "./io/compare";
+import { isInCampaignCooldown, sentCampaignDate } from "./edm/campaign-history";
 
 export const README_AUTO_BLOCK_TITLES = {
   "index-summary": "数据概况",
@@ -190,7 +191,7 @@ function taskRouting(paths: ProjectPaths, layout: ProjectLayout = "legacy", skil
   const skill = (name: string) => `\`${root}/${name}/SKILL.md\``;
   const rows = [
     ["全局认知（5分钟必读）", skill("siteindex-data"), `\`README.md\`、\`${paths.contextBrief}\``, "进入项目先读此简报，掌握全站分类、政策、现有工作区文档与待办"],
-    ["写 EDM（策划/制作/发送）", `${skill("siteindex-edm-plan")} · ${skill("siteindex-edm-build")} · ${skill("siteindex-edm-mc-send")}（旧：${skill("edm-builder")}）`, `\`${paths.productsView}\`、\`${paths.edmCampaigns}\`、\`${paths.designBrand}\``, layout === "workspace" ? "`04-edm/emails/` + campaign 台账" : "用户指定的目录"],
+    ["写 EDM（策划/制作/发送）", `${skill("siteindex-edm-plan")} · ${skill("siteindex-edm-build")} · ${skill("siteindex-edm-mc-send")}（旧：${skill("edm-builder")}）`, `\`${paths.productsView}\`、\`${paths.edmCampaigns}\`、\`${paths.designBrand}\``, `${layout === "workspace" ? "`04-edm/emails/` + campaign 台账" : "用户指定的目录"}；按 campaign_id 区分 draft/scheduled/sent，只有截至基准日的 sent 进入冷却`],
     ["录入图片 / 打标签", skill("sku-media-enrich"), `\`${paths.skus}\`、\`${paths.productDetails}\``, `\`${paths.skuMedia}\`、\`${paths.skuTags}\``],
     ["库存汇报", skill("stock-report"), `\`${paths.dailyReportsDir}/\`、\`${paths.inventoryLatest}\``, layout === "workspace" ? "`02-products/stock/` 或 `_outputs/`" : "回复或用户指定的目录"],
     ["写博客 / SEO 优化", skill("blog-writer"), `\`${paths.blogIndex}\`、\`${paths.productsView}\`、\`${paths.seoPages}\``, layout === "workspace" ? "`03-seo/blog/` 或 `_outputs/` + 关键词台账" : "用户指定的目录"],
@@ -235,7 +236,7 @@ function dataGuide(paths: ProjectPaths): string {
     [paths.keywords, "关键词 → 目标页面", "keyword", "agent / 用户"],
     [paths.skuMedia, "手动产品图片", "sku+image_role", "agent / 用户"],
     [paths.skuTags, "主题标签、优先级、EDM 排除与短文案", "sku", "agent / 用户"],
-    [paths.edmCampaigns, "EDM 记录（推品冷却期）", "campaign_id", "agent / 用户"],
+    [paths.edmCampaigns, "EDM 活动记录；仅截至基准日已 sent 的 handles 计入冷却（send_date 缺省回退 date）", "campaign_id", "agent / 用户"],
     [paths.outreach, "外链去重名单", "domain", "agent / 用户"],
     [paths.productsView, "产品级合并视图（含卖点/规格/属性汇总），选品写稿一表直读", "handle", "SiteIndex"],
     [paths.skuStockView, "SKU 库存视图与 30 天历史", "sku", "SiteIndex"],
@@ -649,17 +650,16 @@ export function buildContextBriefMarkdown(input: ReadmeAutoContentInput): string
     .sort((a, b) => compareKeys(b.send_date ?? b.date, a.send_date ?? a.date))
     .slice(0, 5);
   const cooldownDays = input.site.edm?.cooldown_days ?? 21;
-  const cooldownCutoff = dateOffset(input.asOf, -cooldownDays);
-  const cooldownHandles = [...new Set(
-    (input.edmCampaigns ?? [])
-      .filter((c) => (c.send_date ?? c.date) >= cooldownCutoff)
-      .flatMap((c) => c.handles ?? []),
-  )].sort(compareKeys);
+  const cooldownCutoff = cooldownDays > 0 ? dateOffset(input.asOf, 1 - cooldownDays) : null;
+  const cooldownHandles = [...new Set((input.edmCampaigns ?? []).flatMap((campaign) => {
+    const sentDate = sentCampaignDate(campaign, input.asOf);
+    return sentDate && isInCampaignCooldown(sentDate, input.asOf, cooldownDays) ? campaign.handles ?? [] : [];
+  }))].sort(compareKeys);
   lines.push(
     "",
     "## 6. 近期 EDM 活动与推品冷却期",
-    `- 冷却期规则：${cooldownDays} 天内已推商品避免重复主推`,
-    `- 当前处于冷却期内的商品（自 ${cooldownCutoff} 起）：${cooldownHandles.length ? cooldownHandles.map((h) => `\`${h}\``).join("、") : "无"}`,
+    `- 冷却期规则：${cooldownDays} 天内已发送商品避免重复主推；仅 status=sent 且 send_date（缺失时回退 date）不晚于基准日的记录计入，草稿、排期和未来记录不计`,
+    `- 当前处于冷却期内的商品${cooldownCutoff ? `（自 ${cooldownCutoff} 起）` : "（冷却为 0 天）"}：${cooldownHandles.length ? cooldownHandles.map((h) => `\`${h}\``).join("、") : "无"}`,
     ...(recentCampaigns.length
       ? recentCampaigns.map((c) => `- \`${c.campaign_id}\`（${c.send_date ?? c.date} · ${c.status}）：${c.theme}${c.subject ? ` · "${c.subject}"` : ""} → 涉及商品：${(c.handles ?? []).map((h) => `\`${h}\``).join("、") || "—"}`)
       : ["- 暂无 EDM 活动记录"]),
