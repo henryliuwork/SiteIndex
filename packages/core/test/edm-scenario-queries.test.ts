@@ -403,35 +403,61 @@ describe("EDM scenario queries", () => {
     expect(result.metadata.quality).toBe("complete");
   });
 
-  it("uses the latest campaign on or before the requested date, ignoring a later scheduled campaign", async () => {
+  it("counts a campaign only after it becomes sent and uses date when send_date is missing", async () => {
     const { projectPath, paths } = await makeProject();
     await populate(projectPath, paths, {
       skus: [{ sku: "DEMO-COOLDOWN", image_url: "https://images.example.test/cooldown.jpg" }],
       campaigns: [
         {
-          campaign_id: "synthetic-sent-campaign",
-          date: "2026-11-15",
-          theme: "Synthetic previous campaign",
-          status: "sent",
-          handles: ["demo-demo-cooldown"],
-        },
-        {
-          campaign_id: "synthetic-future-campaign",
-          date: "2026-12-10",
-          theme: "Synthetic future campaign",
-          status: "scheduled",
+          campaign_id: "synthetic-lifecycle-campaign",
+          date: "2026-11-10",
+          send_date: null,
+          theme: "Synthetic campaign",
+          status: "draft",
           handles: ["demo-demo-cooldown"],
         },
       ],
     });
 
-    const result = await service(projectPath).edm.campaignSafety("synthetic", {
+    const api = service(projectPath);
+    const query = {
       campaign_date: "2026-11-30",
       skus: ["DEMO-COOLDOWN"],
-    });
+    };
+    const readCampaign = async (status: "draft" | "scheduled" | "sent") => {
+      await writeJsonl(projectPath, paths.edmCampaigns, [{
+        campaign_id: "synthetic-lifecycle-campaign", date: "2026-11-10", send_date: null,
+        theme: "Synthetic campaign", status, handles: ["demo-demo-cooldown"],
+      }]);
+    };
 
+    let candidates = await api.edm.candidates("synthetic", {});
+    expect(candidates.data?.rows[0]?.last_featured).toBeNull();
+    let result = await api.edm.campaignSafety("synthetic", query);
+    expect(result.data?.findings).not.toContainEqual(expect.objectContaining({ code: "cooldown_active" }));
+
+    await readCampaign("scheduled");
+    candidates = await api.edm.candidates("synthetic", {});
+    expect(candidates.data?.rows[0]?.last_featured).toBeNull();
+    result = await api.edm.campaignSafety("synthetic", query);
+    expect(result.data?.findings).not.toContainEqual(expect.objectContaining({ code: "cooldown_active" }));
+
+    await readCampaign("sent");
+    candidates = await api.edm.candidates("synthetic", {});
+    expect(candidates.data?.rows[0]?.last_featured).toBe("2026-11-10");
+    result = await api.edm.campaignSafety("synthetic", query);
     expect(result.data?.findings).toContainEqual(expect.objectContaining({ code: "cooldown_active", sku: "DEMO-COOLDOWN" }));
-    expect(result.data?.status).toBe("needs_review");
+
+    await writeJsonl(projectPath, paths.edmCampaigns, [
+      { campaign_id: "synthetic-lifecycle-campaign", date: "2026-11-10", send_date: null, theme: "Synthetic campaign", status: "sent", handles: ["demo-demo-cooldown"] },
+      { campaign_id: "synthetic-send-date-priority", date: "2026-11-01", send_date: "2026-11-11", theme: "Synthetic campaign", status: "sent", handles: ["demo-demo-cooldown"] },
+      { campaign_id: "synthetic-future-sent", date: "2026-11-01", send_date: "2026-12-10", theme: "Synthetic campaign", status: "sent", handles: ["demo-demo-cooldown"] },
+    ]);
+    candidates = await api.edm.candidates("synthetic", {});
+    expect(candidates.data?.rows[0]?.last_featured).toBe("2026-11-11");
+
+    result = await api.edm.campaignSafety("synthetic", query);
+    expect(result.data?.findings).toContainEqual(expect.objectContaining({ code: "cooldown_active", sku: "DEMO-COOLDOWN" }));
   });
 
   it("does not claim a clear preflight when required indexed inputs are absent", async () => {

@@ -27,7 +27,7 @@ function makeSku(sku: string, handle: string, image: string | null): SkuRecord {
     handle,
     title: handle,
     variant_title: null,
-    url: `https://example.com/${handle}`,
+    url: `https://shop.example.test/${handle}`,
     category: "feeders",
     categories: ["feeders"],
     category_source: "feed",
@@ -218,6 +218,31 @@ describe("buildViews", () => {
       feed_image_url: null,
       manual_image_url: null,
     });
+  });
+
+  it("tracks the same campaign only after sent and uses send_date before date", () => {
+    const campaign: EdmCampaign = {
+      campaign_id: "synthetic-campaign-lifecycle",
+      date: "2026-10-15",
+      theme: "Synthetic theme",
+      status: "draft",
+      handles: ["demo-product"],
+    };
+    const sku = makeSku("DEMO-001", "demo-product", null);
+    const lastFeatured = () => buildProductViews([sku], [], [], [], [campaign], "2026-10-21")[0]?.last_featured;
+
+    expect(lastFeatured()).toBeNull();
+    campaign.status = "scheduled";
+    expect(lastFeatured()).toBeNull();
+    campaign.status = "sent";
+    expect(lastFeatured()).toBe("2026-10-15");
+
+    campaign.send_date = "2026-10-22";
+    expect(lastFeatured()).toBeNull();
+    campaign.send_date = "2026-10-20";
+    expect(lastFeatured()).toBe("2026-10-20");
+    campaign.send_date = null;
+    expect(lastFeatured()).toBe("2026-10-15");
   });
 
   it("merges product details, variant attributes, custom labels and email blurb into ProductView for one-table agent reads", () => {

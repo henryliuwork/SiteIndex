@@ -30,6 +30,7 @@ import { edmFamilies } from "./families";
 import { isValidPrice } from "../products/price";
 import { sanitizeProductImageUrl } from "../products/image-url";
 import { normalizeEdmImageSourceUrl, normalizeEdmImageUrl, normalizeEdmProductUrl, resolveEdmImages } from "./sku-index";
+import { sentCampaignDate } from "./campaign-history";
 
 type SourceState = "ok" | "missing" | "invalid" | "unreadable";
 
@@ -383,7 +384,7 @@ function groupedStatus(statuses: readonly StockStatus[]): StockStatus {
   return "unknown";
 }
 
-function candidateRows(sources: EdmSources, parentOnly: boolean, extras: ScenarioAnomaly[], featuredThrough?: string): CandidateRow[] | null {
+function candidateRows(sources: EdmSources, parentOnly: boolean, extras: ScenarioAnomaly[], featuredThrough: string): CandidateRow[] | null {
   if (sources.skus.state !== "ok" || !sources.skus.rows) return null;
   const skus = sources.skus.rows.filter((row) => row.status === "active").sort((left, right) => compareKeys(left.sku, right.sku));
   const skuCounts = new Map<string, number>();
@@ -428,7 +429,7 @@ function candidateRows(sources: EdmSources, parentOnly: boolean, extras: Scenari
   }
 }
 
-function baseCandidateRows(sources: EdmSources, featuredThrough?: string): CandidateRow[] {
+function baseCandidateRows(sources: EdmSources, featuredThrough: string): CandidateRow[] {
   const skus = sources.skus.rows ?? [];
   const stockRows = sources.stock.rows ?? [];
   const stockBySku = new Map<string, StockRow[]>();
@@ -437,8 +438,8 @@ function baseCandidateRows(sources: EdmSources, featuredThrough?: string): Candi
   const tags = ledgerBySku(sources.tags.rows, "sku");
   const featuredByHandle = new Map<string, string>();
   for (const campaign of sources.campaigns.rows ?? []) {
-    const featuredDate = campaign.send_date || campaign.date;
-    if (featuredThrough && featuredDate > featuredThrough) continue;
+    const featuredDate = sentCampaignDate(campaign, featuredThrough);
+    if (!featuredDate) continue;
     for (const handle of campaign.handles) {
       if (featuredDate > (featuredByHandle.get(handle) ?? "")) featuredByHandle.set(handle, featuredDate);
     }
@@ -614,7 +615,7 @@ function applyLimit<T>(rows: readonly T[], limit: number | undefined): T[] {
 export async function readEdmCandidates(projectPath: string, query: EdmCandidatesQuery): Promise<ScenarioQueryResult<EdmCandidatesData>> {
   const sources = await readEdmSources(projectPath);
   const extras = sourceAnomalies(sources);
-  const rows = candidateRows(sources, query.parent_only !== false, extras);
+  const rows = candidateRows(sources, query.parent_only !== false, extras, new Date(Date.now()).toISOString().slice(0, 10));
   if (!rows) return { data: null, metadata: metadata(sources, extras) };
   const filtered = filteredCandidates(rows, query);
   const total = filtered.length;
@@ -628,7 +629,7 @@ export async function readEdmCandidates(projectPath: string, query: EdmCandidate
 export async function readEdmMediaGaps(projectPath: string, query: EdmMediaGapsQuery): Promise<ScenarioQueryResult<EdmMediaGapsData>> {
   const sources = await readEdmSources(projectPath);
   const extras = sourceAnomalies(sources);
-  const rows = candidateRows(sources, query.parent_only !== false, extras);
+  const rows = candidateRows(sources, query.parent_only !== false, extras, new Date(Date.now()).toISOString().slice(0, 10));
   if (!rows) return { data: null, metadata: metadata(sources, extras) };
   const bySku = new Map(rows.map((row) => [row.candidate.sku, row]));
   const gaps = rows.filter((row) => row.candidate.image_url === null)
