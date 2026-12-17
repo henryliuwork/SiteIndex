@@ -1,44 +1,55 @@
 ---
 name: blog-writer
-version: 1.2.0
-description: 基于项目数据规划、撰写或准备已有博客的本地 SEO 更新草稿，并在需要时登记关键词映射。
+version: 1.3.0
+description: 按项目 SEO 与内容证据筛选已有文章，生成可审核的本地更新稿并复核同一 URL。
 reads:
   - README.md
+  - _site-index/workspace.json
   - DATA_ROOT/context-brief.md
   - DATA_ROOT/site.json
   - DATA_ROOT/site/tech.json
+  - DATA_ROOT/catalog/categories.json
   - DATA_ROOT/content/keywords.jsonl
   - DATA_ROOT/content/blog_index.jsonl
   - DATA_ROOT/seo/pages.jsonl
   - DATA_ROOT/seo/issues.jsonl
   - DATA_ROOT/seo/links.jsonl
   - DATA_ROOT/views/products.jsonl
+  - DATA_ROOT/inventory/latest.jsonl
+  - DATA_ROOT/analytics/ga4.json
+  - DATA_ROOT/analytics/gsc.json
 writes:
   - DATA_ROOT/content/keywords.jsonl
-
 ---
 
 # blog-writer
 
-先遵循 siteindex-data 的数据格式与不编造规则。
+遵循 `siteindex-data` 的路径、排序和不编造规则。任务指令若已给出文章 URL 或来源快照范围，以该 URL 和范围为准；不要换目标或扩展日期窗。
 
-## 读哪些数据
+## 读取什么
 
-先读 README 与 `DATA_ROOT/context-brief.md` 掌握品牌定位、分类价格带、全站政策与现有博客资产；再读 `DATA_ROOT/site.json` 的 brand、locale、seo.core_keywords；`DATA_ROOT/content/keywords.jsonl`、`DATA_ROOT/content/blog_index.jsonl`（含 `excerpt` 首段摘要与 `faq_questions` 已覆盖的 FAQ 问题）、`DATA_ROOT/seo/pages.jsonl`、`DATA_ROOT/views/products.jsonl`（含商品 `short_description`、`highlights` 卖点与 `specs` 规格表）。涉及分类导购时读取 `DATA_ROOT/catalog/categories.json`（含 `intro_excerpt`、`price_min/max`、`top_handles`）。
+- 先读 README 的「工作规则与偏好」及 `_site-index/workspace.json`，确认项目、逻辑路径和待审目录；再读 `DATA_ROOT/context-brief.md` 和 `DATA_ROOT/site.json` 的品牌、locale 与 SEO 设置。仅当文章涉及技术能力时读 `DATA_ROOT/site/tech.json`，涉及分类事实时读 `DATA_ROOT/catalog/categories.json`。
+- 从 `DATA_ROOT/seo/issues.jsonl`、`pages.jsonl`、`links.jsonl`、`content/blog_index.jsonl` 和 `content/keywords.jsonl` 读取已有问题、关键词、内链与文章 URL。需要判断产品库存是否影响文章时，再读 `inventory/latest.jsonl`；不得把 unknown 映射成缺货。
+- 如果存在并有效，参考 `DATA_ROOT/analytics/gsc.json` 的 clicks、impressions、ctr、position，以及 `DATA_ROOT/analytics/ga4.json` 的 sessions、active_users、key_events。按快照自己的站点、`from/to/updated_at` 和逐 URL 数据标来源；一个来源缺失或无效不阻断另一个来源或本地 SEO 证据。
 
 ## 如何筛选判断
 
-- 检查主关键词是否已映射 target_url；已映射时指出现有目标，先询问用户是否要更新该页面或换角度，避免关键词蚕食。
-- 对照博客标题、slug、primary_keyword 与 SEO 页面，排除重复主题。用明确的匹配数据说明候选理由。
-- 用户要求选题时，提供 5 个候选及关键词、搜索意图、相关页面和理由；不编造搜索量、难度、排名或市场数据。
-- 草稿按 locale 写作；主关键词自然出现在标题、首段和至少一个小标题。只有数据或用户资料能支持的链接、产品、品牌信息才可写入；不捏造价格、库存、产品效果或评测。
-- 文章内容与 brief 交付给用户；保存位置由 README 工作规则或用户当次指定。没有用户指定时不要创建固定草稿目录。
-- 用户要求更新已有博客时，从 `blog_index.jsonl` 选择已存在的文章 URL，并结合该 URL 的现存 SEO 问题、关键词映射及已知内链说明候选理由。GSC 只在当前项目已有可用数据时参考；没有 GSC 仍可继续。引用每项依据时标出来源与可用的采集时间；缺失或过期时间明确写“未知/未提供”，不得推断。
-- 起草前读取同一 URL 的原文；草稿保留原文链接、采用的数据依据和更新理由，只在 README「工作规则与偏好」约定或用户当次指定的位置创建本地可审核的新文件，不覆盖原文、不发布。若原文或必要来源不可读，清楚列出缺项，不编造补齐。
-- 草稿完成后重新核对同一 URL 的当前 SEO 问题、关键词与内链记录，说明复核来源/时间及与起草前的差异；这是本地复核，不代表线上内容已更新。
+- 每周按证据列出 3–5 个已有 URL 的更新机会；证据不足时少于 3 个，不为凑数增加选题。说明每项问题、关键词/内链或现有分析指标及来源。没有 GSC/GA4 时可依据项目现有 SEO 与内容数据继续，但明确缺少的来源，不编造指标。
+- 优先处理有明确 SEO 问题、内容缺口或现存内链机会的文章。对照标题、slug、关键词映射，避免重复主题和关键词蚕食。已复制的单页简报指定了 URL 时，对该 URL 做分析，不另换文章。
+- 为一篇最合适的已有文章起草更新：先读取该 URL 的原文；结合现存问题、关键词、内链和简报中的分析来源/日期窗，说明为何选它。缺少原文或关键信息时列明缺项，不凭标题补内容。
+- 改稿只使用来源支持的事实与链接，不虚构搜索量、排名、价格、库存、产品效果、流量或转化。GA4/GSC 的 `null` 是未知，不改写成 0；点击/会话变化不单独证明因果。
 
-## 写哪些台账
+## 写什么与写到哪里
 
-仅在用户确认登记关键词映射时，经 `siteindex ledger upsert <project> keywords --rows <file|-> --json` 合并更新关键词台账（文件为 `DATA_ROOT/content/keywords.jsonl`）。命令不可用时保留待提交副本，不直接覆盖台账。
+- 输出一份独立 Markdown 审阅稿，包含目标 URL、选择理由、原文来源、问题与关键词证据、可用快照来源及其 `from/to/updated_at`、改前/改后差异、建议 SEO 标题与描述、内链建议和人工更新步骤。保留原文 URL，不改原文，不发布。
+- 输出位置顺序：用户当次指定的待审目录优先；否则使用 README 约定的项目待审位置；若 README 未指定且 workspace 映射有 `workspace.paths.outputs`，使用该审阅收件箱；再否则用 `workspace.paths.seo.blog`。目录映射冲突时停止，不创建平行目录。
+- 不修改 SEO、文章或关键词台账来表示草稿。只有用户确认登记关键词映射时，才用 `siteindex ledger upsert` 更新 `DATA_ROOT/content/keywords.jsonl`。
 
-新记录必填 `keyword`（小写）、`target_url`（真实 URL 或 null）、`role`（`primary`/`secondary`）、`intent`（`informational`/`commercial`/`transactional`/`navigational`）、`cluster`（字符串）、`status`（`planned`/`drafting`/`live`）及 `updated_at`（`YYYY-MM-DD`，CLI 可补当天日期）。这些业务字段必须反映用户确认的计划；没有确认的主题不要占用台账。观测状态与主题分类不能替代 intent/status 枚举。字段顺序、主键排序和编码由 CLI 维护，提交后按 siteindex-data 指引校验回读。
+## 更新后复核
+
+- 只有用户确认文章已人工更新后，才用现有 SiteIndex 抓取能力重新核对同一 URL 的页面、SEO 问题、关键词与内链；不自动发布或改站点。若现有抓取入口不能单页抓取，使用其支持的范围并只比较目标 URL。
+- 后续效果复盘对齐同一 URL、同一数据来源及相同长度的日期窗口，并记录新的 `from/to/updated_at`。缺少更新前基线、快照范围不等长或来源不同，明确写「无法判断影响」，不补造对照。
+
+## 数据写入规则
+
+用户确认写关键词映射时，经 `siteindex ledger upsert <project> keywords --rows <file|-> --json` 合并更新。命令不可用时保留待提交副本，不直接覆盖台账。新映射必须包含 DATA_SPEC 要求的真实字段；没有用户确认的计划不占用台账。

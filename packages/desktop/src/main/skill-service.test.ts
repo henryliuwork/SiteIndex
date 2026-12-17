@@ -255,15 +255,33 @@ describe("desktop skill service", () => {
     expect(skills.every((skill) => skill.reads.length > 0)).toBe(true);
     for (const [name, version] of [
       ["siteindex-data", "1.4.0"],
-      ["siteindex-edm-plan", "1.1.0"],
-      ["siteindex-edm-build", "1.2.0"],
-      ["siteindex-edm-mc-send", "1.0.0"],
+      ["siteindex-edm-plan", "1.2.0"],
+      ["siteindex-edm-build", "1.3.0"],
+      ["siteindex-edm-mc-send", "1.1.0"],
       ["siteindex-edm-manual-image", "1.1.0"],
       ["sku-media-enrich", "1.3.0"],
-      ["blog-writer", "1.2.0"],
+      ["blog-writer", "1.3.0"],
     ]) {
       expect(skills.find((skill) => skill.name === name)?.version).toBe(version);
     }
+    const edmPlan = await service.get("siteindex-edm-plan");
+    expect(edmPlan.body).toContain("status=sent");
+    expect(edmPlan.body).toContain("send_date");
+    expect(edmPlan.body).toContain("不晚于基准日期");
+    expect(edmPlan.body).toContain("draft` 与 `scheduled");
+    expect(edmPlan.body).toContain("按批准计划中可确认的邮件类型分开比较");
+    expect(edmPlan.body).toContain("只读复盘不改台账");
+    expect(edmPlan.body).toContain("绝不把 `sent` 或 `scheduled` 降为 `draft`");
+    const edmBuild = await service.get("siteindex-edm-build");
+    expect(edmBuild.body).toContain("按批准的 `campaign_id` 幂等更新");
+    const mcSend = await service.get("siteindex-edm-mc-send");
+    expect(mcSend.body).toContain("仅在确认没有同活动草稿后");
+    expect(mcSend.body).toContain("本 Skill 不发送、不排期");
+    expect(mcSend.body).toContain("siteindex ledger upsert <project> edm_campaigns");
+    expect(mcSend.body).toContain("将 `status` 更新为 `sent`");
+    const blogWriter = await service.get("blog-writer");
+    expect(blogWriter.body).toContain("3–5 个已有 URL");
+    expect(blogWriter.body).toContain("workspace.paths.outputs");
     expect(skills.find((skill) => skill.name === "siteindex-edm-manual-image")?.version).toBe("1.1.0");
     expect(skills.find((skill) => skill.name === "sku-media-enrich")?.version).toBe("1.3.0");
     expect(skills.find((skill) => skill.name === "stock-report")?.writes).toEqual([]);
