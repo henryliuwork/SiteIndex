@@ -6,6 +6,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2, ClipboardList, Clock3, FileSearch, MinusCircle, Plus, Settings2, Trash2 } from "lucide-react";
 import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerFooter, DrawerSection, DrawerState, EmptyState, FilterBar, formatDateTime, InfoTooltip, Input, Notice, PageFrame, PageHeader, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, useToast } from "../components";
 import { TodoDetailDrawer } from "./project-todos/todo-detail-drawer";
+import { buildDailyOperationsInstruction, buildTodoItemInstruction, buildWeeklyTasksInstruction } from "./project-todos/instructions";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
@@ -373,8 +374,30 @@ export function ProjectTodosPage() {
   const project = projectQuery.data?.summary;
   const scan = todosQuery.data?.scan;
   const scanStatus = scan ? scanSummary(scan.status, scan.evaluated_at) : null;
+  const taskContext = project ? {
+    projectId: id,
+    projectName: project.name,
+    projectPath: project.path,
+    domain: project.domain,
+    baseUrl: projectQuery.data?.config.base_url ?? "",
+  } : null;
+  const copyInstruction = async (text: string, label: string) => {
+    try {
+      await api.shell.copyText(text);
+      toast.success(`${label}已复制。`);
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause, `${label}复制失败，剪贴板未更新。`));
+    }
+  };
+  const copyTodoInstruction = (todo: ProjectTodo, mode: "execute" | "review") => {
+    if (!taskContext) return;
+    void copyInstruction(buildTodoItemInstruction(taskContext, todo), mode === "review" ? "复核指令" : "执行指令");
+  };
   const pageHeader = project
-    ? <ProjectHeader project={project} activeTab="todos" hasTabPanel actions={hasRulesApi ? <Button icon={<Settings2 size={14} />} onClick={openRulesDrawer}>规则配置</Button> : undefined} />
+    ? <ProjectHeader project={project} activeTab="todos" hasTabPanel actions={hasRulesApi ? <Button icon={<Settings2 size={14} />} onClick={openRulesDrawer}>规则配置</Button> : undefined} overflow={taskContext ? [
+      { label: "复制每日经营简报指令", onSelect: () => void copyInstruction(buildDailyOperationsInstruction(taskContext), "每日经营简报指令") },
+      { label: "复制本周任务指令", onSelect: () => void copyInstruction(buildWeeklyTasksInstruction(taskContext), "本周任务指令") },
+    ] : undefined} />
     : <PageHeader title="项目待办" meta="规则结果、人工状态和检查记录" />;
 
   if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在打开项目待办…</div>;
@@ -488,6 +511,7 @@ export function ProjectTodosPage() {
         renderLabel: historyLabel,
         renderIcon: historyIcon,
       }}
+      onCopyInstruction={copyTodoInstruction}
     />
 
     <Drawer

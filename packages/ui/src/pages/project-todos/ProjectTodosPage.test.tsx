@@ -56,6 +56,52 @@ async function renderTodos(configure?: (todos: NonNullable<SiteIndexApi["todos"]
 }
 
 describe("ProjectTodosPage", () => {
+  it("页头复制每日简报和本周任务指令，分别调用当前项目命令", async () => {
+    const mockApi = await renderTodos();
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制每日经营简报指令" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
+    expect(copyText.mock.calls[0]?.[0]).toContain("--period daily --json");
+    expect(copyText.mock.calls[0]?.[0]).toContain("siteindex-data");
+    expect(await screen.findByText("每日经营简报指令已复制。")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制本周任务指令" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(2));
+    expect(copyText.mock.calls[1]?.[0]).toContain("--period weekly --json");
+    expect(copyText.mock.calls[1]?.[0]).toContain("最多 5 项");
+  });
+
+  it("单条复核指令使用已保存状态和来源，不带未保存备注或状态草稿", async () => {
+    const mockApi = await renderTodos();
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+    fireEvent.click(await screen.findByText("页面标题需要复核"));
+    fireEvent.change(await screen.findByRole("textbox", { name: "编辑待办备注" }), { target: { value: "未保存的合成备注" } });
+    fireEvent.click(screen.getByRole("combobox", { name: "更新待办状态" }));
+    fireEvent.click(await screen.findByRole("option", { name: "已完成" }));
+    fireEvent.click(await screen.findByRole("button", { name: "复制复核指令" }));
+
+    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
+    const copied = String(copyText.mock.calls[0]?.[0]);
+    expect(copied).toContain("demo:seo.title-review:https://demo-store.example.test/products/demo-item-001");
+    expect(copied).toContain("已保存状态：pending_review（待复核）");
+    expect(copied).toContain("seoPages");
+    expect(copied).toContain("2026-11-13T07:40:00.000Z");
+    expect(copied).not.toContain("未保存的合成备注");
+    expect(copied).not.toContain("已完成");
+    expect(await screen.findByText("复核指令已复制。")).toBeTruthy();
+  });
+
+  it("待处理单条显示执行指令，复制失败时提示错误", async () => {
+    const mockApi = await renderTodos();
+    vi.spyOn(mockApi.shell, "copyText").mockRejectedValue(new Error("合成剪贴板故障"));
+    fireEvent.click(await screen.findByText("库存状态与 Feed 记录不一致"));
+    expect(await screen.findByRole("button", { name: "复制执行指令" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "复制执行指令" }));
+    await waitFor(() => expect(document.body.textContent).toContain("执行指令复制失败，剪贴板未更新。"));
+  });
+
   it("详情从最新 key 派生，刷新保留草稿，关闭需要确认", async () => {
     const api = await renderTodos();
     fireEvent.click(await screen.findByText("页面标题需要复核"));

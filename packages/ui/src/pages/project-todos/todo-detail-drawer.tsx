@@ -85,6 +85,7 @@ export interface TodoDetailDrawerProps {
     renderLabel: (entry: TodoManualHistoryEntry) => string;
     renderIcon?: (entry: TodoManualHistoryEntry) => ReactNode;
   };
+  onCopyInstruction?: (todo: ProjectTodo, mode: "execute" | "review") => void;
 }
 
 export function TodoDetailDrawer({
@@ -106,6 +107,7 @@ export function TodoDetailDrawer({
   noteTextareaAriaLabel = "编辑待办备注",
   showSources = true,
   history,
+  onCopyInstruction,
 }: TodoDetailDrawerProps) {
   const { id = "demo" } = useParams();
   const dirty = hasUnsavedChanges ?? Boolean(todo && (draftStatus !== todo.state.status || draftNote !== (todo.state.note ?? "")));
@@ -127,8 +129,12 @@ export function TodoDetailDrawer({
     >
       {!todo && <DrawerState empty emptyTitle="待办已不在最新结果中" />}
       {todo && (
-        <div className="si-todo-detail">
-          <DrawerSection title="状态与备注">
+          <div className="si-todo-detail">
+            <DrawerSection title="状态与备注" actions={onCopyInstruction && todo.state.status === "pending_review"
+              ? <Button size="small" onClick={() => onCopyInstruction(todo, "review")}>复制复核指令</Button>
+              : onCopyInstruction && (todo.state.status === "open" || todo.state.status === "in_progress")
+                ? <Button size="small" onClick={() => onCopyInstruction(todo, "execute")}>复制执行指令</Button>
+                : undefined}>
             <DrawerKeyValueList
               items={[
                 { label: "当前状态", value: <Chip tone={statusTones[todo.state.status]}>{statusLabels[todo.state.status]}</Chip> },
