@@ -254,7 +254,7 @@ describe("desktop skill service", () => {
     expect(skills).toHaveLength(11);
     expect(skills.every((skill) => skill.reads.length > 0)).toBe(true);
     for (const [name, version] of [
-      ["siteindex-data", "1.4.0"],
+      ["siteindex-data", "1.5.0"],
       ["siteindex-edm-plan", "1.2.0"],
       ["siteindex-edm-build", "1.3.0"],
       ["siteindex-edm-mc-send", "1.1.0"],
@@ -289,6 +289,12 @@ describe("desktop skill service", () => {
     await expect(service.get("edm-builder")).rejects.toMatchObject({ code: "CONFIG_INVALID" });
     const data = await service.get("siteindex-data");
     expect(data.body).toContain("UTF-8 无 BOM、LF 换行");
+    expect(data.body).toContain("siteindex todo brief <project> --period daily --json");
+    expect(data.body).toContain("siteindex todo brief <project> --period weekly --json");
+    expect(data.body).toContain("scan.status/evaluated_at/limitations");
+    expect(data.body).toContain("先按 `dedupe_key` 去重，再最多列 5 项");
+    expect(data.body).toContain("只有用户明确要求修改时");
+    expect(data.body).toContain("不能从未出现某条 finding 推断问题已解决");
     expect(data.body).toContain("不得编造 SKU、价格、库存状态或数量、图片 URL");
     const snapshots = [...data.body.matchAll(/```json\s*([\s\S]*?)```/g)].map(([, json]) => JSON.parse(json!));
     expect(snapshots.map((snapshot) => snapshot.source).sort()).toEqual(["ga4", "gsc"]);
