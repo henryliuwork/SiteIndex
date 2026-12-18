@@ -14,8 +14,8 @@ function oneLine(value: string): string {
 }
 
 function briefCommand(context: ProjectTaskContext, period: "daily" | "weekly"): string {
-  const projectId = oneLine(context.projectId).replace(/"/g, '\\"');
-  return `siteindex todo brief "${projectId}" --period ${period} --json`;
+  const projectPath = oneLine(context.projectPath).replace(/"/g, '\\"');
+  return `siteindex todo brief "${projectPath}" --period ${period} --json`;
 }
 
 export function buildDailyOperationsInstruction(context: ProjectTaskContext): string {

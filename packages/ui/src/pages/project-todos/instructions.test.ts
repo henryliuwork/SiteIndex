@@ -29,7 +29,7 @@ describe("项目待办 Agent 指令", () => {
   it("每日简报绑定当前项目并要求全项目来源、时间范围和缺失口径", () => {
     const instruction = buildDailyOperationsInstruction(project);
     expect(instruction).toContain("C:/synthetic/demo-project");
-    expect(instruction).toContain("siteindex todo brief \"demo\" --period daily --json");
+    expect(instruction).toContain("siteindex todo brief \"C:/synthetic/demo-project\" --period daily --json");
     expect(instruction).toContain("命令缺失当成零条待办");
     expect(instruction).toContain("DATA_ROOT");
     expect(instruction).toContain("实际时间窗和更新时间");
