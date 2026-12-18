@@ -1,6 +1,6 @@
 ---
 name: siteindex-data
-version: 1.4.0
+version: 1.5.0
 description: SiteIndex 项目数据目录、字段、查询命令与台账写入规则的基础参考。所有 SiteIndex 场景 skill 应先遵循本 skill。
 reads:
   - README.md
@@ -8,7 +8,10 @@ reads:
   - DATA_ROOT/context-brief.md
   - DATA_ROOT/site.json
   - DATA_ROOT/site/tech.json
+  - DATA_ROOT/logs/runs.jsonl
+  - DATA_ROOT/reports/
   - DATA_ROOT/
+  - SiteIndex todos.list/history
 writes:
   - DATA_ROOT/content/keywords.jsonl
   - DATA_ROOT/analytics/ga4.json
@@ -17,6 +20,9 @@ writes:
   - DATA_ROOT/ledgers/sku_tags.csv
   - DATA_ROOT/ledgers/edm_campaigns.jsonl
   - DATA_ROOT/ledgers/outreach.jsonl
+  - workspace.paths.outputs
+  - workspace.paths.reports.inbox
+  - SiteIndex todos.update (仅按用户明确要求)
 ---
 
 # SiteIndex 数据使用规范
@@ -38,6 +44,7 @@ writes:
 | 任务 | 使用 Skill |
 |---|---|
 | 查数据格式、查询或更新允许的台账 | `siteindex-data` |
+| 每日经营简报、每周优先任务与同对象复核 | `siteindex-data` |
 | 库存报告与变化分析 | `stock-report` |
 | 博客 SEO 更新草稿与关键词映射 | `blog-writer` |
 | 页面视觉、专题页或设计稿 | `page-design` |
@@ -48,6 +55,36 @@ writes:
 | README 用户维护区块 | `project-readme` |
 
 Skill 查找顺序：优先读取 `workspace.paths.skills.dir`（模板默认 `.siteindex-skills/<name>/SKILL.md`）；旧项目可只读兼容 `_agent/skills/<name>/SKILL.md` 或 `_site-index/skills/<name>/SKILL.md`。不得自动迁移、复制或同时创建第二套目录。目标文件已存在时先比较差异；冲突则停止并报告项目相对路径及建议，用户指定的待审目录优先。
+
+## 每日简报与每周派工
+
+先确认当前项目，并优先调用 SiteIndex 结构化简报：
+
+```bash
+siteindex todo brief <project> --period daily --json
+siteindex todo brief <project> --period weekly --json
+```
+
+`<project>` 沿用 CLI 现有的项目名/目录路径解析规则；从项目页发起时，优先使用指令中已核实的当前项目绝对路径。识别当前 CLI 是否支持 `todo brief`：若旧版 CLI 未提供该命令，回退到 `siteindex todo list <project> --json` 或只读 MCP `todo_list`，再结合下方项目事实补充。若已支持的命令执行失败、退出码非零或数据格式不可读，须报告失败及来源，不得当成空待办；其它可读数据只能形成标明不完整的简报。
+
+JSON 沿用 CLI 外层 `{ok, exit_code, data}`。成功时读取 `data.version`、`period`、`scan`、`counts`、`attention`、`pending_review` 和 `overview`。`scan.status/evaluated_at/limitations` 表示本次扫描质量；`counts` 是完整计数，不能从被截断的 weekly `attention` 重算。每条任务保留 `dedupe_key`、`section`、`severity`、`status`、`subject`、`evidence`、`sources`（path、record_key、collected_at）、首次/最近发现时间、`note`、`next_step` 与 `verification_hint`。不得用自己生成的键替换原稳定键或对象。
+
+- **每日简报**：列出全部 `open` / `in_progress` 事项，并把 `pending_review` 单列；用现有 `note` 和证据区分「需要人工处理」「Agent 可做」「待复核」。仅当现有 Skill 与证据明确支持本地工作时才归为「Agent 可做」；涉及用户决定、授权、外部效果或资料缺失时归为「需要人工处理」。输出项目实际覆盖日期与各来源窗口、采集/更新时间，不把简报生成时间当数据时间。只有单独的昨日数据或明确的昨日分日明细才称为「昨日」；多日合计即使覆盖昨天也按原窗口报告。ERP `sales_30d` 不得改写成昨日销量。
+- **每周任务**：只从有证据的开放事项中派工，保留命令返回的优先顺序；回退到 list 时按 severity 高到低、同级 `in_progress` 优先、`first_seen_at` 早到晚、`dedupe_key` 稳定排序。先按 `dedupe_key` 去重，再最多列 5 项；`pending_review` 独立呈现，不占 5 项名额。`done` 和 `ignored` 只计数、不重新派发；已有 `open` / `in_progress` 项沿用原键与对象，不另造待办。
+- 每项以原 `subject.kind/key/label` 指定对象，引用 `sources` 中的文件、记录键及采集时间，写明证据、下一步和可观察的验证方法。把 EDM 项交给 `siteindex-edm-plan` / `siteindex-edm-build`，SEO/博客项交给 `blog-writer`；沿用 v0.16.0 已批准的活动与原文保护流程，无证据时不补凑任务。简报、草稿和复制的执行/复核指令本身不改变待办状态或备注。
+- 「Agent 可做」仅表示现有 Skill 支持的本地分析或可审核草稿；不表示自动写外部服务、排期、发送、发布或执行需人确认的操作。
+- `overview.state=unavailable` 不影响待办列表，但摘要中须注明概览数据不可用。GA4/GSC 只使用匹配当前项目站点的快照，保留各自 `from/to/updated_at` 和来源汇总；`0` 是有效数值，`null`/缺失是未知。ERP 快照仅在 scope 与项目一致时引用 `sales_30d`，且只对唯一 `matched` SKU 展示；同时注明 30 天窗口与 `synced_at`，不可作为日销量或网站库存。
+- 按 `DATA_ROOT/logs/runs.jsonl` 和数据各自的 `checked_at`、`last_crawled`、`updated_at` 判断实际刷新时间；失败、partial、过期或扫描不完整时标为未刷新/待核实。`scan` 不是 `complete` 时，不能从未出现某条 finding 推断问题已解决，也不能把它标为 `done`。
+
+### 人审、执行与复核
+
+待办状态沿用 `open`、`in_progress`、`pending_review`、`done`、`ignored` 与现有历史。只读简报与用户审核不写状态/备注；只有用户明确要求修改时，才通过 `siteindex todo update <project> <dedupe_key> ...` 或 `todo_update` 写入用户明确指定的字段，其他字段保持原值。
+
+用户确认人工动作已执行后，先按同一 `dedupe_key` 与同一 SKU、URL、活动或任务对象重新读取来源，确认有关数据已刷新并完成扫描。只有完整、时间晚于该动作且同对象证据符合 `verification_hint` 时，才向用户报告可完成；扫描失败、partial、旧数据或对象不一致均留作待复核。简报不得自行标记 `done`，也不建立额外审批记录或调度任务。
+
+### 保存位置与重复派工
+
+输出简报时，使用用户当次指定位置，其次 README「工作规则与偏好」约定的位置，再使用 `_site-index/workspace.json` 的 `paths.outputs`，最后使用 `paths.reports.inbox`。所有路径均经 manifest 解析；冲突或无法确定时不要创建固定目录，改在对话说明。保存的是待审简报，不覆盖数据源或原始报表。重复运行沿用相同的 `dedupe_key` 和状态；同一个待办只出现一次，已完成或已忽略项不重新派发。
 
 ## 数据目录
 
