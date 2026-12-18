@@ -245,6 +245,7 @@ describe("README automatic blocks", () => {
     expect(generated).not.toContain('id="folder-map"');
     expect(generated).toContain("## 任务路由");
     expect(generated).toContain("## 数据指南（index/）");
+    expect(generated).toContain("siteindex todo brief <project> --period daily|weekly --json");
     expect(generated).toContain("## 设计规范速览");
     expect((await api.readme.get("fixture")).auto_blocks.map(({ id }) => id)).toEqual(Object.keys(emptyContents));
   }, 15_000);

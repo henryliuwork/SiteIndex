@@ -138,4 +138,53 @@ describe("v0.10.0 CLI commands (agent log, changes, todo)", () => {
     expect(await main(["todo", "history", "demo", "seo:title_missing:/demo", "--json"], io)).toBe(EXIT.OK);
     expect(mockTodos.history).toHaveBeenCalledWith("demo", "seo:title_missing:/demo");
   });
+
+  it("dispatches todo brief with the existing project selector and JSON envelope", async () => {
+    const out: string[] = [];
+    const todosList = vi.fn(async () => ({ items: [], scan: { status: "partial" as const, evaluated_at: "2026-12-04T08:00:00.000Z" } }));
+    const listRules = vi.fn(async () => []);
+    const overviewGet = vi.fn(async () => ({
+      kpis: [{ key: "products", label: "产品", value: "0" }], attention: [],
+      readme: { overview: "", focus: "" }, agent_instruction: "", changelog: [],
+      analytics: { ga4: { state: "missing" as const }, gsc: { state: "missing" as const } },
+    }));
+    const io: CliIO = {
+      out: (text) => out.push(text), err: vi.fn(),
+      cwd: os.tmpdir(), env: { APPDATA: os.tmpdir() },
+      service: {
+        todos: { list: todosList, listRules },
+        overview: { get: overviewGet },
+      } as unknown as NonNullable<CliIO["service"]>,
+    };
+
+    expect(await main(["todo", "brief", "demo", "--period", "weekly", "--json"], io)).toBe(EXIT.OK);
+    expect(todosList).toHaveBeenCalledWith("demo");
+    expect(listRules).toHaveBeenCalledWith("demo");
+    expect(overviewGet).toHaveBeenCalledWith("demo");
+    const response = JSON.parse(out[0]!) as { ok: boolean; exit_code: number; data: { period: string; scan: { status: string }; overview: { analytics: { ga4: { state: string } } } } };
+    expect(response).toMatchObject({
+      ok: true,
+      exit_code: EXIT.OK,
+      data: { period: "weekly", scan: { status: "partial" }, overview: { analytics: { ga4: { state: "missing" } } } },
+    });
+
+    expect(await main(["todo", "brief", "demo", "--period", "monthly", "--json"], io)).toBe(EXIT.BAD_ARGS);
+    out.length = 0;
+    listRules.mockRejectedValueOnce(new Error("private rule path"));
+    overviewGet.mockRejectedValueOnce(new Error("private analytics path"));
+    expect(await main(["todo", "brief", "demo", "--period", "daily", "--json"], io)).toBe(EXIT.OK);
+    const fallback = JSON.parse(out[0]!) as { data: { scan: { limitations: string[] }; overview: { state: string } } };
+    expect(fallback.data.overview.state).toBe("unavailable");
+    expect(fallback.data.scan.limitations).toContain("规则板块映射不可用；未映射的规则归入 unknown。");
+    expect(out[0]).not.toContain("private analytics path");
+    expect(out[0]).not.toContain("private rule path");
+  });
+
+  it("documents the todo brief command in CLI help", async () => {
+    const out: string[] = [];
+    const io: CliIO = { out: (text) => out.push(text), err: vi.fn() };
+    expect(await main(["--help", "--json"], io)).toBe(EXIT.OK);
+    const response = JSON.parse(out[0]!) as { data: string };
+    expect(response.data).toContain("todo brief <project> --period daily|weekly --json");
+  });
 });

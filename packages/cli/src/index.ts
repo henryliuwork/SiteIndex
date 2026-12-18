@@ -53,6 +53,7 @@ import {
   type EdmMediaGapsQuery,
   type EdmCampaignSafetyQuery,
 } from "@siteindex/shared";
+import { buildTodoBrief } from "./todo-brief";
 
 export interface CliIO {
   out: (text: string) => void;
@@ -378,6 +379,7 @@ function outputHelp(): string {
   return "用法: " + CLI_BIN + " <命令> [参数]\n命令: " + [...CLI_COMMANDS.filter((command) => command !== "folders"), "mcp"].join(", ")
     + "\ninit <dir> --url <url> (--feed <url> | --auto-collect) [--category-rule <pattern>]"
     + "\nedm set-image <p> --sku <sku> --url <http(s) 图片地址> [--only-child]"
+    + "\ntodo brief <project> --period daily|weekly --json"
     + "\n运行 design / index-check 时使用 --browser <Chrome/Edge 可执行文件路径>。";
 }
 
@@ -936,8 +938,24 @@ async function execute(runtime: Runtime, parsed: ParsedArgs): Promise<Outcome> {
   }
 
   if (command === "todo") {
-    const operation = requiredArg(rest, 0, "todo list <p> [--status <状态>] | update <p> <dedupe_key> [--status <状态>] [--note <文字>|--clear-note] | history <p> <dedupe_key>");
+    const operation = requiredArg(rest, 0, "todo list <p> [--status <状态>] | brief <p> --period daily|weekly --json | update <p> <dedupe_key> [--status <状态>] [--note <文字>|--clear-note] | history <p> <dedupe_key>");
     const VALID_TODO_STATUSES = new Set(["open", "in_progress", "done", "ignored", "pending_review"]);
+    if (operation === "brief") {
+      const id = projectId(requiredArg(rest, 1, "todo brief <p> --period daily|weekly --json"));
+      const periodValues = parsed.options.get("period") ?? [];
+      const period = periodValues[0];
+      if (periodValues.length !== 1 || (period !== "daily" && period !== "weekly")) {
+        throw new CliError("BAD_ARGS", "todo brief 必须且只能指定 --period daily 或 --period weekly。");
+      }
+      const [todos, rules, overview] = await Promise.all([
+        runtime.service.todos.list(id),
+        runtime.service.todos.listRules
+          ? runtime.service.todos.listRules(id).catch(() => undefined)
+          : Promise.resolve(undefined),
+        runtime.service.overview.get(id).catch(() => null),
+      ]);
+      return success(buildTodoBrief({ period, todos, rules, overview }));
+    }
     if (operation === "list") {
       const id = projectId(requiredArg(rest, 1, "todo list <p> [--status <状态>]"));
       const status = option(parsed.options, "status")?.trim();

@@ -258,7 +258,7 @@ function dataGuide(paths: ProjectPaths): string {
     "",
     `写入台账：\`siteindex ledger upsert <project> <ledger> --rows <file|->\`。命令不可用时，严格按 \`${paths.index}/\` 现有文件的格式与排序手写。`,
     `查询产品：\`siteindex query <project> products --in-stock --json\``,
-    `增量变更与协作：\`siteindex changes <project> --since <runId> --json\` · \`siteindex todo list <project> --json\` · \`siteindex agent log <project> --agent <名称> --task <说明> [--output <相对路径>]\``,
+    `增量变更与协作：\`siteindex changes <project> --since <runId> --json\` · \`siteindex todo brief <project> --period daily|weekly --json\`（不写人工状态/备注）· \`siteindex todo list <project> --json\` · \`siteindex agent log <project> --agent <名称> --task <说明> [--output <相对路径>]\``,
   ].join("\n");
 }
 
