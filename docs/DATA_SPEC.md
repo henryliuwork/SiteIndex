@@ -363,6 +363,12 @@ GSC 文件使用相同的外层字段，`source` 为 `gsc`；`totals` 与每个 
 
 `site_url` 与每个 `pages[].url` 必须属于当前项目；`from` / `to` 为 `YYYY-MM-DD`，`updated_at` 为带时区的 ISO 8601 时间。读取时需检查版本、来源、时间、指标字段和项目归属；无效文件只将对应来源标为 `invalid`，错误信息不得回显文件内容或敏感信息。概览 API 的 `analytics` 是可选字段以兼容旧 bridge；每个来源分别返回 `{state:"missing"}`、`{state:"invalid",message}` 或 `{state:"ready",data}`。
 
+### 5.24 待办人工状态与暂缓复核
+
+`index/todos/manual-state.jsonl` 的旧 `status`（open、in_progress、pending_review、done、ignored）与 `note` 保持兼容。可选 `deferred_until`（项目业务日期 `YYYY-MM-DD`）和非空 `defer_reason` 成对保存；`todos.update` 以 `{dedupe_key,deferred_until:<日期>,defer_reason:<原因>}` 设置/改期，`deferred_until:null` 明确取消并清除暂缓原因，status 与 note 保持原值。`index/todos/history.jsonl` 以 `defer_changed` 记录日期/原因变化或取消；`defer_reviewed` 携带触发复核的 `observed_at` 与原 finding `sources`，不创建新数据台账。
+
+到期日按项目既有 timezone 计算，日期本身可复核。暂缓项只在完整扫描仍命中同一 `dedupe_key` 且至少一个来源的业务日不早于暂缓到期日时，转为 `pending_review` 并记录一次证据；到期证据不足时保留原状态和暂缓决定，不自动完成或进入 Agent 自动派发。partial/failed/not_run 扫描不能确认缺失或清除决定；done/ignored 继续只遵循既有重开规则。不同规则项即使指向同一 subject，也保留各自的 key、状态和历史。
+
 ## 6. 数据校验规则（validate）
 
 | 规则 id | 检查 |

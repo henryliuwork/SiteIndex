@@ -1005,9 +1005,9 @@ export interface SiteIndexApi {
   todos?: {
     /** Findings include rule_id and canonical subject identity; scan status prevents gaps looking resolved. */
     list(id: ProjectId): Promise<ProjectTodosResult>;
-    /** Updates only explicitly supplied manual fields; note=null clears the note. */
+    /** Updates status/note or sets deferral; note=null clears the note and deferred_until=null explicitly cancels deferral. */
     update(id: ProjectId, input: UpdateTodoManualInput): Promise<TodoManualState>;
-    /** Returns append-only manual and rule-reopen events for one stable dedupe key. */
+    /** Returns append-only manual, deferral, and evidence-backed review events for one stable dedupe key. */
     history(id: ProjectId, dedupeKey: string): Promise<TodoManualHistoryEntry[]>;
     /** Returns built-in and custom todo detection rules for the project. */
     listRules?(id: ProjectId): Promise<TodoRuleConfigItem[]>;
