@@ -1,6 +1,6 @@
 ---
 name: siteindex-data
-version: 1.5.0
+version: 1.6.0
 description: SiteIndex 项目数据目录、字段、查询命令与台账写入规则的基础参考。所有 SiteIndex 场景 skill 应先遵循本 skill。
 reads:
   - README.md
@@ -9,6 +9,7 @@ reads:
   - DATA_ROOT/site.json
   - DATA_ROOT/site/tech.json
   - DATA_ROOT/logs/runs.jsonl
+  - DATA_ROOT/logs/agent_activity.jsonl
   - DATA_ROOT/reports/
   - DATA_ROOT/
   - SiteIndex todos.list/history
@@ -22,6 +23,7 @@ writes:
   - DATA_ROOT/ledgers/outreach.jsonl
   - workspace.paths.outputs
   - workspace.paths.reports.inbox
+  - DATA_ROOT/logs/agent_activity.jsonl (仅经 siteindex agent log 记录实际完成的工作)
   - SiteIndex todos.update (仅按用户明确要求)
 ---
 
@@ -85,6 +87,24 @@ JSON 沿用 CLI 外层 `{ok, exit_code, data}`。成功时读取 `data.version`�
 ### 保存位置与重复派工
 
 输出简报时，使用用户当次指定位置，其次 README「工作规则与偏好」约定的位置，再使用 `_site-index/workspace.json` 的 `paths.outputs`，最后使用 `paths.reports.inbox`。所有路径均经 manifest 解析；冲突或无法确定时不要创建固定目录，改在对话说明。保存的是待审简报，不覆盖数据源或原始报表。重复运行沿用相同的 `dedupe_key` 和状态；同一个待办只出现一次，已完成或已忽略项不重新派发。
+
+### 跨次接续、暂缓与 ERP 人审
+
+- 每次日报或周任务先按 workspace 映射读取最近一份同类交接稿，再查对应 `todo history`、`DATA_ROOT/logs/agent_activity.jsonl` 和原数据来源。旧稿与活动日志是交接线索，不替代本次扫描；保留原 `dedupe_key` 和对象，重新核对来源时间与当前状态，避免重复派发。
+- 只有待办结果实际返回 `deferred_until`、`defer_reason` 和相应 history 时，才按暂缓决定执行。用项目时区判断业务日；业务日早于到期日不派发，到期后按同一 key 与对象重读。只有 complete scan 仍找到同一 finding，且来源采集日期不早于到期日，才可转为待复核；证据不足、来源缺失或扫描非 complete 时保留原状态和暂缓决定，不自动判完成。`done` / `ignored` 不因暂缓重开。当前 CLI/UI 未提供该决定时，不把日期塞入 `note`、不另造状态或提醒文件；说明决定尚未记录，保留人工处理。
+- 对 ERP `unmatched`、`ambiguous`、`shared` 行，交审时列出网站 SKU、可核实候选及快照的 brand/shop/country 范围。只有项目与范围绑定的明确确认入口可用时才记录映射；不直接改写快照、不猜测或分摊销量。用户确认后成功同步，再回读同一范围的快照核实结果；缺失、错误或范围不符时不使用该数据。
+- Skill 中心显示的是内置 `SkillInfo.version`、`has_update`、退役状态与目标状态（`latest` / `outdated` / `not_installed` / `unknown_path`）；不暴露目标副本版本号时不得推断。`local_newer` 表示本地副本较新，保持原样，不覆盖或同步。
+- 项目目录更新先看应用中的 `workspace.updateDirectory` 预览：只在用户明确确认后新增 `auto_fixable=true` 的缺项；`false` 的冲突只报告并保留。以返回的 `repaired` 作为本次真实新增路径。接口未提供时只说明不可用，不编造 CLI 命令；不要扫描、迁移或覆盖用户目录。
+
+### 仅记录实际完成的 Agent 活动
+
+只有某项工作确实完成后，才可用现有命令记录实际 Agent 活动和项目内相对输出路径：
+
+```bash
+siteindex agent log <project> --agent "OpenMausBot" --task "<实际完成的工作>" --output "<项目内相对路径>"
+```
+
+不得用计划、草稿、未执行建议或未回读的外部操作冒充完成记录。下一次运行可读取该日志和 `siteindex todo history`，但是否完成仍按同一对象刷新后的来源证据判断。
 
 ## 数据目录
 
