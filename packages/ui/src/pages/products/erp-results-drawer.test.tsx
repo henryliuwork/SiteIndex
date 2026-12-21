@@ -43,7 +43,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderDrawer() {
+function renderDrawer(onCopyStockReportInstruction = vi.fn()) {
   render(<ErpResultsDrawer
     open
     onOpenChange={() => {}}
@@ -54,7 +54,9 @@ function renderDrawer() {
     getRowId={(row) => row.sku}
     getWebsiteSku={(row) => row.sku}
     needsReview={(row) => row.match !== "matched"}
+    onCopyStockReportInstruction={onCopyStockReportInstruction}
   />);
+  return onCopyStockReportInstruction;
 }
 
 describe("ERP 结果抽屉展示壳", () => {
@@ -85,5 +87,11 @@ describe("ERP 结果抽屉展示壳", () => {
       expect(screen.getByText("DEMO-WEB-202")).toBeTruthy();
       expect(screen.getByText("DEMO-WEB-303")).toBeTruthy();
     });
+  });
+
+  it("从数据范围区调用一次运营建议指令复制动作", async () => {
+    const onCopy = renderDrawer();
+    fireEvent.click(await screen.findByRole("button", { name: "复制运营建议指令" }));
+    expect(onCopy).toHaveBeenCalledTimes(1);
   });
 });

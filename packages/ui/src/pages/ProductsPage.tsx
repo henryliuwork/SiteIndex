@@ -18,6 +18,7 @@ import { InventoryTrendDrawer } from "./products/trend-drawer";
 import { formatInStockVariants, formatPriceRange, formatProductPrice, isPositivePrice, productStockStatus, matchesFilteredStockRows, matchesProductManagementSearch, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus, type ProductManagementRow } from "./products/merged-rows";
 import { ProductScenarioSection } from "./products/drawer/scenario-sections";
 import { ErpResultsDrawer, erpResultColumns } from "./products/erp-results-drawer";
+import { buildStockReportInstruction } from "./task-instructions";
 
 const stockOptions = [
   { value: "all", label: "全部" }, { value: "in_stock", label: "有货" }, { value: "out_of_stock", label: "缺货" },
@@ -630,6 +631,22 @@ export function ProductsPage() {
     try { await api.shell.openExternal(url); toast.success("已打开商品页。"); }
     catch (cause) { toast.error(apiErrorMessage(cause, "无法打开商品页。")); }
   };
+  const copyStockReportInstruction = async () => {
+    if (!project || !erpSnapshot || !showErpResults) return;
+    const instruction = buildStockReportInstruction({
+      projectId: id,
+      projectName: project.name,
+      projectPath: project.path,
+      domain: project.domain,
+      baseUrl: config?.base_url ?? "",
+    }, erpSnapshot);
+    try {
+      await api.shell.copyText(instruction);
+      toast.success("运营建议指令已复制。");
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause, "运营建议指令复制失败，剪贴板未更新。"));
+    }
+  };
   const project = projectQuery.data?.summary;
   const config = projectQuery.data?.config;
   const erpSnapshot = erpSnapshotQuery.data;
@@ -946,6 +963,7 @@ export function ProductsPage() {
       getRowId={(row) => row.sku}
       getWebsiteSku={(row) => row.sku}
       needsReview={(row) => row.match !== "matched"}
+      onCopyStockReportInstruction={() => void copyStockReportInstruction()}
       loading={erpSnapshotQuery.isLoading}
       error={erpSnapshotQuery.isError ? erpSnapshotQuery.error : null}
       onRetry={() => void erpSnapshotQuery.refetch()}

@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { ErpRow, ListQuery } from "@siteindex/shared";
-import { DataTable, Drawer, DrawerSection, DrawerState, FilterCheckbox, SearchInput, TableToolbar } from "../../components";
+import { Button, DataTable, Drawer, DrawerSection, DrawerState, FilterCheckbox, SearchInput, TableToolbar } from "../../components";
 import { sortRows } from "../../components/utils";
 
 export interface ErpResultsDrawerProps {
@@ -17,6 +17,7 @@ export interface ErpResultsDrawerProps {
   loading?: boolean;
   error?: unknown;
   onRetry?: () => void;
+  onCopyStockReportInstruction: () => void;
 }
 
 export function formatErpSales(row: ErpRow): string {
@@ -41,7 +42,7 @@ export function erpResultColumns(): ColumnDef<ErpRow, unknown>[] {
 }
 
 export function ErpResultsDrawer({
-  open, onOpenChange, projectId, summary, rows, columns, getRowId, getWebsiteSku, needsReview,
+  open, onOpenChange, projectId, summary, rows, columns, getRowId, getWebsiteSku, needsReview, onCopyStockReportInstruction,
   loading = false, error = null, onRetry,
 }: ErpResultsDrawerProps) {
   const [search, setSearch] = useState("");
@@ -75,7 +76,7 @@ export function ErpResultsDrawer({
   };
 
   return <Drawer open={open} onOpenChange={close} title="ERP 销量与库存" width="wide">
-    <DrawerSection title="数据范围">{summary}</DrawerSection>
+    <DrawerSection title="数据范围" actions={<Button size="small" onClick={onCopyStockReportInstruction}>复制运营建议指令</Button>}>{summary}</DrawerSection>
     <DrawerState
       loading={loading}
       loadingLabel="正在加载 ERP 结果…"
