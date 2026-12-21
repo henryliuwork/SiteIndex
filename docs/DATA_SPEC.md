@@ -338,6 +338,23 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 - `stock_status` 是美国仓可售状态的来源文本，不是网站可售库存；未知时为 null。
 - 连接变更不迁移旧快照；只有 scope 与当前连接一致的快照才可作为当前范围数据使用。
 
+#### `erp/confirmed-mappings.json`（用户确认的 SKU 对应）
+
+路径由 `pathsFor(layout).erpConfirmations` 解析：legacy 布局为 `index/erp/confirmed-mappings.json`，workspace 布局为 `_site-index/erp/confirmed-mappings.json`。该项目级文件只保存用户明确核对的 website SKU → ERP SKU 与完整 scope；不保存凭据或原始 links / sales / stock 表。相同 scope 与 website SKU 的后续确认替换其旧值，其他 scope 的确认保留；切换范围不自动带入，切回原范围可复用。
+
+```json
+{
+  "version": 1,
+  "mappings": [
+    { "scope": { "brand": "DEMO", "shop": "DEMO-STORE", "country": "US" }, "website_sku": "DEMO002", "erp_sku": "ERP-DEMO002" }
+  ]
+}
+```
+
+`erp.sync(id, confirmationBatch?)` 的可选批次绑定本次当前 scope，只允许用户手动输入或粘贴完整 ERP SKU，不提供自动候选或模糊推断。Core 用该 scope 最新 links / sales / stock 精确核实；只有当次权威源仍为 `unmatched` 的 website SKU 才能接受新确认。逐行结果写入 `ErpRow.mapping_confirmation`：`confirmed` 表示已核实并应用；`needs_review` 的原因 `not_unmatched` 表示新提交的确认对象已经有权威映射，`source_conflict` 表示同一 website SKU 已保存的人工映射与当前权威 ERP SKU 不同，`source_unverifiable` 表示当前源不足以核实。人工映射冲突时保留权威关系，不覆盖；同批其他有效行仍可成功。
+
+多个不同 website SKU 对应同一个有据可查的 ERP SKU 属于 `shared`，不是关系冲突；所有相关行均标 `shared`，销量为 null，不重复分摊。只有同一个 website SKU 被指向两个不同 ERP SKU 才构成关系冲突。已有权威映射的行不能提交新的人工确认；`match` 原四种值保持不变，ERP `stock_status` 继续保留仓库来源文本，不解释为网站可售状态。
+
 ### 5.23 Agent 分析快照（`analytics/ga4.json`、`analytics/gsc.json`）
 
 legacy 路径为 `index/analytics/ga4.json` 与 `index/analytics/gsc.json`；workspace 路径为 `_site-index/analytics/ga4.json` 与 `_site-index/analytics/gsc.json`，由 `pathsFor(layout).agentGa4Snapshot` / `agentGscSnapshot` 解析。文件由已绑定 Agent 写入，SiteIndex 只读；不保存 OAuth token、凭据或连接信息，也不触发外部请求。两个来源分别读取和校验，一个来源无效不影响另一个来源。

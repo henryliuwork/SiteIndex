@@ -27,6 +27,7 @@ export const PATHS = {
   site: "index/site.json",
   contextBrief: "index/context-brief.md",
   erpSnapshot: "index/erp/snapshot.json",
+  erpConfirmations: "index/erp/confirmed-mappings.json",
   runner: "index/.runner.json",
   lock: "index/.lock",
 
@@ -105,6 +106,7 @@ const WORKSPACE_PATHS: ProjectPaths = {
   site: "_site-index/site.json",
   contextBrief: "_site-index/context-brief.md",
   erpSnapshot: "_site-index/erp/snapshot.json",
+  erpConfirmations: "_site-index/erp/confirmed-mappings.json",
   runner: "_site-index/.runner.json",
   lock: "_site-index/.lock",
   robots: "_site-index/site/robots.txt",
