@@ -20,6 +20,7 @@
    - 产品与库存：`DATA_ROOT/views/products.jsonl`、`DATA_ROOT/views/sku_stock.jsonl`、`DATA_ROOT/inventory/latest.jsonl`
    - 可选分析快照：`DATA_ROOT/analytics/ga4.json`、`DATA_ROOT/analytics/gsc.json`；只包含来源汇总与页面聚合指标。
    - ERP（可选）：只读 `DATA_ROOT/erp/snapshot.json`，按 siteindex-data 核对经营范围、时间和 SKU 关系。
+   - 人工确认的 ERP SKU 关系文件 `DATA_ROOT/erp/confirmed-mappings.json` 由 SiteIndex 按范围维护；Agent 不直接编辑，且不可代替核对当前范围的快照。
    - SEO 与收录：`DATA_ROOT/seo/pages.jsonl`、`DATA_ROOT/seo/issues.jsonl`、`DATA_ROOT/seo/index_history.jsonl`
    - 博客管理：`DATA_ROOT/content/blog_index.jsonl`、`DATA_ROOT/content/keywords.jsonl`
    - EDM 与首图：`DATA_ROOT/ledgers/sku_media.csv`、`DATA_ROOT/ledgers/edm_campaigns.jsonl`

@@ -261,6 +261,7 @@ describe("desktop skill service", () => {
       ["siteindex-edm-manual-image", "1.1.0"],
       ["sku-media-enrich", "1.3.0"],
       ["blog-writer", "1.3.0"],
+      ["stock-report", "1.2.0"],
     ]) {
       expect(skills.find((skill) => skill.name === name)?.version).toBe(version);
     }
@@ -285,6 +286,15 @@ describe("desktop skill service", () => {
     expect(skills.find((skill) => skill.name === "siteindex-edm-manual-image")?.version).toBe("1.1.0");
     expect(skills.find((skill) => skill.name === "sku-media-enrich")?.version).toBe("1.3.0");
     expect(skills.find((skill) => skill.name === "stock-report")?.writes).toEqual([]);
+    const stockReport = await service.get("stock-report");
+    expect(stockReport.info.version).toBe("1.2.0");
+    expect(stockReport.body).toContain("四类运营建议");
+    expect(stockReport.body).toContain("网站 `stock_status`、数量及核验时间和 ERP `stock_status` 分开呈现");
+    expect(stockReport.body).toContain("不得把 GSC `position` 当作店铺分类位置或排序依据");
+    expect(stockReport.body).toContain("复用 `siteindex-edm-plan` 的规则");
+    expect(stockReport.body).toContain("mapping_confirmation");
+    expect(stockReport.body).toContain("DATA_ROOT/erp/confirmed-mappings.json");
+    expect(stockReport.body).toContain("同类、同一时间窗的可比销量与可售证据");
     expect(skills.some((skill) => skill.name === "edm-builder")).toBe(false);
     await expect(service.get("edm-builder")).rejects.toMatchObject({ code: "CONFIG_INVALID" });
     const data = await service.get("siteindex-data");
