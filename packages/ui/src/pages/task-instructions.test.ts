@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildContentOpportunityInstruction, buildContentReviewInstruction, projectTaskIdentity } from "./task-instructions";
+import { buildContentOpportunityInstruction, buildContentReviewInstruction, buildStockReportInstruction, projectTaskIdentity } from "./task-instructions";
 
 const project = {
   projectId: "demo",
@@ -46,5 +46,24 @@ describe("项目任务指令", () => {
     expect(instruction).toContain(`本次唯一目标 URL：${url}`);
     expect(instruction).toContain("复制内容更新简报");
     expect(instruction).not.toContain("siteindex todo list");
+  });
+
+  it("ERP 运营建议指令绑定当前范围与快照窗口，并保留缺失数据和口径边界", () => {
+    const instruction = buildStockReportInstruction(project, {
+      scope: { brand: "合成品牌", shop: "合成门店", country: "US" },
+      synced_at: "2026-12-20T08:00:00.000Z",
+      from: "2026-11-21T00:00:00.000Z",
+      to: "2026-12-20T00:00:00.000Z",
+      rows: [],
+    });
+    expect(instruction).toContain("C:/synthetic/demo-project");
+    expect(instruction).toContain("stock-report Skill");
+    expect(instruction).toContain("合成品牌");
+    expect(instruction).toContain("2026-11-21T00:00:00.000Z 至 2026-12-20T00:00:00.000Z");
+    expect(instruction).toContain("库存核查、分类排序、推广风险和选品建议");
+    expect(instruction).toContain("shared、unmatched、ambiguous 或销量缺失不得补值或分摊");
+    expect(instruction).toContain("status=sent");
+    expect(instruction).toContain("缺失、冲突、过期或不可核实的来源逐项列出");
+    expect(instruction).toContain("直接在回复中交付可审核建议，不写入文件或台账");
   });
 });

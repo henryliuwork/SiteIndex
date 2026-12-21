@@ -444,6 +444,22 @@ width: 100%;
 .si-products-toolbar > .si-search-input {
 width: 100%;
 }
+
+.si-erp-confirm-input-wrap {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.si-erp-confirm-input-wrap .si-text-field {
+  width: 100%;
+  min-width: 0;
+}
+
+.si-erp-confirm-input-wrap > span {
+  color: var(--color-ink-3);
+  font-size: var(--fs-micro);
+}
 }
 
 @media (max-width: 760px) {

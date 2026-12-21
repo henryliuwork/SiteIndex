@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Download, ExternalLink, FileText, Image as ImageIcon, MoreHorizontal, Plus, RefreshCw, Settings2, Tag, Trash2, TrendingUp, X } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { EXIT, type ErpSnapshot, type ErpStatus, type HistoryRange, type InventorySummary, type InventoryTimelineRange, type InventoryTimelineSegment, type ListQuery, type ProductFilters, type ProductFull, type ProductVariantStock, type SkuGroupingRule, type SkuRecord, type SkuStockFilters, type SkuStockView, type StockStatus, type TagStat } from "@siteindex/shared";
+import { EXIT, type ErpConfirmedMappingBatch, type ErpScope, type ErpSnapshot, type ErpStatus, type HistoryRange, type InventorySummary, type InventoryTimelineRange, type InventoryTimelineSegment, type ListQuery, type ProductFilters, type ProductFull, type ProductVariantStock, type SkuGroupingRule, type SkuRecord, type SkuStockFilters, type SkuStockView, type StockStatus, type TagStat } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
@@ -18,6 +18,7 @@ import { InventoryTrendDrawer } from "./products/trend-drawer";
 import { formatInStockVariants, formatPriceRange, formatProductPrice, isPositivePrice, productStockStatus, matchesFilteredStockRows, matchesProductManagementSearch, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus, type ProductManagementRow } from "./products/merged-rows";
 import { ProductScenarioSection } from "./products/drawer/scenario-sections";
 import { ErpResultsDrawer, erpResultColumns } from "./products/erp-results-drawer";
+import { buildStockReportInstruction } from "./task-instructions";
 
 const stockOptions = [
   { value: "all", label: "全部" }, { value: "in_stock", label: "有货" }, { value: "out_of_stock", label: "缺货" },
@@ -46,6 +47,10 @@ function erpSnapshotMatchesCurrentScope(snapshot: ErpSnapshot | null | undefined
     && snapshot.scope.brand === status.scope.brand
     && snapshot.scope.shop === status.scope.shop
     && snapshot.scope.country === status.scope.country);
+}
+
+function sameErpScope(left: ErpScope | undefined, right: ErpScope): boolean {
+  return Boolean(left && left.brand === right.brand && left.shop === right.shop && left.country === right.country);
 }
 
 function initialQuery(): ProductManagementQuery { return { page: 1, pageSize: 50, filters: { parent_only: true } }; }
@@ -630,6 +635,52 @@ export function ProductsPage() {
     try { await api.shell.openExternal(url); toast.success("已打开商品页。"); }
     catch (cause) { toast.error(apiErrorMessage(cause, "无法打开商品页。")); }
   };
+  const copyStockReportInstruction = async () => {
+    if (!project || !erpSnapshot || !showErpResults) return;
+    const instruction = buildStockReportInstruction({
+      projectId: id,
+      projectName: project.name,
+      projectPath: project.path,
+      domain: project.domain,
+      baseUrl: config?.base_url ?? "",
+    }, erpSnapshot);
+    try {
+      await api.shell.copyText(instruction);
+      toast.success("运营建议指令已复制。");
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause, "运营建议指令复制失败，剪贴板未更新。"));
+    }
+  };
+  const confirmErpMappings = useCallback(async (batch: ErpConfirmedMappingBatch): Promise<ErpSnapshot> => {
+    try {
+      if (!api.erp?.sync || !api.erp.status || !api.erp.snapshot) throw new Error("当前环境不支持 ERP 映射确认与回读。");
+      const before = await api.erp.status(id);
+      if (!before.connected || !sameErpScope(before.scope, batch.scope)) throw new Error("当前 ERP 范围已变化，未发送本批确认；请刷新后重新核对。");
+      const synced = await api.erp.sync(id, batch);
+      if (!sameErpScope(synced.scope, batch.scope)) throw new Error("同步返回的 ERP 范围与确认批次不一致。");
+      const [after, readback] = await Promise.all([api.erp.status(id), api.erp.snapshot(id)]);
+      if (!readback) throw new Error("同步后未能读取 ERP 快照，未显示已确认。");
+      if (!after.connected || !sameErpScope(after.scope, batch.scope) || !sameErpScope(readback.scope, batch.scope)) {
+        throw new Error("回读时 ERP 范围已变化，未显示已确认。");
+      }
+      queryClient.setQueryData(erpSnapshotQueryKey(id), readback);
+      const confirmed = batch.mappings.filter((mapping) => {
+        const row = readback.rows.find((item) => item.sku === mapping.website_sku);
+        return row?.mapping_confirmation?.status === "confirmed"
+          && row.erp_sku === mapping.erp_sku
+          && (row.match === "matched" || row.match === "shared");
+      }).length;
+      const needsReview = batch.mappings.length - confirmed;
+      if (needsReview === 0) toast.success(`已确认 ${confirmed} 条 ERP 映射。`);
+      else if (confirmed > 0) toast.info(`已确认 ${confirmed} 条；${needsReview} 条仍需核对，输入已保留。`);
+      else toast.error("本批未确认成功，输入已保留供修正。");
+      return readback;
+    } catch (cause) {
+      const message = apiErrorMessage(cause, "ERP 映射同步或回读失败，输入已保留供修正。");
+      toast.error(message);
+      throw new Error(message);
+    }
+  }, [id, queryClient, toast]);
   const project = projectQuery.data?.summary;
   const config = projectQuery.data?.config;
   const erpSnapshot = erpSnapshotQuery.data;
@@ -936,16 +987,19 @@ export function ProductsPage() {
       onManage={openCategorySettings}
       onSelectCategory={(category) => { onFilter("category", category); setTrendDrawerOpen(false); }}
     />
-    {erpSnapshot && <ErpResultsDrawer
+    {erpSnapshot && erpStatusQuery.data?.scope && <ErpResultsDrawer
       open={erpDrawerOpen && showErpResults}
       onOpenChange={setErpDrawerOpen}
       projectId={id}
+      scope={erpStatusQuery.data.scope}
       summary={<span>{erpSnapshot.from} 至 {erpSnapshot.to} · 同步于 {formatDateTime(erpSnapshot.synced_at)} · {erpSnapshot.scope.brand} / {erpSnapshot.scope.shop} / {erpSnapshot.scope.country}</span>}
       rows={erpSnapshot.rows}
       columns={erpColumns}
       getRowId={(row) => row.sku}
       getWebsiteSku={(row) => row.sku}
-      needsReview={(row) => row.match !== "matched"}
+      needsReview={(row) => row.match !== "matched" || row.mapping_confirmation?.status === "needs_review"}
+      onCopyStockReportInstruction={() => void copyStockReportInstruction()}
+      onConfirmMappings={api.erp ? confirmErpMappings : undefined}
       loading={erpSnapshotQuery.isLoading}
       error={erpSnapshotQuery.isError ? erpSnapshotQuery.error : null}
       onRetry={() => void erpSnapshotQuery.refetch()}
