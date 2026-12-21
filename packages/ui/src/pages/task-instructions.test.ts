@@ -64,5 +64,6 @@ describe("项目任务指令", () => {
     expect(instruction).toContain("shared、unmatched、ambiguous 或销量缺失不得补值或分摊");
     expect(instruction).toContain("status=sent");
     expect(instruction).toContain("缺失、冲突、过期或不可核实的来源逐项列出");
+    expect(instruction).toContain("直接在回复中交付可审核建议，不写入文件或台账");
   });
 });

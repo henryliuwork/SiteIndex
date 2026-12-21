@@ -18,9 +18,16 @@ function syntheticSnapshot(scope: ErpScope): ErpSnapshot {
   };
 }
 
+function scopeKey(projectId: ProjectId, scope: ErpScope): string {
+  return `${projectId}\u0000${scope.brand}\u0000${scope.shop}\u0000${scope.country}`;
+}
+
+const verifiedErpSkus = new Set(["ERP-001", "ERP-002", "ERP-003", "ERP-004"]);
+
 export function createErpMock(): ErpMockApi {
   const statuses = new Map<ProjectId, ErpStatus>();
   const snapshots = new Map<ProjectId, ErpSnapshot>();
+  const confirmedMappings = new Map<string, Map<string, string>>();
 
   return {
     async status(id) {
@@ -35,10 +42,51 @@ export function createErpMock(): ErpMockApi {
       statuses.set(id, status);
       return status;
     },
-    async sync(id) {
+    async sync(id, confirmationBatch) {
       const status = statuses.get(id);
       if (!status?.connected || !status.scope) throw { code: "ERP_NOT_CONNECTED", message: "请先连接并保存 ERP 设置。" };
       const snapshot = syntheticSnapshot(status.scope);
+      const key = scopeKey(id, status.scope);
+      let saved = confirmedMappings.get(key);
+      if (!saved) {
+        saved = new Map();
+        confirmedMappings.set(key, saved);
+      }
+      const results = new Map<string, ErpRow["mapping_confirmation"]>();
+      if (confirmationBatch) {
+        const batchMatchesScope = scopeKey(id, confirmationBatch.scope) === key;
+        for (const mapping of confirmationBatch.mappings) {
+          const row = snapshot.rows.find((item) => item.sku === mapping.website_sku);
+          if (!batchMatchesScope || row?.match !== "unmatched" || saved.has(mapping.website_sku)) {
+            results.set(mapping.website_sku, { status: "needs_review", reason: "not_unmatched" });
+          } else if (!verifiedErpSkus.has(mapping.erp_sku)) {
+            results.set(mapping.website_sku, { status: "needs_review", reason: "source_unverifiable" });
+          } else {
+            saved.set(mapping.website_sku, mapping.erp_sku);
+          }
+        }
+      }
+      const effective = new Map<string, string>();
+      for (const row of snapshot.rows) {
+        if (row.match === "matched" && row.erp_sku) effective.set(row.sku, row.erp_sku);
+        const confirmed = saved.get(row.sku);
+        if (confirmed) effective.set(row.sku, confirmed);
+      }
+      const skuCounts = new Map<string, number>();
+      for (const erpSku of effective.values()) skuCounts.set(erpSku, (skuCounts.get(erpSku) ?? 0) + 1);
+      snapshot.rows = snapshot.rows.map((row) => {
+        const result = results.get(row.sku);
+        const erpSku = saved.get(row.sku) ?? (row.match === "matched" ? row.erp_sku : undefined);
+        if (!erpSku) return { ...row, ...(result ? { mapping_confirmation: result } : {}) };
+        const shared = (skuCounts.get(erpSku) ?? 0) > 1;
+        return {
+          ...row,
+          erp_sku: erpSku,
+          sales_30d: shared ? null : row.sku === "SKU-002" && saved.has(row.sku) ? 12 : row.sales_30d,
+          match: shared ? "shared" : "matched",
+          ...(saved.has(row.sku) ? { mapping_confirmation: { status: "confirmed" as const } } : {}),
+        };
+      });
       snapshots.set(id, snapshot);
       return snapshot;
     },

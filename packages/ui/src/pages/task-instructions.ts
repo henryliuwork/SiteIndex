@@ -55,6 +55,6 @@ export function buildStockReportInstruction(context: ProjectTaskContext, snapsho
     `当前 ERP 范围：brand=${oneLine(snapshot.scope.brand)}；shop=${oneLine(snapshot.scope.shop)}；country=${oneLine(snapshot.scope.country)}。快照时间窗：${oneLine(snapshot.from)} 至 ${oneLine(snapshot.to)}；同步时间：${oneLine(snapshot.synced_at)}。`,
     "基于可追溯记录分别整理库存核查、分类排序、推广风险和选品建议。每条结论写清来源文件/记录键和数据时间；区分 ERP 仓库可售状态与网站库存。销量只用唯一且范围一致的 ERP 映射；shared、unmatched、ambiguous 或销量缺失不得补值或分摊。",
     "分类数据只说明商品分类归属和现有分类指标；没有实际货架位、曝光或点击证据时明确标注缺失，不将搜索排名称为货架位置。推广历史只把 status=sent 且有有效发送日期的记录算作已发送，草稿/排期不当作已推广。",
-    "缺失、冲突、过期或不可核实的来源逐项列出；不新增评分阈值或自动排序规则，不操作 ERP、网站后台或 Magento，不写入数据，不发送、不排期、不发布。输出本地可审核建议，沿用用户或项目 README 指定的待审位置；未指定时依 stock-report Skill 与 workspace 映射。",
+    "缺失、冲突、过期或不可核实的来源逐项列出；不新增评分阈值或自动排序规则，不操作 ERP、网站后台或 Magento，不写入数据，不发送、不排期、不发布。直接在回复中交付可审核建议，不写入文件或台账。",
   ].join("\n\n");
 }
