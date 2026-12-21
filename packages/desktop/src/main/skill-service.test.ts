@@ -257,7 +257,7 @@ describe("desktop skill service", () => {
       ["siteindex-data", "1.6.0"],
       ["siteindex-edm-plan", "1.2.0"],
       ["siteindex-edm-build", "1.3.0"],
-      ["siteindex-edm-mc-send", "1.1.0"],
+      ["siteindex-edm-mc-send", "1.1.2"],
       ["siteindex-edm-manual-image", "1.1.0"],
       ["sku-media-enrich", "1.3.0"],
       ["blog-writer", "1.3.0"],
@@ -276,10 +276,22 @@ describe("desktop skill service", () => {
     const edmBuild = await service.get("siteindex-edm-build");
     expect(edmBuild.body).toContain("按批准的 `campaign_id` 幂等更新");
     const mcSend = await service.get("siteindex-edm-mc-send");
-    expect(mcSend.body).toContain("仅在确认没有同活动草稿后");
-    expect(mcSend.body).toContain("本 Skill 不发送、不排期");
+    expect(mcSend.info.version).toBe("1.1.2");
+    expect(mcSend.body).toContain("只在确认不存在同活动草稿后");
+    expect(mcSend.body).toContain("Maton");
+    expect(mcSend.body).toContain("Composio");
+    expect(mcSend.body).toContain("再次取得确认");
+    expect(mcSend.body).toContain("发送日期必须来自已批准计划");
+    expect(mcSend.body).toContain("当地时间和对应 UTC 时间");
+    expect(mcSend.body).toContain("绝不调用 `/actions/send` 或 `Send campaign`");
+    expect(mcSend.body).toContain("未验证的 `*-draft.html` 不可推送");
+    expect(mcSend.body).toContain("placeholder.png");
+    expect(mcSend.body).toContain("mcusercontent.com");
+    expect(mcSend.body).toContain("平台 `paused` 与本地 `scheduled` 记录的差异");
     expect(mcSend.body).toContain("siteindex ledger upsert <project> edm_campaigns");
-    expect(mcSend.body).toContain("将 `status` 更新为 `sent`");
+    expect(mcSend.body).toContain("才写 `sent`");
+    const reliability = mcSend.body.match(/## 可靠性经验（27 条）([\s\S]*?)(?=\n## )/)?.[1] ?? "";
+    expect([...reliability.matchAll(/^\d+\.\s/gm)]).toHaveLength(27);
     const blogWriter = await service.get("blog-writer");
     expect(blogWriter.body).toContain("3–5 个已有 URL");
     expect(blogWriter.body).toContain("workspace.paths.outputs");
