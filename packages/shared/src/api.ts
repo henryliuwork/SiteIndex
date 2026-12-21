@@ -165,6 +165,24 @@ export interface ErpScope {
   country: string;
 }
 
+/** One explicit user-confirmed website-to-ERP SKU mapping; values are exact identifiers. */
+export interface ErpConfirmedMapping {
+  website_sku: string;
+  erp_sku: string;
+}
+
+/** Confirmation batch is bound to the current connection scope; saved mappings remain isolated per project and scope. */
+export interface ErpConfirmedMappingBatch {
+  scope: ErpScope;
+  mappings: ErpConfirmedMapping[];
+}
+
+export type ErpMappingConfirmationReason = "not_unmatched" | "source_conflict" | "source_unverifiable";
+
+export type ErpMappingConfirmationResult =
+  | { status: "confirmed" }
+  | { status: "needs_review"; reason: ErpMappingConfirmationReason };
+
 /** Local connection state only; credentials are not exposed. */
 export interface ErpStatus {
   connected: boolean;
@@ -180,6 +198,8 @@ export interface ErpRow {
   /** Raw sellable status text from the configured US warehouse, not website availability. */
   stock_status: string | null;
   match: "matched" | "unmatched" | "ambiguous" | "shared";
+  /** Optional result of an explicit user confirmation; it never overrides conflicting source-table relationships. */
+  mapping_confirmation?: ErpMappingConfirmationResult;
 }
 
 /** Normalized project snapshot; raw source tables and credentials are not included. */
@@ -1200,7 +1220,7 @@ export interface SiteIndexApi {
   erp?: {
     status(id: ProjectId): Promise<ErpStatus>;
     connect(id: ProjectId, input: ErpConnectInput): Promise<ErpStatus>;
-    sync(id: ProjectId): Promise<ErpSnapshot>;
+    sync(id: ProjectId, confirmationBatch?: ErpConfirmedMappingBatch): Promise<ErpSnapshot>;
     snapshot(id: ProjectId): Promise<ErpSnapshot | null>;
   };
   schedule: {

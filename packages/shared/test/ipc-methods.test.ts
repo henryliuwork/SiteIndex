@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AppSettings, CreateProjectInput, ErpConnectInput, ErpSnapshot, ListQuery, PageSize, SiteIndexApi } from "../src/api";
+import type { AppSettings, CreateProjectInput, ErpConfirmedMappingBatch, ErpConnectInput, ErpMappingConfirmationResult, ErpSnapshot, ListQuery, PageSize, SiteIndexApi } from "../src/api";
 import type { SiteConfig, SkuTags } from "../src/models";
 import type { SiteIndexErrorCode } from "../src/errors";
 import { API_INVOKE_METHODS, PENDING_HANDLERS } from "../src/ipc-methods";
@@ -35,7 +35,7 @@ describe("shared IPC method contract", () => {
     }
   });
 
-  it("adds an optional ERP bridge with project-scoped snapshot types", () => {
+  it("adds an optional ERP bridge with project-scoped snapshot types", async () => {
     const legacyApi: Pick<SiteIndexApi, "erp"> = {};
     const input: ErpConnectInput = {
       endpoint: "https://erp.example.test/api",
@@ -52,9 +52,24 @@ describe("shared IPC method contract", () => {
       to: "2026-12-16",
       rows: [{ sku: "DEMO001", erp_sku: "ERP-DEMO001", sales_30d: 8, stock_status: "Available", match: "matched" }],
     };
+    const confirmations: ErpConfirmedMappingBatch = {
+      scope: { brand: "DEMO", shop: "DEMO-STORE", country: "US" },
+      mappings: [{ website_sku: "DEMO002", erp_sku: "ERP-DEMO002" }],
+    };
+    const reviewed: ErpMappingConfirmationResult = { status: "needs_review", reason: "source_conflict" };
+    const confirmedSnapshot: ErpSnapshot = {
+      ...snapshot,
+      rows: [
+        { sku: "DEMO002", erp_sku: "ERP-DEMO002", sales_30d: null, stock_status: "Available", match: "matched", mapping_confirmation: { status: "confirmed" } },
+        { sku: "DEMO003", erp_sku: null, sales_30d: null, stock_status: null, match: "unmatched", mapping_confirmation: reviewed },
+      ],
+    };
+    const sync: NonNullable<SiteIndexApi["erp"]>["sync"] = async () => confirmedSnapshot;
     expect(legacyApi.erp).toBeUndefined();
     expect(input.password).toBe("synthetic-secret");
     expect(snapshot.rows[0]?.match).toBe("matched");
+    expect((await sync("demo")).rows[0]?.mapping_confirmation).toEqual({ status: "confirmed" });
+    expect((await sync("demo", confirmations)).rows[1]?.mapping_confirmation).toEqual(reviewed);
     for (const method of ["erp.status", "erp.connect", "erp.sync", "erp.snapshot"] as const) {
       expect(API_INVOKE_METHODS.filter((entry) => entry === method)).toHaveLength(1);
       expect(PENDING_HANDLERS).not.toContain(method);

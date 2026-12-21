@@ -48,6 +48,8 @@ describe("shared contracts", () => {
     expect(workspacePaths.agentGscSnapshot).toBe("_site-index/analytics/gsc.json");
     expect(pathsFor("legacy").erpSnapshot).toBe("index/erp/snapshot.json");
     expect(workspacePaths.erpSnapshot).toBe("_site-index/erp/snapshot.json");
+    expect(pathsFor("legacy").erpConfirmations).toBe("index/erp/confirmed-mappings.json");
+    expect(workspacePaths.erpConfirmations).toBe("_site-index/erp/confirmed-mappings.json");
     expect(workspacePaths.readme).toBe(PATHS.readme);
     expect(Object.values(workspacePaths).some((path) => path.startsWith("index/"))).toBe(false);
   });
