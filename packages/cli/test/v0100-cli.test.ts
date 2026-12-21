@@ -135,6 +135,24 @@ describe("v0.10.0 CLI commands (agent log, changes, todo)", () => {
       note: "已修复",
     });
 
+    expect(await main([
+      "todo", "update", "demo", "seo:title_missing:/demo", "--defer-until", "2026-12-20", "--defer-reason", "等待完整复核", "--json",
+    ], io)).toBe(EXIT.OK);
+    expect(mockTodos.update).toHaveBeenLastCalledWith("demo", {
+      dedupe_key: "seo:title_missing:/demo", deferred_until: "2026-12-20", defer_reason: "等待完整复核",
+    });
+
+    expect(await main(["todo", "update", "demo", "seo:title_missing:/demo", "--clear-deferral", "--json"], io)).toBe(EXIT.OK);
+    expect(mockTodos.update).toHaveBeenLastCalledWith("demo", {
+      dedupe_key: "seo:title_missing:/demo", deferred_until: null,
+    });
+    expect(await main([
+      "todo", "update", "demo", "seo:title_missing:/demo", "--defer-until", "2026-02-30", "--defer-reason", "无效日期", "--json",
+    ], io)).toBe(EXIT.BAD_ARGS);
+    expect(await main([
+      "todo", "update", "demo", "seo:title_missing:/demo", "--status", "done", "--clear-deferral", "--json",
+    ], io)).toBe(EXIT.BAD_ARGS);
+
     expect(await main(["todo", "history", "demo", "seo:title_missing:/demo", "--json"], io)).toBe(EXIT.OK);
     expect(mockTodos.history).toHaveBeenCalledWith("demo", "seo:title_missing:/demo");
   });
@@ -186,5 +204,6 @@ describe("v0.10.0 CLI commands (agent log, changes, todo)", () => {
     expect(await main(["--help", "--json"], io)).toBe(EXIT.OK);
     const response = JSON.parse(out[0]!) as { data: string };
     expect(response.data).toContain("todo brief <project> --period daily|weekly --json");
+    expect(response.data).toContain("--clear-deferral");
   });
 });

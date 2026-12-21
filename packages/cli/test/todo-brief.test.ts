@@ -7,6 +7,7 @@ function todo(input: {
   status: ProjectTodo["state"]["status"];
   severity?: "high" | "mid" | "low";
   firstSeen?: string;
+  deferredUntil?: string;
   rule?: string;
   subject?: { kind: string; key: string; label?: string };
   detail?: string;
@@ -24,7 +25,10 @@ function todo(input: {
       first_seen_at: timestamp,
       last_seen_at: "2026-12-04T00:00:00.000Z",
     },
-    state: { dedupe_key: input.key, status: input.status, note: null, updated_at: timestamp },
+    state: {
+      dedupe_key: input.key, status: input.status, note: null, updated_at: timestamp,
+      ...(input.deferredUntil ? { deferred_until: input.deferredUntil, defer_reason: "等待复核" } : {}),
+    },
   };
 }
 
@@ -47,7 +51,7 @@ describe("todo brief", () => {
         todo({ key: "sku:review", status: "pending_review", severity: "low" }),
         todo({ key: "sku:done", status: "done", severity: "low" }),
         todo({ key: "sku:ignored", status: "ignored", severity: "low" }),
-        todo({ key: "sku:unknown-rule", status: "open", rule: "custom.missing" }),
+        todo({ key: "sku:unknown-rule", status: "open", rule: "custom.missing", deferredUntil: "2026-12-20" }),
       ], "partial"),
       rules,
       overview: null,
@@ -58,7 +62,7 @@ describe("todo brief", () => {
       by_section: { products: 4, seo: 1, blog: 0, edm: 0, runs: 0, custom: 0, unknown: 1 },
       by_status: { open: 2, in_progress: 1, pending_review: 1, done: 1, ignored: 1 },
     });
-    expect(result.attention.map((item) => item.dedupe_key)).toEqual(["seo:page-a", "sku:one", "sku:unknown-rule"]);
+    expect(result.attention.map((item) => item.dedupe_key)).toEqual(["seo:page-a", "sku:one"]);
     expect(result.pending_review.map((item) => item.dedupe_key)).toEqual(["sku:review"]);
     expect(result.attention[0]?.subject.key).toBe("https://demo.example.test/page-a");
     expect(result.attention[0]?.sources[0]?.path).toBe("skus");
@@ -75,6 +79,7 @@ describe("todo brief", () => {
       todo({ key: "high-open-b", status: "open", severity: "high", firstSeen: "2026-12-01T00:00:00.000Z" }),
       todo({ key: "high-progress", status: "in_progress", severity: "high", firstSeen: "2026-12-03T00:00:00.000Z" }),
       todo({ key: "high-open-a", status: "open", severity: "high", firstSeen: "2026-12-01T00:00:00.000Z" }),
+      todo({ key: "high-deferred", status: "open", severity: "high", firstSeen: "2026-11-29T00:00:00.000Z", deferredUntil: "2026-12-25" }),
       todo({ key: "mid-progress", status: "in_progress", severity: "mid", firstSeen: "2026-11-30T00:00:00.000Z" }),
       todo({ key: "mid-open", status: "open", severity: "mid", firstSeen: "2026-11-30T00:00:00.000Z" }),
       todo({ key: "low-open", status: "open", severity: "low" }),
@@ -86,7 +91,20 @@ describe("todo brief", () => {
       "high-progress", "high-open-a", "high-open-b", "mid-progress", "mid-open",
     ]);
     expect(result.pending_review.map((item) => item.dedupe_key)).toEqual(["review"]);
-    expect(result.counts.total).toBe(7);
+    expect(result.counts.total).toBe(8);
+  });
+
+  it("keeps same-subject rules independent when one is deferred", () => {
+    const subject = { kind: "url", key: "https://demo.example.test/shared-page" };
+    const deferred = todo({ key: "seo:title:shared-page", status: "open", rule: "seo.example", subject, deferredUntil: "2026-12-25" });
+    const active = todo({ key: "seo:description:shared-page", status: "in_progress", rule: "seo.example", subject });
+    active.finding.sources = [{ path: "seoIssues", record_key: "shared-page-description", collected_at: active.finding.last_seen_at }];
+    const result = buildTodoBrief({ period: "weekly", todos: todos([deferred, active]), rules, overview: null });
+    expect(result.counts.total).toBe(2);
+    expect(result.attention.map((item) => item.dedupe_key)).toEqual(["seo:description:shared-page"]);
+    expect(result.attention[0]?.sources).toEqual([
+      { path: "seoIssues", record_key: "shared-page-description", collected_at: active.finding.last_seen_at },
+    ]);
   });
 
   it("includes actual analytics windows and null/zero totals without page data", () => {

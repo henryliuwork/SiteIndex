@@ -157,7 +157,7 @@ async function writeEdmIndexNoClobber(outputPath: string, content: string): Prom
   }
 }
 
-const BOOLEAN_OPTIONS = new Set(["allow-oos", "force", "json", "repair", "parent-only", "include-excluded", "auto-collect", "only-child", "clear-note"]);
+const BOOLEAN_OPTIONS = new Set(["allow-oos", "force", "json", "repair", "parent-only", "include-excluded", "auto-collect", "only-child", "clear-note", "clear-deferral"]);
 const QUERY_CONTROL_OPTIONS = new Set(["page", "size", "search", "sort", "order"]);
 
 function parseArgs(argv: readonly string[]): ParsedArgs {
@@ -196,6 +196,12 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
 function option(options: ParsedArgs["options"], name: string): string | undefined {
   const value = options.get(name)?.[0];
   return typeof value === "string" ? value : undefined;
+}
+
+function validCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 function optionEnabled(options: ParsedArgs["options"], name: string): boolean {
@@ -380,6 +386,7 @@ function outputHelp(): string {
     + "\ninit <dir> --url <url> (--feed <url> | --auto-collect) [--category-rule <pattern>]"
     + "\nedm set-image <p> --sku <sku> --url <http(s) 图片地址> [--only-child]"
     + "\ntodo brief <project> --period daily|weekly --json"
+    + "\ntodo update <project> <dedupe_key> [--status <状态>] [--note <文字>|--clear-note] [--defer-until YYYY-MM-DD --defer-reason <原因>|--clear-deferral]"
     + "\n运行 design / index-check 时使用 --browser <Chrome/Edge 可执行文件路径>。";
 }
 
@@ -938,7 +945,7 @@ async function execute(runtime: Runtime, parsed: ParsedArgs): Promise<Outcome> {
   }
 
   if (command === "todo") {
-    const operation = requiredArg(rest, 0, "todo list <p> [--status <状态>] | brief <p> --period daily|weekly --json | update <p> <dedupe_key> [--status <状态>] [--note <文字>|--clear-note] | history <p> <dedupe_key>");
+    const operation = requiredArg(rest, 0, "todo list <p> [--status <状态>] | brief <p> --period daily|weekly --json | update <p> <dedupe_key> [--status <状态>] [--note <文字>|--clear-note] [--defer-until YYYY-MM-DD --defer-reason <原因>|--clear-deferral] | history <p> <dedupe_key>");
     const VALID_TODO_STATUSES = new Set(["open", "in_progress", "done", "ignored", "pending_review"]);
     if (operation === "brief") {
       const id = projectId(requiredArg(rest, 1, "todo brief <p> --period daily|weekly --json"));
@@ -967,31 +974,54 @@ async function execute(runtime: Runtime, parsed: ParsedArgs): Promise<Outcome> {
       return success({ ...result, items }, `共 ${items.length} 条待办。`);
     }
     if (operation === "update") {
-      const id = projectId(requiredArg(rest, 1, "todo update <p> <dedupe_key> [--status <状态>] [--note <文字>|--clear-note]"));
-      const dedupeKey = requiredArg(rest, 2, "todo update <p> <dedupe_key> [--status <状态>] [--note <文字>|--clear-note]");
+      const id = projectId(requiredArg(rest, 1, "todo update <p> <dedupe_key> [--status <状态>] [--note <文字>|--clear-note] [--defer-until YYYY-MM-DD --defer-reason <原因>|--clear-deferral]"));
+      const dedupeKey = requiredArg(rest, 2, "todo update <p> <dedupe_key> [--status <状态>] [--note <文字>|--clear-note] [--defer-until YYYY-MM-DD --defer-reason <原因>|--clear-deferral]");
       const status = option(parsed.options, "status")?.trim();
       const note = option(parsed.options, "note");
       const clearNote = booleanOption(parsed.options, "clear-note");
+      const deferUntilValues = parsed.options.get("defer-until") ?? [];
+      const deferReasonValues = parsed.options.get("defer-reason") ?? [];
+      if (deferUntilValues.length > 1 || deferReasonValues.length > 1) {
+        throw new CliError("BAD_ARGS", "--defer-until 与 --defer-reason 各只能指定一次。");
+      }
+      const deferUntil = option(parsed.options, "defer-until");
+      const deferReason = option(parsed.options, "defer-reason")?.trim();
+      const setDeferral = deferUntil !== undefined && deferReason !== undefined;
+      const clearDeferral = booleanOption(parsed.options, "clear-deferral");
       if (note !== undefined && clearNote) {
         throw new CliError("BAD_ARGS", "--note 与 --clear-note 不能同时使用。");
       }
       if (status !== undefined && !VALID_TODO_STATUSES.has(status)) {
         throw new CliError("BAD_ARGS", "不支持的待办状态: " + status);
       }
-      if (status === undefined && note === undefined && !clearNote) {
-        throw new CliError("BAD_ARGS", "todo update 至少需要提供 --status、--note 或 --clear-note。");
+      if (clearDeferral && (deferUntil !== undefined || deferReason !== undefined)) {
+        throw new CliError("BAD_ARGS", "--clear-deferral 不能与 --defer-until 或 --defer-reason 同时使用。");
+      }
+      if ((deferUntil === undefined) !== (deferReason === undefined)) {
+        throw new CliError("BAD_ARGS", "设置暂缓时必须同时提供 --defer-until 与 --defer-reason。");
+      }
+      if (deferUntil !== undefined && (!validCalendarDate(deferUntil) || !deferReason)) {
+        throw new CliError("BAD_ARGS", "--defer-until 必须是有效的 YYYY-MM-DD，--defer-reason 不能为空。");
+      }
+      const hasManualUpdate = status !== undefined || note !== undefined || clearNote;
+      if ((clearDeferral || deferUntil !== undefined) && hasManualUpdate) {
+        throw new CliError("BAD_ARGS", "暂缓操作请单独执行；不能与状态或备注更新合并。");
+      }
+      if (status === undefined && note === undefined && !clearNote && !clearDeferral && deferUntil === undefined) {
+        throw new CliError("BAD_ARGS", "todo update 至少需要提供状态、备注或一个暂缓操作。");
       }
       const nextNote: string | null | undefined = clearNote ? null : note;
-      const payload = status !== undefined
-        ? {
-            dedupe_key: dedupeKey,
-            status: status as "open" | "in_progress" | "done" | "ignored" | "pending_review",
-            ...(nextNote !== undefined ? { note: nextNote } : {}),
-          }
-        : {
-            dedupe_key: dedupeKey,
-            note: nextNote ?? null,
-          };
+      const payload = setDeferral
+        ? { dedupe_key: dedupeKey, deferred_until: deferUntil, defer_reason: deferReason }
+        : clearDeferral
+          ? { dedupe_key: dedupeKey, deferred_until: null }
+          : status !== undefined
+            ? {
+                dedupe_key: dedupeKey,
+                status: status as "open" | "in_progress" | "done" | "ignored" | "pending_review",
+                ...(nextNote !== undefined ? { note: nextNote } : {}),
+              }
+            : { dedupe_key: dedupeKey, note: nextNote ?? null };
       const updated = await runtime.service.todos.update(id, payload);
       return success(updated, `待办已更新：${updated.dedupe_key}（${updated.status}）。`);
     }

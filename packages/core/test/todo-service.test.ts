@@ -112,6 +112,19 @@ describe("Core project todos", () => {
     expect((await api.todos.history("demo", seo!.finding.dedupe_key)).map((event) => event.action))
       .toEqual(["status_changed", "note_changed"]);
 
+    await api.todos.update("demo", {
+      dedupe_key: seo!.finding.dedupe_key, deferred_until: "2099-01-01", defer_reason: "等待复核",
+    });
+    const deferred = await api.todos.list("demo");
+    expect(deferred.items.find((item) => item.finding.dedupe_key === seo!.finding.dedupe_key)?.state)
+      .toMatchObject({ status: "in_progress", note: "合成备注", deferred_until: "2099-01-01", defer_reason: "等待复核" });
+    await api.todos.update("demo", { dedupe_key: seo!.finding.dedupe_key, deferred_until: null });
+    const canceled = (await api.todos.list("demo")).items.find((item) => item.finding.dedupe_key === seo!.finding.dedupe_key)?.state;
+    expect(canceled).toMatchObject({ status: "in_progress", note: "合成备注" });
+    expect(canceled).not.toHaveProperty("deferred_until");
+    expect((await api.todos.history("demo", seo!.finding.dedupe_key)).map((event) => event.action))
+      .toEqual(["status_changed", "note_changed", "defer_changed", "defer_changed"]);
+
     const latestPath = path.join(projectPath, pathsFor("legacy").inventoryLatest);
     const latestBytes = await readFile(latestPath);
     await rm(latestPath);
