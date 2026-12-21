@@ -9,6 +9,7 @@ import {
   DrawerList,
   DrawerSection,
   DrawerState,
+  Input,
   Notice,
   Select,
   formatDateTime,
@@ -72,6 +73,13 @@ export interface TodoDetailDrawerProps {
   isUpdating: boolean;
   onSaveStatus: () => void;
   onSaveNote: () => void;
+  draftDeferredUntil?: string;
+  onDraftDeferredUntilChange?: (value: string) => void;
+  draftDeferReason?: string;
+  onDraftDeferReasonChange?: (value: string) => void;
+  onSaveDeferral?: () => void;
+  onCancelDeferral?: () => void;
+  enableDeferral?: boolean;
   statusOptions?: readonly { value: TodoManualStatus; label: string }[];
   statusSelectAriaLabel?: string;
   noteTextareaAriaLabel?: string;
@@ -85,7 +93,7 @@ export interface TodoDetailDrawerProps {
     renderLabel: (entry: TodoManualHistoryEntry) => string;
     renderIcon?: (entry: TodoManualHistoryEntry) => ReactNode;
   };
-  onCopyInstruction?: (todo: ProjectTodo, mode: "execute" | "review") => void;
+  onCopyInstruction?: (todo: ProjectTodo, mode: "execute" | "review" | "deferred") => void;
 }
 
 export function TodoDetailDrawer({
@@ -102,6 +110,13 @@ export function TodoDetailDrawer({
   isUpdating,
   onSaveStatus,
   onSaveNote,
+  draftDeferredUntil = "",
+  onDraftDeferredUntilChange = () => undefined,
+  draftDeferReason = "",
+  onDraftDeferReasonChange = () => undefined,
+  onSaveDeferral = () => undefined,
+  onCancelDeferral = () => undefined,
+  enableDeferral = false,
   statusOptions,
   statusSelectAriaLabel = "更新待办状态",
   noteTextareaAriaLabel = "编辑待办备注",
@@ -130,10 +145,12 @@ export function TodoDetailDrawer({
       {!todo && <DrawerState empty emptyTitle="待办已不在最新结果中" />}
       {todo && (
           <div className="si-todo-detail">
-            <DrawerSection title="状态与备注" actions={onCopyInstruction && todo.state.status === "pending_review"
-              ? <Button size="small" onClick={() => onCopyInstruction(todo, "review")}>复制复核指令</Button>
+            <DrawerSection title="状态与备注" actions={onCopyInstruction && todo.state.deferred_until
+              ? <Button size="small" disabled={dirty || isUpdating} onClick={() => onCopyInstruction(todo, "deferred")}>复制暂缓说明</Button>
+              : onCopyInstruction && todo.state.status === "pending_review"
+              ? <Button size="small" disabled={dirty || isUpdating} onClick={() => onCopyInstruction(todo, "review")}>复制复核指令</Button>
               : onCopyInstruction && (todo.state.status === "open" || todo.state.status === "in_progress")
-                ? <Button size="small" onClick={() => onCopyInstruction(todo, "execute")}>复制执行指令</Button>
+                ? <Button size="small" disabled={dirty || isUpdating} onClick={() => onCopyInstruction(todo, "execute")}>复制执行指令</Button>
                 : undefined}>
             <DrawerKeyValueList
               items={[
@@ -198,6 +215,55 @@ export function TodoDetailDrawer({
               </Notice>
             )}
           </DrawerSection>
+
+          {enableDeferral && hasUpdateApi && todo.state.deferred_until ? (
+            <DrawerSection title="暂缓决定">
+              <DrawerKeyValueList items={[
+                { label: "暂缓至", value: todo.state.deferred_until },
+                { label: "原因", value: todo.state.defer_reason || <span className="si-muted">未提供</span> },
+              ]} />
+              <Notice tone="info" title="暂缓期间不派发">证据不足或扫描不完整时保留此决定；满足到期复核条件后由 Core 转为待复核。</Notice>
+              <div className="si-todo-edit-actions">
+                <Button size="small" disabled={isUpdating} onClick={onCancelDeferral}>{isUpdating ? "正在保存…" : "取消暂缓"}</Button>
+              </div>
+            </DrawerSection>
+          ) : enableDeferral && hasUpdateApi && !todo.state.deferred_until && (todo.state.status === "open" || todo.state.status === "in_progress") ? (
+            <DrawerSection title="暂缓决定">
+              <div className="si-todo-edit-field">
+                <label htmlFor="si-todo-deferred-until">暂缓至</label>
+                <Input
+                  id="si-todo-deferred-until"
+                  type="date"
+                  value={draftDeferredUntil}
+                  disabled={isUpdating}
+                  onChange={(event) => onDraftDeferredUntilChange(event.target.value)}
+                />
+              </div>
+              <div className="si-todo-edit-field">
+                <label htmlFor="si-todo-defer-reason">原因</label>
+                <textarea
+                  id="si-todo-defer-reason"
+                  aria-label="暂缓原因"
+                  className="si-todo-note-input"
+                  rows={2}
+                  value={draftDeferReason}
+                  disabled={isUpdating}
+                  onChange={(event) => onDraftDeferReasonChange(event.target.value)}
+                  placeholder="说明暂缓原因"
+                />
+              </div>
+              <div className="si-todo-edit-actions">
+                <Button
+                  size="small"
+                  variant="primary"
+                  disabled={isUpdating || !draftDeferredUntil || !draftDeferReason.trim()}
+                  onClick={onSaveDeferral}
+                >
+                  {isUpdating ? "正在保存…" : "保存暂缓"}
+                </Button>
+              </div>
+            </DrawerSection>
+          ) : null}
 
           {showSources && todo.finding.sources.length > 0 && (
             <DrawerSection title="规则依据" meta={`${todo.finding.sources.length} 条`}>

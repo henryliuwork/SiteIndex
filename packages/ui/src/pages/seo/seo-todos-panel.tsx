@@ -8,7 +8,7 @@ import { ApiErrorNotice, Button, Chip, DataTable, EmptyState, FilterBar, Notice,
 import { sortRows } from "../../components/utils";
 import { TodoDetailDrawer } from "../project-todos/todo-detail-drawer";
 
-type SeoTodoFilters = { status?: "active" | TodoManualStatus };
+type SeoTodoFilters = { status?: "active" | "deferred" | TodoManualStatus };
 const statusLabels: Record<TodoManualStatus, string> = { open: "待处理", in_progress: "处理中", pending_review: "待复核", done: "已完成", ignored: "已忽略" };
 const statusTones: Record<TodoManualStatus, "warn" | "info" | "ok" | "neutral"> = { open: "warn", in_progress: "info", pending_review: "info", done: "ok", ignored: "neutral" };
 const severityLabels: Record<Severity, string> = { high: "高", mid: "中", low: "低" };
@@ -44,8 +44,10 @@ export function SeoTodosPanel({ id }: { id: string }) {
     const statusFilter = query.filters?.status ?? "active";
     return seoItems.filter((item) => {
       const statusOk = statusFilter === "active"
-        ? item.state.status === "open" || item.state.status === "in_progress" || item.state.status === "pending_review"
-        : item.state.status === statusFilter;
+        ? !item.state.deferred_until && (item.state.status === "open" || item.state.status === "in_progress" || item.state.status === "pending_review")
+        : statusFilter === "deferred"
+          ? Boolean(item.state.deferred_until)
+          : !item.state.deferred_until && item.state.status === statusFilter;
       if (!statusOk) return false;
       if (!search) return true;
       return [item.finding.title, item.finding.detail ?? "", seoRuleName(item.finding.rule_id), item.state.note ?? ""].join(" ").toLowerCase().includes(search);
@@ -105,7 +107,10 @@ export function SeoTodosPanel({ id }: { id: string }) {
       id: "status",
       header: "状态",
       accessorFn: (item) => item.state.status,
-      cell: ({ row }) => <Chip tone={statusTones[row.original.state.status]}>{statusLabels[row.original.state.status]}</Chip>,
+      cell: ({ row }) => <div className="si-seo-todo-status">
+        <Chip tone={statusTones[row.original.state.status]}>{statusLabels[row.original.state.status]}</Chip>
+        {row.original.state.deferred_until && <span>暂缓至 {row.original.state.deferred_until}</span>}
+      </div>,
       meta: { width: 110, grow: 0, minWidth: 100 },
     },
     {
@@ -155,6 +160,7 @@ export function SeoTodosPanel({ id }: { id: string }) {
               value={query.filters?.status ?? "active"}
               options={[
                 { value: "active", label: "未完成" },
+                { value: "deferred", label: "暂缓中" },
                 { value: "open", label: "待处理" },
                 { value: "pending_review", label: "待复核" },
                 { value: "done", label: "已完成" },

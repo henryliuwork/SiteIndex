@@ -53,7 +53,7 @@ describe("项目待办 Agent 指令", () => {
   });
 
   it("单条复核携带原对象、稳定键、保存状态和来源时间，不带备注", () => {
-    const instruction = buildTodoItemInstruction(project, todo);
+    const instruction = buildTodoItemInstruction(project, todo, "review");
     expect(instruction).toContain(todo.finding.dedupe_key);
     expect(instruction).toContain(todo.finding.subject.key);
     expect(instruction).toContain("已保存状态：pending_review（待复核）");
@@ -61,5 +61,34 @@ describe("项目待办 Agent 指令", () => {
     expect(instruction).toContain("2026-12-10T08:00:00.000Z");
     expect(instruction).toContain("缺少更新后证据");
     expect(instruction).not.toContain(todo.state.note ?? "");
+  });
+
+  it("暂缓指令只传达已保存决定，不派发；到期复核指令保留 Core 的证据", () => {
+    const deferredTodo: ProjectTodo = {
+      ...todo,
+      state: { ...todo.state, status: "in_progress", deferred_until: "2026-12-30", defer_reason: "等待合成数据刷新后再复核" },
+    };
+    const deferred = buildTodoItemInstruction(project, deferredTodo, "deferred");
+    expect(deferred).toContain("暂缓至 2026-12-30");
+    expect(deferred).toContain("等待合成数据刷新后再复核");
+    expect(deferred).toContain("目前不派发、不执行");
+    expect(deferred).not.toContain("这条备注不应进入复制文本");
+
+    const review = buildTodoItemInstruction(project, todo, "review", [{
+      event_id: "demo-defer-reviewed",
+      dedupe_key: todo.finding.dedupe_key,
+      action: "defer_reviewed",
+      from_status: "in_progress",
+      to_status: "pending_review",
+      deferred_until: "2026-12-20",
+      defer_reason: "等待来源刷新",
+      evidence: {
+        observed_at: "2026-12-21T08:00:00.000Z",
+        sources: [{ path: "seoPages", record_key: todo.finding.subject.key, collected_at: "2026-12-21T07:50:00.000Z" }],
+      },
+      changed_at: "2026-12-21T08:00:00.000Z",
+    }]);
+    expect(review).toContain("完整扫描中基于以下到期来源证据转入待复核");
+    expect(review).toContain("2026-12-21T07:50:00.000Z");
   });
 });
