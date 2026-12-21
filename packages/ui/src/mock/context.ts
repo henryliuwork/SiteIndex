@@ -315,6 +315,7 @@ export const mockSkillTargets: Record<string, SkillTargetStatus[]> = Object.from
   { target_id: "agents-dir", name: "Agents 通用目录", dir: `~/.agents/skills/${skill.name}`, status: "latest" },
 ] : [
   { target_id: "project:demo", name: "项目 Demo Store", dir: `D:/SiteIndex/projects/demo/_agent/skills/${skill.name}`, status: skill.has_update ? "outdated" : "latest" },
+  { target_id: "project:demo2", name: "项目 Demo 2", dir: `C:/synthetic/siteindex/demo2/.siteindex-skills/${skill.name}`, status: skill.name === "blog-writer" ? "latest" : skill.has_update ? "outdated" : "latest" },
   { target_id: "claude-code", name: "Claude Code", dir: `~/.claude/skills/${skill.name}`, status: "latest" },
   { target_id: "codex", name: "Codex", dir: skill.name === "stock-report" ? "~/.codex/skills/stock-report" : null, status: skill.name === "stock-report" ? "latest" : "not_installed", ...(skill.name === "stock-report" ? { local_newer: true } : {}) },
   { target_id: "agents-dir", name: "Agents 通用目录", dir: `~/.agents/skills/${skill.name}`, status: "not_installed" },

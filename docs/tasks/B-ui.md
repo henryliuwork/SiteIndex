@@ -227,3 +227,6 @@
 ## v0.9.0 · 搜索与排序
 - [x] B-1 共享层：`SearchInput` 满足 S1–S3（250ms 防抖、输入法组合保护、Enter/清空立即提交、原始草稿保留），并覆盖受控刷新时保持挂载的共享行为测试 — 本 PR
 - [ ] S-4 页面集成移交：已有 `it.fails` 证据位于 `content/ContentPage.test.tsx`、`EdmPage.test.tsx`、`SeoPage.test.tsx`。Content、EDM、SEO 主列表在查询键变化时以 `isLoading` 替换 `DataTable`；`seo/page-table.tsx` 虽用 `keepPreviousData`，但 `DataTable key={selectionReset}` 仍会重挂载含搜索框的表格。`ProductsPage` 已用 `placeholderData`；`ProjectTodosPage` 搜索为本地筛选且表格保持挂载（当前 `WORKSTREAMS.md` 未明确列出该页归属）。页面代码与证据测试未改，交页面负责人完成 `keepPreviousData` 集成及逐页 0/300/1000ms 测试。
+
+## v1.0.0 · 项目 Skill 状态与目录更新预览
+- [x] P0-3（B UI）：目录更新预览按当前项目 ID 显示内置 Skill 版本与目标状态；状态缺失/读取失败独立提示，不阻断目录差异预览。保留仅补缺与冲突原样保留，不展示不可核实的本地版本号 — Part of #1083

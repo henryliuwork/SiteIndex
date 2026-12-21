@@ -62,6 +62,43 @@ describe("WorkspaceUpdateDialog", () => {
     expect(within(dialog).getByText("冲突或原样保留 · 1")).toBeTruthy();
   });
 
+  it("shows only the current project target status and the bundled Skill version", async () => {
+    const mockApi = createMockApi();
+    const getTargets = mockApi.skills.targets.bind(mockApi.skills);
+    vi.spyOn(mockApi.skills, "targets").mockImplementation(async (name) => {
+      if (name === "project-readme") {
+        return [{ target_id: "project:demo", name: "other project", dir: "C:/synthetic/other/.siteindex-skills/project-readme", status: "latest" }];
+      }
+      const targets = await getTargets(name);
+      return targets.map((target) => name === "stock-report" && target.target_id === "project:demo2"
+        ? { ...target, local_newer: true }
+        : target);
+    });
+    renderDialog(mockApi, "demo2");
+    const dialog = await screen.findByRole("dialog", { name: "更新项目工作区" });
+    const blogWriter = await within(dialog).findByText("blog-writer");
+    const blogWriterRow = blogWriter.closest("li");
+    expect(blogWriterRow?.textContent).toContain("内置版本 1.1.0");
+    expect(blogWriterRow?.textContent).toContain("最新");
+    expect(blogWriterRow?.textContent).not.toContain("旧版");
+    const stockReport = within(dialog).getByText("stock-report").closest("li");
+    expect(stockReport?.textContent).toContain("本地版本较新（不覆盖）");
+    const projectReadme = within(dialog).getByText("project-readme").closest("li");
+    expect(projectReadme?.textContent).toContain("未返回本项目状态");
+    expect(projectReadme?.textContent).not.toContain("未安装");
+    expect(await within(dialog).findByText("可补充的缺失内容 · 2")).toBeTruthy();
+  });
+
+  it("does not turn a missing Skill status response into zero or block directory checks", async () => {
+    const mockApi = createMockApi();
+    vi.spyOn(mockApi.skills, "list").mockRejectedValue({ code: "IPC_UNAVAILABLE", message: "Skill 清单暂不可用。" });
+    renderDialog(mockApi, "demo2");
+    const dialog = await screen.findByRole("dialog", { name: "更新项目工作区" });
+    expect(await within(dialog).findByText("Skill 清单暂不可用。", { exact: true })).toBeTruthy();
+    expect(await within(dialog).findByText("可补充的缺失内容 · 2")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "仅补充缺失项（2）" })).toBeTruthy();
+  });
+
   it("shows the API message on failure and lets the user retry", async () => {
     const mockApi = createMockApi();
     const update = spyOnUpdateDirectory(mockApi);
@@ -94,6 +131,7 @@ describe("WorkspaceUpdateDialog", () => {
     delete mockApi.workspace?.updateDirectory;
     renderDialog(mockApi);
     expect(await screen.findByText("项目工作区更新暂不可用")).toBeTruthy();
+    expect(await screen.findByText("当前桌面端未提供项目目录更新功能。Skill 状态仍可查看，但目录不会被修改。")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /补充缺失项/ })).toBeNull();
   });
 });

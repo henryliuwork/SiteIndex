@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
-import type { WorkspaceImportCheckResult } from "@siteindex/shared";
+import type { SkillInfo, SkillTargetStatus, WorkspaceImportCheckResult } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
 import { invalidateProjectSummary } from "../project-queries";
 import { Button } from "./primitives";
@@ -32,6 +32,40 @@ function agentInstruction(paths: string[]): string {
   ].join("\n");
 }
 
+interface ProjectSkillPreview {
+  skill: SkillInfo;
+  target?: SkillTargetStatus;
+  error?: string;
+}
+
+function projectSkillStatusLabel(preview: ProjectSkillPreview): string {
+  if (preview.error) return `状态读取失败：${preview.error}`;
+  if (preview.skill.retired) return "已退役 · 保留副本";
+  if (!preview.target) return "未返回本项目状态";
+  if (preview.target.local_newer) return "本地版本较新（不覆盖）";
+  switch (preview.target.status) {
+    case "latest": return "最新";
+    case "outdated": return "旧版";
+    case "not_installed": return "未安装";
+    case "unknown_path": return "路径未知";
+  }
+}
+
+async function readProjectSkillPreview(projectId: string): Promise<ProjectSkillPreview[]> {
+  if (typeof api.skills?.list !== "function" || typeof api.skills?.targets !== "function") {
+    throw new Error("当前桌面端未提供 Skill 状态查询接口。");
+  }
+  const skills = await api.skills.list();
+  return Promise.all(skills.map(async (skill) => {
+    try {
+      const targets = await api.skills.targets(skill.name);
+      return { skill, target: targets.find(({ target_id }) => target_id === `project:${projectId}`) };
+    } catch (cause) {
+      return { skill, error: apiErrorMessage(cause, "无法读取此 Skill 的项目状态。") };
+    }
+  }));
+}
+
 export function WorkspaceUpdateDialog({
   projectId, open, onOpenChange,
 }: {
@@ -42,6 +76,11 @@ export function WorkspaceUpdateDialog({
   const queryClient = useQueryClient();
   const toast = useToast();
   const updateDirectory = api.workspace?.updateDirectory;
+  const skillStatusQuery = useQuery({
+    queryKey: ["workspace-update-skill-status", projectId],
+    queryFn: () => readProjectSkillPreview(projectId),
+    enabled: open && Boolean(projectId),
+  });
   const [result, setResult] = useState<WorkspaceImportCheckResult | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -60,6 +99,7 @@ export function WorkspaceUpdateDialog({
         await Promise.all([
           invalidateProjectSummary(queryClient, projectId),
           queryClient.invalidateQueries({ queryKey: ["skills"] }),
+          queryClient.invalidateQueries({ queryKey: ["workspace-update-skill-status", projectId] }),
         ]);
       }
       if (notify) {
@@ -117,9 +157,24 @@ export function WorkspaceUpdateDialog({
           先查看差异，再确认是否补充缺失内容。更新只新增缺失文件，不会覆盖、移动或修改已有文件；冲突项会原样保留。
         </Dialog.Description>
         <div className="si-workspace-update-content">
-          {unavailable && <Notice tone="info" title="项目工作区更新暂不可用">当前桌面端尚未接入该接口。</Notice>}
+          {unavailable && <Notice tone="info" title="项目工作区更新暂不可用">当前桌面端未提供项目目录更新功能。Skill 状态仍可查看，但目录不会被修改。</Notice>}
           {busy && <p className="si-workspace-update-loading" role="status" aria-live="polite">正在检查项目工作区…</p>}
           {error && <Notice tone="error" title="更新检查失败">{error}</Notice>}
+          <section className="si-workspace-update-group si-workspace-update-skill-status" aria-label="项目 Skill 版本与状态">
+            <h3>项目 Skill 版本与状态</h3>
+            {skillStatusQuery.isLoading && <p className="si-workspace-update-hint" role="status">正在读取 Skill 状态…</p>}
+            {skillStatusQuery.isError && <Notice tone="warn" title="Skill 状态读取失败" action={<Button type="button" onClick={() => void skillStatusQuery.refetch()}>重试</Button>}>
+              {apiErrorMessage(skillStatusQuery.error, "当前运行环境未提供 Skill 状态。目录差异仍可单独检查。")}
+            </Notice>}
+            {skillStatusQuery.data?.length === 0 && <p className="si-workspace-update-hint">接口返回了空的 Skill 清单。</p>}
+            {skillStatusQuery.data && skillStatusQuery.data.length > 0 && <ul className="si-workspace-update-skill-list">
+              {skillStatusQuery.data.map((preview) => <li className="si-workspace-update-skill-row" key={preview.skill.name}>
+                <span className="si-workspace-update-skill-identity"><code>{preview.skill.name}</code><small>内置版本 {preview.skill.version}</small></span>
+                <span className={preview.error ? "si-workspace-update-skill-state is-error" : "si-workspace-update-skill-state"}>{projectSkillStatusLabel(preview)}</span>
+              </li>)}
+            </ul>}
+            {skillStatusQuery.data?.some(({ error: statusError }) => Boolean(statusError)) && <Button type="button" size="small" disabled={skillStatusQuery.isFetching} onClick={() => void skillStatusQuery.refetch()}>重新检查 Skill 状态</Button>}
+          </section>
           {result && additions.length > 0 && <section className="si-workspace-update-group" aria-label="可补充的缺失内容">
             <h3>可补充的缺失内容 · {additions.length}</h3>
             <ul>{additions.map((issue) => <li key={issue.path + ":" + issue.code}>
