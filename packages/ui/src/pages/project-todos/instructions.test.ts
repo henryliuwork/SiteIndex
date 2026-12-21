@@ -38,6 +38,8 @@ describe("项目待办 Agent 指令", () => {
     expect(instruction).toContain("不把简报生成时刻当作数据采集时间");
     expect(instruction).toContain("范围匹配的 ERP 快照");
     expect(instruction).toContain("旧项目没有该文件时，按项目 README 与现有 index/ 布局读取");
+    expect(instruction).toContain("核对当前项目的 todo list 与相关 history");
+    expect(instruction).toContain("某一项暂缓不阻挡同页其他问题");
   });
 
   it("每周最多 5 项，按稳定键去重且待复核单列", () => {
@@ -50,6 +52,8 @@ describe("项目待办 Agent 指令", () => {
     expect(instruction).toContain("done / ignored 只计数，不重新派发");
     expect(instruction).toContain("先按 dedupe_key 去重，再按命令的稳定顺序截取 5 项");
     expect(instruction).toContain("旧项目没有该文件时，按项目 README 与现有 index/ 布局读取");
+    expect(instruction).toContain("同一页面可合并多项可执行问题为一条建议");
+    expect(instruction).toContain("某一项暂缓不阻挡同页其他问题");
   });
 
   it("单条复核携带原对象、稳定键、保存状态和来源时间，不带备注", () => {

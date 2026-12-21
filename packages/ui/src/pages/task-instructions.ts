@@ -25,7 +25,7 @@ export function buildContentOpportunityInstruction(context: ProjectTaskContext):
     "# 本周 SEO 与内容机会任务",
     projectTaskIdentity(context),
     "读取当前项目已配置的 .siteindex-skills/siteindex-data 与 blog-writer；旧 Skill 路径只按 siteindex-data 规则只读兼容。根据 _site-index/workspace.json 解析 DATA_ROOT 与工作区路径，不猜测目录。",
-    "结合本项目有记录的 SEO 问题/页面/内链、博客索引、关键词、相关库存，以及可用 GA4 / Search Console 快照，优先列出 3–5 项有直接证据的机会；不足 3 项时少列，不凑数。每项写明原文 URL、更新理由、关键词、已知内链、来源与采集时间。",
+    "开始前先核对当前项目的 todo list 与对应 history；按 dedupe_key 和原文 URL 将 SEO 机会关联到已保存待办决定。暂缓项不派发；待复核项单独列出；证据不足或扫描不完整时保留原状态，不推断已解决。同一页面可以把多项可执行问题合并成一条建议，但必须分别保留每个 dedupe_key、已保存状态与来源证据；某一项暂缓不得阻止同页其他问题继续处理。结合本项目有记录的 SEO 问题/页面/内链、博客索引、关键词、相关库存，以及可用 GA4 / Search Console 快照，优先列出 3–5 项有直接证据的机会；不足 3 项时少列，不凑数。每项写明原文 URL、更新理由、关键词、已知内链、来源与采集时间。",
     "只用当前项目数据。分析快照核对 source 与 site_url，保留各自原始 from、to、updated_at；不扩大窗口，不把缺失或过期指标写成 0。",
     "本次用户或项目 README 指定的待审位置优先；否则，机会清单按 siteindex-data 与 workspace.paths.outputs 映射放置。选定已有文章后，更新稿按 blog-writer 与 workspace.paths.seo.blog 映射生成一份本地审阅稿，含改前/改后、SEO 标题与描述、内链建议和人工步骤；保留原文 URL，不覆盖原文或既有文件，不发布。",
   ].join("\n\n");

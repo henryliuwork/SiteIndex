@@ -24,6 +24,10 @@ describe("项目任务指令", () => {
     expect(instruction).toContain("DATA_ROOT");
     expect(instruction).toContain("优先列出 3–5 项");
     expect(instruction).toContain("from、to、updated_at");
+    expect(instruction).toContain("先核对当前项目的 todo list 与对应 history");
+    expect(instruction).toContain("按 dedupe_key 和原文 URL 将 SEO 机会关联到已保存待办决定");
+    expect(instruction).toContain("某一项暂缓不得阻止同页其他问题继续处理");
+    expect(instruction).toContain("分别保留每个 dedupe_key、已保存状态与来源证据");
     expect(instruction).toContain("不覆盖原文或既有文件，不发布");
     expect(instruction).toContain("本次用户或项目 README 指定的待审位置优先");
   });
