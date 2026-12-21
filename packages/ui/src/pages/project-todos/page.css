@@ -45,6 +45,13 @@
   min-width: 0;
 }
 
+.si-todo-status-cell {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
 .si-todo-finding-cell strong,
 .si-todo-rule-cell strong {
   color: var(--color-ink);

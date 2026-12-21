@@ -137,6 +137,33 @@ export function createTodosMock(): NonNullable<SiteIndexApi["todos"]> {
       if (input.note !== undefined && input.note !== current.state.note) {
         events.push({ event_id: `demo-event-${++eventNumber}`, dedupe_key: input.dedupe_key, action: "note_changed", note: input.note, changed_at: nextState.updated_at });
       }
+      if (input.deferred_until !== undefined) {
+        const previousDate = current.state.deferred_until ?? null;
+        const previousReason = current.state.defer_reason ?? null;
+        const nextDate = input.deferred_until;
+        const nextReason: string | null = nextDate === null ? null : input.defer_reason ?? null;
+        if (previousDate !== nextDate || previousReason !== nextReason) {
+          if (nextDate === null) {
+            delete nextState.deferred_until;
+            delete nextState.defer_reason;
+          } else {
+            nextState.deferred_until = nextDate;
+            nextState.defer_reason = input.defer_reason;
+          }
+          events.push({
+            event_id: `demo-event-${++eventNumber}`,
+            dedupe_key: input.dedupe_key,
+            action: "defer_changed",
+            from_status: current.state.status,
+            to_status: current.state.status,
+            from_deferred_until: previousDate,
+            to_deferred_until: nextDate,
+            from_defer_reason: previousReason,
+            to_defer_reason: nextReason,
+            changed_at: nextState.updated_at,
+          });
+        }
+      }
       state = { ...state, items: state.items.map((item, itemIndex) => itemIndex === index ? { ...item, state: nextState } : item) };
       history[input.dedupe_key] = [...(history[input.dedupe_key] ?? []), ...events];
       return clone(nextState);

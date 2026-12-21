@@ -33,3 +33,26 @@ it("SEO 待办先排序后分页，第 51 项可排入第一页", async () => {
   fireEvent.click(within(table).getByRole("button", { name: "SEO 待办" }));
   await waitFor(() => expect(table.querySelector("tbody tr[data-row-id] strong")?.textContent).toBe("Zulu 待办 49"));
 });
+
+it("SEO 未完成筛选排除暂缓项，并可单独查看其保存日期", async () => {
+  const api = createMockApi();
+  const source = await api.todos!.list("demo");
+  const sample = source.items.find((item) => item.finding.rule_id.startsWith("seo."))!;
+  api.todos!.list = vi.fn(async () => ({
+    ...source,
+    scan: { status: "complete" as const, evaluated_at: source.scan.evaluated_at },
+    items: [
+      { ...sample, finding: { ...sample.finding, dedupe_key: "seo:active", title: "可处理问题" }, state: { ...sample.state, status: "open" as const, deferred_until: undefined, defer_reason: undefined } },
+      { ...sample, finding: { ...sample.finding, dedupe_key: "seo:deferred", title: "暂缓问题" }, state: { ...sample.state, status: "open" as const, deferred_until: "2030-01-15" as const, defer_reason: "等待资料" } },
+    ],
+  }));
+  setTestApiOverrides({ api, apiErrorMessage: (_error, fallback) => fallback });
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider><MemoryRouter><SeoTodosPanel id="demo" /></MemoryRouter></ToastProvider></QueryClientProvider>);
+  const table = await screen.findByRole("table");
+  expect(within(table).getByText("可处理问题")).toBeTruthy();
+  expect(within(table).queryByText("暂缓问题")).toBeNull();
+  fireEvent.click(screen.getByRole("combobox", { name: "SEO 待办状态筛选" }));
+  fireEvent.click(await screen.findByRole("option", { name: "暂缓中" }));
+  expect(await within(table).findByText("暂缓问题")).toBeTruthy();
+  expect(within(table).getByText("暂缓至 2030-01-15")).toBeTruthy();
+});

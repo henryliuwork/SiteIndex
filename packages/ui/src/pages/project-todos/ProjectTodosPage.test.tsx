@@ -73,14 +73,20 @@ describe("ProjectTodosPage", () => {
     expect(copyText.mock.calls[1]?.[0]).toContain("最多 5 项");
   });
 
-  it("单条复核指令使用已保存状态和来源，不带未保存备注或状态草稿", async () => {
+  it("单条复核指令使用已保存状态和来源，有未保存草稿时不派发", async () => {
     const mockApi = await renderTodos();
     const copyText = vi.spyOn(mockApi.shell, "copyText");
     fireEvent.click(await screen.findByText("页面标题需要复核"));
     fireEvent.change(await screen.findByRole("textbox", { name: "编辑待办备注" }), { target: { value: "未保存的合成备注" } });
     fireEvent.click(screen.getByRole("combobox", { name: "更新待办状态" }));
     fireEvent.click(await screen.findByRole("option", { name: "已完成" }));
-    fireEvent.click(await screen.findByRole("button", { name: "复制复核指令" }));
+    const copyButton = await screen.findByRole("button", { name: "复制复核指令" }) as HTMLButtonElement;
+    expect(copyButton.disabled).toBe(true);
+    fireEvent.change(screen.getByRole("textbox", { name: "编辑待办备注" }), { target: { value: "等待内容负责人确认新版标题。" } });
+    fireEvent.click(screen.getByRole("combobox", { name: "更新待办状态" }));
+    fireEvent.click(await screen.findByRole("option", { name: "待复核" }));
+    expect(copyButton.disabled).toBe(false);
+    fireEvent.click(copyButton);
 
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
     const copied = String(copyText.mock.calls[0]?.[0]);
@@ -100,6 +106,66 @@ describe("ProjectTodosPage", () => {
     expect(await screen.findByRole("button", { name: "复制执行指令" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "复制执行指令" }));
     await waitFor(() => expect(document.body.textContent).toContain("执行指令复制失败，剪贴板未更新。"));
+  });
+
+  it("待办可单独暂缓和取消，暂缓项不进入未完成派发且未保存决定不能复制执行指令", async () => {
+    const targetKey = "demo:inventory.stock-mismatch:DEMO001CP01";
+    const updates: unknown[] = [];
+    const mockApi = await renderTodos((todos) => {
+      const originalList = todos.list.bind(todos);
+      const originalUpdate = todos.update.bind(todos);
+      let initialized = false;
+      todos.list = async (id) => {
+        if (!initialized) {
+          initialized = true;
+          await originalUpdate(id, { dedupe_key: targetKey, deferred_until: "2030-01-15", defer_reason: "等合成来源刷新" });
+        }
+        return originalList(id);
+      };
+      todos.update = async (id, input) => {
+        updates.push(input);
+        return originalUpdate(id, input);
+      };
+    });
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+
+    fireEvent.click(await screen.findByRole("combobox", { name: "待办状态筛选" }));
+    fireEvent.click(await screen.findByRole("option", { name: "未完成" }));
+    expect(screen.queryByText("库存状态与 Feed 记录不一致")).toBeNull();
+    fireEvent.click(screen.getByRole("combobox", { name: "待办状态筛选" }));
+    fireEvent.click(await screen.findByRole("option", { name: "暂缓中" }));
+    expect(await screen.findByText("暂缓至 2030-01-15")).toBeTruthy();
+    fireEvent.click(screen.getByText("库存状态与 Feed 记录不一致"));
+    expect(await screen.findByText("等合成来源刷新")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "复制暂缓说明" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "复制执行指令" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "复制暂缓说明" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(expect.stringContaining("此项目前不派发、不执行")));
+
+    fireEvent.click(screen.getByRole("button", { name: "取消暂缓" }));
+    expect(await screen.findByText("暂缓已取消。" )).toBeTruthy();
+    expect(await screen.findByText("取消暂缓（原暂缓至 2030-01-15）")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "复制执行指令" })).toBeTruthy();
+    expect(updates.at(-1)).toEqual({ dedupe_key: targetKey, deferred_until: null });
+  });
+
+  it("暂缓日期与原因独立保存，未保存的决定会禁用单条派发", async () => {
+    const mockApi = await renderTodos();
+    const update = vi.spyOn(mockApi.todos!, "update");
+    fireEvent.click(await screen.findByText("库存状态与 Feed 记录不一致"));
+    const copyButton = await screen.findByRole("button", { name: "复制执行指令" });
+    fireEvent.change(screen.getByLabelText("暂缓至"), { target: { value: "2030-02-20" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "暂缓原因" }), { target: { value: "等合成证据" } });
+    expect((copyButton as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "保存暂缓" }));
+    expect(await screen.findByText("暂缓决定已保存。")).toBeTruthy();
+    expect(await screen.findByText("暂缓至 2030-02-20")).toBeTruthy();
+    expect(await screen.findByText("暂缓至 2030-02-20：等合成证据")).toBeTruthy();
+    expect(update).toHaveBeenLastCalledWith("demo", {
+      dedupe_key: "demo:inventory.stock-mismatch:DEMO001CP01",
+      deferred_until: "2030-02-20",
+      defer_reason: "等合成证据",
+    });
   });
 
   it("详情从最新 key 派生，刷新保留草稿，关闭需要确认", async () => {
