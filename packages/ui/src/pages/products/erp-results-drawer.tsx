@@ -166,7 +166,6 @@ export function ErpResultsDrawer({
       const readback = await onConfirmMappings({ scope: target.scope, mappings: target.mappings });
       if (!sameScope(readback.scope, target.scope)) throw new Error("回读范围与本批 ERP 范围不同，未显示已确认；输入仍保留。");
       if (target.projectId !== projectId || !sameScope(target.scope, scope)) {
-        toast.info("本批已按原项目与范围同步回读；当前页面已切换范围，旧范围输入仍保留。");
         setConfirmOpen(false);
         return;
       }
@@ -195,13 +194,9 @@ export function ErpResultsDrawer({
           },
         };
       });
-      const needsReviewCount = target.mappings.length - confirmed.length;
-      if (needsReviewCount === 0) toast.success(`已确认 ${confirmed.length} 条 ERP 映射。`);
-      else if (confirmed.length > 0) toast.info(`已确认 ${confirmed.length} 条；${needsReviewCount} 条仍需核对，输入已保留。`);
-      else toast.error("本批未确认成功，输入已保留供修正。");
       setConfirmOpen(false);
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "ERP 映射同步或回读失败，输入已保留。");
+    } catch {
+      // 页面 handler 负责唯一的成功/失败通知；此处只关闭确认框并保留输入草稿。
       setConfirmOpen(false);
     } finally {
       confirmGuard.current = false;

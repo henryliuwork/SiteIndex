@@ -652,8 +652,8 @@ export function ProductsPage() {
     }
   };
   const confirmErpMappings = async (batch: ErpConfirmedMappingBatch): Promise<ErpSnapshot> => {
-    if (!api.erp?.sync || !api.erp.status || !api.erp.snapshot) throw new Error("当前环境不支持 ERP 映射确认与回读。");
     try {
+      if (!api.erp?.sync || !api.erp.status || !api.erp.snapshot) throw new Error("当前环境不支持 ERP 映射确认与回读。");
       const before = await api.erp.status(id);
       if (!before.connected || !sameErpScope(before.scope, batch.scope)) throw new Error("当前 ERP 范围已变化，未发送本批确认；请刷新后重新核对。");
       const synced = await api.erp.sync(id, batch);
@@ -664,9 +664,21 @@ export function ProductsPage() {
         throw new Error("回读时 ERP 范围已变化，未显示已确认。");
       }
       queryClient.setQueryData(erpSnapshotQueryKey(id), readback);
+      const confirmed = batch.mappings.filter((mapping) => {
+        const row = readback.rows.find((item) => item.sku === mapping.website_sku);
+        return row?.mapping_confirmation?.status === "confirmed"
+          && row.erp_sku === mapping.erp_sku
+          && (row.match === "matched" || row.match === "shared");
+      }).length;
+      const needsReview = batch.mappings.length - confirmed;
+      if (needsReview === 0) toast.success(`已确认 ${confirmed} 条 ERP 映射。`);
+      else if (confirmed > 0) toast.info(`已确认 ${confirmed} 条；${needsReview} 条仍需核对，输入已保留。`);
+      else toast.error("本批未确认成功，输入已保留供修正。");
       return readback;
     } catch (cause) {
-      throw new Error(apiErrorMessage(cause, "ERP 映射同步或回读失败，输入已保留供修正。"));
+      const message = apiErrorMessage(cause, "ERP 映射同步或回读失败，输入已保留供修正。");
+      toast.error(message);
+      throw new Error(message);
     }
   };
   const project = projectQuery.data?.summary;

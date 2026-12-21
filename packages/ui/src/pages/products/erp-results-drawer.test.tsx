@@ -128,7 +128,7 @@ describe("ERP 结果抽屉展示壳", () => {
       scope: { brand: "Synthetic brand", shop: "Synthetic shop", country: "US" },
       mappings: [{ website_sku: "DEMO-WEB-202", erp_sku: "DEMO-ERP-202" }],
     }));
-    expect(await screen.findByText("已确认 1 条 ERP 映射。")).toBeTruthy();
+    expect(screen.queryByText(/已确认 .* ERP 映射/)).toBeNull();
     expect(screen.queryByRole("textbox", { name: "手工 ERP SKU（DEMO-WEB-202）" })).toBeNull();
   });
 
@@ -162,7 +162,7 @@ describe("ERP 结果抽屉展示壳", () => {
     const dialog = await screen.findByRole("dialog", { name: "确认并同步 ERP 映射" });
     fireEvent.click(within(dialog).getByRole("button", { name: "确认并同步" }));
     expect(await screen.findByText("当前来源无法核实，待核对")).toBeTruthy();
-    expect(await screen.findByText("本批未确认成功，输入已保留供修正。")).toBeTruthy();
+    expect(screen.queryByText("本批未确认成功，输入已保留供修正。")).toBeNull();
     expect((screen.getByRole("textbox", { name: "手工 ERP SKU（DEMO-WEB-202）" }) as HTMLInputElement).value).toBe("DEMO-ERP-UNKNOWN");
   });
 

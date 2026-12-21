@@ -897,6 +897,67 @@ describe("合并后的产品管理表", () => {
     expect(mockApi.erp?.snapshot).toHaveBeenCalledWith("demo");
   });
 
+  it("ERP 批量映射部分成功时由页面只发一次汇总通知，并保留待核对输入", async () => {
+    const scope = { brand: "DEMO", shop: "DEMO-STORE", country: "US" };
+    const snapshot: ErpSnapshot = {
+      scope, synced_at: "2026-12-16T04:00:00.000Z", from: "2026-11-16", to: "2026-12-16",
+      rows: [
+        { sku: "DEMO-WEB-101", erp_sku: null, sales_30d: null, stock_status: null, match: "unmatched" },
+        { sku: "DEMO-WEB-202", erp_sku: null, sales_30d: null, stock_status: null, match: "unmatched" },
+        { sku: "DEMO-WEB-303", erp_sku: null, sales_30d: null, stock_status: null, match: "unmatched" },
+      ],
+    };
+    const readback: ErpSnapshot = {
+      ...snapshot,
+      rows: [
+        { sku: "DEMO-WEB-101", erp_sku: "DEMO-ERP-101", sales_30d: 3, stock_status: "Available", match: "matched", mapping_confirmation: { status: "confirmed" } },
+        { sku: "DEMO-WEB-202", erp_sku: null, sales_30d: null, stock_status: null, match: "unmatched", mapping_confirmation: { status: "needs_review", reason: "source_unverifiable" } },
+        { sku: "DEMO-WEB-303", erp_sku: null, sales_30d: null, stock_status: null, match: "unmatched" },
+      ],
+    };
+    let nextReadback = readback;
+    let failNextSync = false;
+    const mockApi = await renderProductsPage({ erpSnapshot: snapshot });
+    mockApi.erp!.sync = vi.fn(async () => {
+      if (failNextSync) throw new Error("synthetic ERP sync failure");
+      return nextReadback;
+    });
+    mockApi.erp!.snapshot = vi.fn(async () => nextReadback);
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "ERP 销量与库存" }));
+    const drawer = await screen.findByRole("dialog", { name: "ERP 销量与库存" });
+    fireEvent.click(await within(drawer).findByRole("checkbox", { name: "核对 DEMO-WEB-101" }));
+    fireEvent.click(await within(drawer).findByRole("checkbox", { name: "核对 DEMO-WEB-202" }));
+    fireEvent.change(await within(drawer).findByRole("textbox", { name: "手工 ERP SKU（DEMO-WEB-101）" }), { target: { value: "DEMO-ERP-101" } });
+    fireEvent.change(await within(drawer).findByRole("textbox", { name: "手工 ERP SKU（DEMO-WEB-202）" }), { target: { value: "DEMO-ERP-202" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "确认并同步（2 条）" }));
+    const confirm = await screen.findByRole("dialog", { name: "确认并同步 ERP 映射" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "确认并同步" }));
+    const notification = await screen.findByText("已确认 1 条；1 条仍需核对，输入已保留。");
+    expect(notification).toBeTruthy();
+    expect(screen.getAllByText("已确认 1 条；1 条仍需核对，输入已保留。")).toHaveLength(1);
+    expect((within(drawer).getByRole("textbox", { name: "手工 ERP SKU（DEMO-WEB-202）" }) as HTMLInputElement).value).toBe("DEMO-ERP-202");
+    expect(within(drawer).getByText("当前来源无法核实，待核对")).toBeTruthy();
+
+    nextReadback = { ...readback, rows: [readback.rows[0]!, { ...readback.rows[1]!, erp_sku: "DEMO-ERP-202", sales_30d: 2, match: "matched", mapping_confirmation: { status: "confirmed" } }, readback.rows[2]!] };
+    fireEvent.click(within(drawer).getByRole("button", { name: "确认并同步（1 条）" }));
+    const retryConfirm = await screen.findByRole("dialog", { name: "确认并同步 ERP 映射" });
+    fireEvent.click(within(retryConfirm).getByRole("button", { name: "确认并同步" }));
+    expect(await screen.findByText("已确认 1 条 ERP 映射。")).toBeTruthy();
+    expect(screen.getAllByText("已确认 1 条 ERP 映射。")).toHaveLength(1);
+
+    failNextSync = true;
+    fireEvent.click(await within(drawer).findByRole("checkbox", { name: "核对 DEMO-WEB-303" }));
+    fireEvent.change(await within(drawer).findByRole("textbox", { name: "手工 ERP SKU（DEMO-WEB-303）" }), { target: { value: "DEMO-ERP-303" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "确认并同步（1 条）" }));
+    const failedConfirm = await screen.findByRole("dialog", { name: "确认并同步 ERP 映射" });
+    fireEvent.click(within(failedConfirm).getByRole("button", { name: "确认并同步" }));
+    const failure = await screen.findByText("ERP 映射同步或回读失败，输入已保留供修正。");
+    expect(failure).toBeTruthy();
+    expect(screen.getAllByText("ERP 映射同步或回读失败，输入已保留供修正。")).toHaveLength(1);
+    expect((within(drawer).getByRole("textbox", { name: "手工 ERP SKU（DEMO-WEB-303）" }) as HTMLInputElement).value).toBe("DEMO-ERP-303");
+  });
+
   it("ERP 抽屉先排序再分页，第二页显示下一段合成结果", async () => {
     const snapshot: ErpSnapshot = {
       scope: { brand: "DEMO", shop: "DEMO-STORE", country: "US" },
