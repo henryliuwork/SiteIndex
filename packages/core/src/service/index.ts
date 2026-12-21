@@ -3505,8 +3505,10 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
           const previous = await readTodoFindings(projectPath);
           const observedAt = new Date().toISOString();
           let generated: ReturnType<typeof generateTodoRuleFindings> | null = null;
+          let timezone = "UTC";
           try {
             const snapshot = await load(projectPath);
+            timezone = snapshot.config.timezone || "UTC";
             const paths = await pathsForProject(projectPath);
             const collectedAt = async (relativePath: string): Promise<string | null> => {
               try { return (await stat(absoluteProjectPath(projectPath, relativePath, paths))).mtime.toISOString(); }
@@ -3600,7 +3602,7 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
           if (generated && scan.status !== "not_run") await writeTodoFindings(projectPath, findings);
           const visibleFindings = findings.filter((finding) => !disabledIds.has(finding.rule_id));
           const states = generated
-            ? await reconcileTodoManualStates(projectPath, findings, scan)
+            ? await reconcileTodoManualStates(projectPath, findings, scan, timezone)
             : await readTodoManualStates(projectPath);
           return { items: projectTodoItems(visibleFindings, states), scan };
         }, lockOptions);

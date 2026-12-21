@@ -184,7 +184,8 @@ export function buildTodoBrief(input: {
     byStatus[item.state.status] += 1;
   }
 
-  const active = unique.filter((item) => item.state.status === "open" || item.state.status === "in_progress");
+  const active = unique.filter((item) => (item.state.status === "open" || item.state.status === "in_progress")
+    && !item.state.deferred_until);
   const selected = input.period === "weekly" ? active.slice(0, 5) : active;
   const limitations: string[] = [];
   if (input.todos.scan.status !== "complete") {
@@ -209,7 +210,7 @@ export function buildTodoBrief(input: {
     counts: { total: unique.length, by_section: bySection, by_status: byStatus },
     attention: selected.map((item) => toBriefItem(item, sectionFor(item), input.todos.scan.status)),
     pending_review: unique
-      .filter((item) => item.state.status === "pending_review")
+      .filter((item) => item.state.status === "pending_review" && !item.state.deferred_until)
       .map((item) => toBriefItem(item, sectionFor(item), input.todos.scan.status)),
     overview: {
       state: input.overview ? "available" : "unavailable",

@@ -13,6 +13,11 @@ const finding: TodoRuleFinding = { dedupe_key: "seo:demo", rule_id: "seo.missing
   subject: { kind: "page", key: "https://example.test/demo" },
   sources: [{ path: "seoPages", record_key: "https://example.test/demo", collected_at: first }], first_seen_at: first, last_seen_at: first };
 
+function findingWithSourceTime(collectedAt: string): TodoRuleFinding {
+  const [source, ...otherSources] = finding.sources;
+  return { ...finding, sources: [{ ...source, collected_at: collectedAt }, ...otherSources] };
+}
+
 async function project(layout: "legacy" | "workspace"): Promise<string> {
   const root = await mkdtemp(path.join(os.tmpdir(), "siteindex-todo-manual-"));
   roots.push(root);
@@ -56,6 +61,83 @@ describe("todo manual state", () => {
     expect(await readTodoManualStates(root)).toMatchObject([{ status: "in_progress", note: "synthetic note" }]);
     expect((await readTodoManualHistory(root, "demo")).map((event) => event.action)).toEqual(["status_changed", "note_changed"]);
   }, 30_000);
+
+  it.each(["legacy", "workspace"] as const)("sets and explicitly cancels a deferral in %s without changing status or note", async (layout) => {
+    const root = await project(layout);
+    await updateTodoManualState(root, { dedupe_key: "demo", status: "in_progress", note: "保留备注" }, first);
+    const deferred = await updateTodoManualState(root, {
+      dedupe_key: "demo", deferred_until: "2026-11-20", defer_reason: "等待新证据",
+    }, second);
+    expect(deferred).toMatchObject({ status: "in_progress", note: "保留备注", deferred_until: "2026-11-20", defer_reason: "等待新证据" });
+
+    const canceled = await updateTodoManualState(root, { dedupe_key: "demo", deferred_until: null }, third);
+    expect(canceled).toMatchObject({ status: "in_progress", note: "保留备注" });
+    expect(canceled).not.toHaveProperty("deferred_until");
+    expect(canceled).not.toHaveProperty("defer_reason");
+    expect(await readTodoManualHistory(root, "demo")).toMatchObject([
+      { action: "status_changed", from_status: null, to_status: "in_progress" },
+      { action: "note_changed", note: "保留备注" },
+      { action: "defer_changed", from_status: "in_progress", to_status: "in_progress", to_deferred_until: "2026-11-20" },
+      { action: "defer_changed", from_status: "in_progress", to_status: "in_progress", to_deferred_until: null, to_defer_reason: null },
+    ]);
+  }, 30_000);
+
+  it("reviews a due active deferral once after a complete same-item scan with fresh due-date evidence", async () => {
+    const root = await project("legacy");
+    const deferredAt = "2026-12-10T08:30:00.000Z";
+    const dueBeforeMidnight = "2026-12-11T07:30:00.000Z";
+    const dueAfterMidnight = "2026-12-11T08:15:00.000Z";
+    await updateTodoManualState(root, { dedupe_key: finding.dedupe_key, status: "in_progress", note: "待新证据" }, first);
+    await updateTodoManualState(root, {
+      dedupe_key: finding.dedupe_key, deferred_until: "2026-12-11", defer_reason: "等待到期日复查",
+    }, deferredAt);
+
+    const oldEvidence = findingWithSourceTime("2026-12-10T08:00:00.000Z");
+    const partial = await reconcileTodoManualStates(root, [oldEvidence], { status: "partial", evaluated_at: dueAfterMidnight }, "America/Los_Angeles");
+    expect(partial[0]).toMatchObject({ status: "in_progress", deferred_until: "2026-12-11", note: "待新证据" });
+
+    const beforeProjectDueDate = await reconcileTodoManualStates(root, [oldEvidence], { status: "complete", evaluated_at: dueBeforeMidnight }, "America/Los_Angeles");
+    expect(beforeProjectDueDate[0]?.status).toBe("in_progress");
+    const absentAtDue = await reconcileTodoManualStates(root, [], { status: "complete", evaluated_at: dueAfterMidnight }, "America/Los_Angeles");
+    expect(absentAtDue[0]).toMatchObject({ status: "in_progress", deferred_until: "2026-12-11" });
+    const withoutFreshEvidence = await reconcileTodoManualStates(root, [oldEvidence], { status: "complete", evaluated_at: dueAfterMidnight }, "America/Los_Angeles");
+    expect(withoutFreshEvidence[0]).toMatchObject({ status: "in_progress", deferred_until: "2026-12-11" });
+
+    const freshFinding = findingWithSourceTime("2026-12-11T08:05:00.000Z");
+    const reviewed = await reconcileTodoManualStates(root, [freshFinding], { status: "complete", evaluated_at: dueAfterMidnight }, "America/Los_Angeles");
+    expect(reviewed[0]).toMatchObject({ status: "pending_review", note: "待新证据", updated_at: dueAfterMidnight });
+    expect(reviewed[0]).not.toHaveProperty("deferred_until");
+    expect(reviewed[0]).not.toHaveProperty("defer_reason");
+    const history = await readTodoManualHistory(root, finding.dedupe_key);
+    expect(history.at(-1)).toMatchObject({
+      action: "defer_reviewed", from_status: "in_progress", to_status: "pending_review", deferred_until: "2026-12-11",
+      evidence: { observed_at: dueAfterMidnight, sources: [{ record_key: finding.sources[0].record_key, collected_at: "2026-12-11T08:05:00.000Z" }] },
+    });
+    await reconcileTodoManualStates(root, [freshFinding], { status: "complete", evaluated_at: dueAfterMidnight }, "America/Los_Angeles");
+    expect(await readTodoManualHistory(root, finding.dedupe_key)).toHaveLength(4);
+  }, 30_000);
+
+  it("only allows active statuses to receive deferrals", async () => {
+    const root = await project("legacy");
+    await updateTodoManualState(root, { dedupe_key: "done-demo", status: "done" }, first);
+    await expect(updateTodoManualState(root, {
+      dedupe_key: "done-demo", deferred_until: "2026-11-20", defer_reason: "等待复查",
+    }, second)).rejects.toThrow("只有 open 或 in_progress 待办可以暂缓");
+    expect(await readTodoManualStates(root)).toMatchObject([{ status: "done" }]);
+  });
+
+  it("clears an active deferral when a user moves the item to a non-active status", async () => {
+    const root = await project("legacy");
+    await updateTodoManualState(root, { dedupe_key: "demo", status: "open" }, first);
+    await updateTodoManualState(root, { dedupe_key: "demo", deferred_until: "2026-11-20", defer_reason: "等待复查" }, second);
+    const completed = await updateTodoManualState(root, { dedupe_key: "demo", status: "done" }, third);
+    expect(completed.status).toBe("done");
+    expect(completed).not.toHaveProperty("deferred_until");
+    expect(completed).not.toHaveProperty("defer_reason");
+    expect((await readTodoManualHistory(root, "demo")).slice(-1)[0]).toMatchObject({
+      action: "defer_changed", from_status: "done", to_status: "done", to_deferred_until: null,
+    });
+  });
 
   it("does not replace corrupted state or report a failed history write as success", async () => {
     const root = await project("legacy");
