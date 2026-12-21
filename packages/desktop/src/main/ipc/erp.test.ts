@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readErpSnapshot, saveErpSnapshot } from "@siteindex/core";
-import type { ErpConnectInput, ErpSnapshot, ProjectId } from "@siteindex/shared";
+import type { ErpConfirmedMappingBatch, ErpConnectInput, ErpSnapshot, ProjectId } from "@siteindex/shared";
 import { createApiBridge } from "../../preload/api.js";
 import { createHandlerRegistry, serializeIpcError } from "../ipc-registry.js";
 import { createIpcHandlerImplementations } from "./handlers.js";
@@ -156,6 +156,66 @@ describe("ERP Desktop IPC", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("passes an explicit confirmation batch to Core and preserves per-row results", async () => {
+    const snapshot: ErpSnapshot = {
+      scope: storedConnection.scope,
+      synced_at: "2026-12-16T16:30:00.000Z",
+      from: "2026-11-17",
+      to: "2026-12-16",
+      rows: [
+        {
+          sku: "WEB-001", erp_sku: "ERP-001", sales_30d: 8, stock_status: "Available", match: "matched",
+          mapping_confirmation: { status: "confirmed" },
+        },
+        {
+          sku: "WEB-002", erp_sku: null, sales_30d: null, stock_status: null, match: "unmatched",
+          mapping_confirmation: { status: "needs_review", reason: "source_unverifiable" },
+        },
+      ],
+    };
+    const confirmationBatch: ErpConfirmedMappingBatch = {
+      scope: storedConnection.scope,
+      mappings: [{ website_sku: "WEB-001", erp_sku: "ERP-001" }],
+    };
+    vi.mocked(saveErpSnapshot).mockResolvedValueOnce(snapshot);
+    const { context, vault } = makeContext({ vault: { getForProject: vi.fn(async () => storedConnection) } });
+    const fetcher = fakeErpFetcher((name) => {
+      if (name === "query_channel_product_sync") return { rows: [{ "渠道子SKU": "fixture-channel", "乐薇子SKU": "fixture-erp-sku" }] };
+      if (name === "query_sales") return { rows: [{ "乐薇子SKU": "fixture-erp-sku", "销量(合计)": 8 }] };
+      if (name === "query_goods_stock") return { rows: [{ "乐薇子SKU": "fixture-erp-sku", "美国仓可售": "Available" }] };
+      throw new Error("unexpected tool");
+    });
+    const api = bridgeFor(context, fetcher);
+
+    await expect(api.erp?.sync(projectId, confirmationBatch)).resolves.toEqual(snapshot);
+    expect(vault.getForProject).toHaveBeenCalledOnce();
+    expect(context.assertProjectStorageLocal).toHaveBeenCalledWith(projectPath);
+    expect(saveErpSnapshot).toHaveBeenCalledWith(projectPath, expect.objectContaining({
+      scope: storedConnection.scope,
+      confirmationBatch,
+    }));
+  });
+
+  it("rejects a confirmation batch from another connection scope before fetching or saving", async () => {
+    vi.mocked(saveErpSnapshot).mockClear();
+    let fetchCalls = 0;
+    const fetcher: ErpFetch = async () => {
+      fetchCalls += 1;
+      throw new Error("unexpected remote request");
+    };
+    const { context } = makeContext({ vault: { getForProject: vi.fn(async () => storedConnection) } });
+    const api = bridgeFor(context, fetcher);
+    const confirmationBatch: ErpConfirmedMappingBatch = {
+      scope: { ...storedConnection.scope, shop: "Other Fixture Shop" },
+      mappings: [{ website_sku: "WEB-001", erp_sku: "ERP-001" }],
+    };
+
+    const error = await api.erp?.sync(projectId, confirmationBatch).catch((value: unknown) => value);
+    expect(error).toMatchObject({ code: "CONFIG_INVALID" });
+    expect(fetchCalls).toBe(0);
+    expect(saveErpSnapshot).not.toHaveBeenCalled();
   });
 
   it("does not show a snapshot from a previous connection scope", async () => {

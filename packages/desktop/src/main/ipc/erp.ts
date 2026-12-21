@@ -1,5 +1,12 @@
 import { readErpSnapshot, saveErpSnapshot } from "@siteindex/core";
-import { isSiteIndexError, type ErpConnectInput, type ErpScope, type SiteIndexError, type SiteIndexErrorCode } from "@siteindex/shared";
+import {
+  isSiteIndexError,
+  type ErpConfirmedMappingBatch,
+  type ErpConnectInput,
+  type ErpScope,
+  type SiteIndexError,
+  type SiteIndexErrorCode,
+} from "@siteindex/shared";
 import { ErpCredentialVaultError } from "../erp-credential-vault.js";
 import { collectErpSnapshot, connectErp, ErpMcpError, type ErpFetch } from "../erp-mcp-client.js";
 import type { IpcContext } from "./context.js";
@@ -46,8 +53,25 @@ async function safely<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
-function sameScope(left: ErpScope, right: ErpScope): boolean {
-  return left.brand === right.brand && left.shop === right.shop && left.country === right.country;
+function sameScope(left: unknown, right: ErpScope): boolean {
+  if (typeof left !== "object" || left === null || Array.isArray(left)) return false;
+  return "brand" in left && "shop" in left && "country" in left &&
+    left.brand === right.brand && left.shop === right.shop && left.country === right.country;
+}
+
+function isConfirmationBatch(value: unknown): value is ErpConfirmedMappingBatch {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  if (!("scope" in value) || !("mappings" in value) || !Array.isArray(value.mappings)) return false;
+  const scope = value.scope;
+  if (typeof scope !== "object" || scope === null || Array.isArray(scope)) return false;
+  if (!("brand" in scope) || typeof scope.brand !== "string" ||
+      !("shop" in scope) || typeof scope.shop !== "string" ||
+      !("country" in scope) || typeof scope.country !== "string") return false;
+  return value.mappings.every((mapping) => {
+    if (typeof mapping !== "object" || mapping === null || Array.isArray(mapping)) return false;
+    return "website_sku" in mapping && typeof mapping.website_sku === "string" &&
+      "erp_sku" in mapping && typeof mapping.erp_sku === "string";
+  });
 }
 
 async function withLocalProject<T>(context: IpcContext, value: unknown, callback: (id: string, projectPath: string) => Promise<T>): Promise<T> {
@@ -72,16 +96,31 @@ export function createErpHandlers(context: IpcContext, fetcher?: ErpFetch) {
         fetcher,
       }))),
 
-    "erp.sync": (id: unknown) => safely(() => withLocalProject(context, id, async (projectId, projectPath) => {
+    "erp.sync": (id: unknown, rawConfirmationBatch?: unknown) => safely(() => withLocalProject(context, id, async (projectId, projectPath) => {
+      if (rawConfirmationBatch !== undefined && !isConfirmationBatch(rawConfirmationBatch)) {
+        throw new ErpMcpError("INVALID_INPUT");
+      }
+      const confirmationBatch = rawConfirmationBatch;
+      let syncVault: Pick<typeof context.erpCredentialVault, "getForProject"> = context.erpCredentialVault;
+      if (confirmationBatch !== undefined) {
+        const connection = await context.erpCredentialVault.getForProject(projectId);
+        if (!connection) throw new ErpMcpError("NOT_CONNECTED");
+        if (!sameScope(confirmationBatch.scope, connection.scope)) throw new ErpMcpError("SCOPE_NOT_MATCHED");
+        syncVault = { getForProject: async (requestedId) => requestedId === projectId ? connection : null };
+      }
       const project = await context.core.projects.get(projectId);
       const draft = await collectErpSnapshot({
         projectId,
         timeZone: project.config.timezone ?? "UTC",
-        vault: context.erpCredentialVault,
+        vault: syncVault,
         clientVersion: context.clientVersion,
         fetcher,
       });
-      return saveErpSnapshot(projectPath, draft);
+      if (confirmationBatch && !sameScope(confirmationBatch.scope, draft.scope)) {
+        throw new ErpMcpError("SCOPE_NOT_MATCHED");
+      }
+      const input = confirmationBatch ? { ...draft, confirmationBatch } : draft;
+      return saveErpSnapshot(projectPath, input);
     })),
 
     "erp.snapshot": (id: unknown) => safely(() => withLocalProject(context, id, async (projectId, projectPath) => {
