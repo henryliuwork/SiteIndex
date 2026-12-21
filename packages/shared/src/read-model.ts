@@ -1,4 +1,4 @@
-import type { ISODateTime, Severity } from "./models";
+import type { ISODate, ISODateTime, Severity } from "./models";
 import type { PathKey } from "./paths";
 
 /** Read-only query data source. `kind` is a stable lowercase identifier, not a URL or credential. */
@@ -69,9 +69,21 @@ export interface TodoManualState {
   updated_at: ISODateTime;
   /** Persisted timestamp from a complete trusted scan that confirmed this finding was absent; cleared on reappearance. */
   absence_confirmed_at?: ISODateTime | null;
+  /** Inclusive project business date for a deferred active decision. Omitted when not deferred. */
+  deferred_until?: ISODate;
+  /** Required together with deferred_until; user-maintained context for the decision. */
+  defer_reason?: string;
 }
 
-/** Append-only review event. Note changes and status changes remain explicit and serializable. */
+/** Source evidence captured when a due deferral is moved to pending_review. */
+export interface TodoReviewEvidence {
+  /** Time of the complete scan that observed the finding. */
+  observed_at: ISODateTime;
+  /** Existing source keys and collection timestamps from the finding that triggered review. */
+  sources: [TodoRuleSourceReference, ...TodoRuleSourceReference[]];
+}
+
+/** Append-only review event. Note, status, deferral, and evidence remain explicit and serializable. */
 export type TodoManualHistoryEntry =
   | {
       event_id: string;
@@ -99,6 +111,31 @@ export type TodoManualHistoryEntry =
       /** Timestamp when a complete trusted scan confirmed this rule finding was absent. */
       absence_confirmed_at: ISODateTime;
       changed_at: ISODateTime;
+    }
+  | {
+      event_id: string;
+      dedupe_key: string;
+      /** to_deferred_until=null explicitly cancels; a deferral change does not change status. */
+      action: "defer_changed";
+      from_status: TodoManualStatus;
+      to_status: TodoManualStatus;
+      from_deferred_until: ISODate | null;
+      to_deferred_until: ISODate | null;
+      from_defer_reason: string | null;
+      to_defer_reason: string | null;
+      changed_at: ISODateTime;
+    }
+  | {
+      event_id: string;
+      dedupe_key: string;
+      /** Only a due active decision with fresh evidence from a complete scan enters review. */
+      action: "defer_reviewed";
+      from_status: "open" | "in_progress";
+      to_status: "pending_review";
+      deferred_until: ISODate;
+      defer_reason: string;
+      evidence: TodoReviewEvidence;
+      changed_at: ISODateTime;
     };
 
 /** Current rule result joined to its separately stored manual lifecycle. */
@@ -122,10 +159,12 @@ export interface ProjectTodosResult {
   scan: TodoRuleScanSummary;
 }
 
-/** At least one manual field must be supplied; omitted fields remain unchanged and note=null clears the note. */
+/** At least one manual field must be supplied; note=null clears the note and deferred_until=null cancels deferral. */
 export type UpdateTodoManualInput =
-  | { dedupe_key: string; status: TodoManualStatus; note?: string | null }
-  | { dedupe_key: string; status?: never; note: string | null };
+  | { dedupe_key: string; status: TodoManualStatus; note?: string | null; deferred_until?: never; defer_reason?: never }
+  | { dedupe_key: string; status?: never; note: string | null; deferred_until?: never; defer_reason?: never }
+  | { dedupe_key: string; status?: never; note?: never; deferred_until: ISODate; defer_reason: string }
+  | { dedupe_key: string; status?: never; note?: never; deferred_until: null; defer_reason?: never };
 
 export type TodoRuleModule = "products" | "seo" | "blog" | "edm" | "runs" | "custom";
 

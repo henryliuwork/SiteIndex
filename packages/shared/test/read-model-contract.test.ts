@@ -107,10 +107,56 @@ describe("v0.5 read-model contract", () => {
       items: [ignoredTodo],
       scan: { status: "complete", evaluated_at: "2026-11-12T08:12:00.000Z" },
     };
+    const deferReason = "等待暂缓日期后的完整库存复核";
+    const deferredState: TodoManualState = {
+      ...stateAfterReappearance,
+      status: "in_progress",
+      deferred_until: "2026-11-14",
+      defer_reason: deferReason,
+    };
+    const deferralHistory: TodoManualHistoryEntry[] = [
+      {
+        event_id: "event-demo-4",
+        dedupe_key: finding.dedupe_key,
+        action: "defer_changed",
+        from_status: "open",
+        to_status: "open",
+        from_deferred_until: null,
+        to_deferred_until: "2026-11-14",
+        from_defer_reason: null,
+        to_defer_reason: deferReason,
+        changed_at: "2026-11-12T08:15:00.000Z",
+      },
+      {
+        event_id: "event-demo-5",
+        dedupe_key: finding.dedupe_key,
+        action: "defer_changed",
+        from_status: "open",
+        to_status: "open",
+        from_deferred_until: "2026-11-14",
+        to_deferred_until: null,
+        from_defer_reason: deferReason,
+        to_defer_reason: null,
+        changed_at: "2026-11-13T08:15:00.000Z",
+      },
+      {
+        event_id: "event-demo-6",
+        dedupe_key: finding.dedupe_key,
+        action: "defer_reviewed",
+        from_status: "in_progress",
+        to_status: "pending_review",
+        deferred_until: "2026-11-14",
+        defer_reason: deferReason,
+        evidence: { observed_at: "2026-11-14T08:00:00.000Z", sources: finding.sources },
+        changed_at: "2026-11-14T08:00:00.000Z",
+      },
+    ];
     const updates: UpdateTodoManualInput[] = [
       { dedupe_key: finding.dedupe_key, status: "done" },
       { dedupe_key: finding.dedupe_key, note: "再次复核" },
       { dedupe_key: finding.dedupe_key, status: "ignored", note: null },
+      { dedupe_key: finding.dedupe_key, deferred_until: "2026-11-14", defer_reason: "等待复核" },
+      { dedupe_key: finding.dedupe_key, deferred_until: null },
     ];
 
     expect(JSON.parse(JSON.stringify(statuses))).toEqual(["open", "in_progress", "pending_review", "done", "ignored"]);
@@ -122,21 +168,26 @@ describe("v0.5 read-model contract", () => {
     expect(todo.finding.sources[0].collected_at).toBe("2026-11-12T08:00:00.000Z");
     expect(history[2]).toMatchObject({ action: "rule_reopened", from_status: "done", to_status: "pending_review" });
     expect(history[2]).toHaveProperty("absence_confirmed_at", absenceConfirmedAt);
+    expect(deferralHistory[1]).toMatchObject({ action: "defer_changed", to_deferred_until: null, to_defer_reason: null });
+    expect(deferralHistory[2]).toMatchObject({ action: "defer_reviewed", from_status: "in_progress", to_status: "pending_review" });
+    expect(deferredState.deferred_until).toBe("2026-11-14");
     expect(stateDuringAbsence.absence_confirmed_at).toBe(absenceConfirmedAt);
     expect(stateAfterReappearance.absence_confirmed_at).toBeNull();
     expect(completeScan.scan.status).toBe("complete");
     expect(partialScan.items).toHaveLength(1);
     expect(partialScan.scan.status).toBe("partial");
     expect(ignoredScan.items[0]?.state.status).toBe("ignored");
-    expect(updates).toHaveLength(3);
+    expect(updates).toHaveLength(5);
     expect(
-      JSON.parse(JSON.stringify({ completeScan, partialScan, ignoredScan, stateDuringAbsence, history, updates })),
+      JSON.parse(JSON.stringify({ completeScan, partialScan, ignoredScan, stateDuringAbsence, deferredState, history, deferralHistory, updates })),
     ).toEqual({
       completeScan,
       partialScan,
       ignoredScan,
       stateDuringAbsence,
+      deferredState,
       history,
+      deferralHistory,
       updates,
     });
   });
