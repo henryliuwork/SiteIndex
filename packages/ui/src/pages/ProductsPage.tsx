@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Download, ExternalLink, FileText, Image as ImageIcon, MoreHorizontal, Plus, RefreshCw, Settings2, Tag, Trash2, TrendingUp, X } from "lucide-react";
@@ -651,7 +651,7 @@ export function ProductsPage() {
       toast.error(apiErrorMessage(cause, "运营建议指令复制失败，剪贴板未更新。"));
     }
   };
-  const confirmErpMappings = async (batch: ErpConfirmedMappingBatch): Promise<ErpSnapshot> => {
+  const confirmErpMappings = useCallback(async (batch: ErpConfirmedMappingBatch): Promise<ErpSnapshot> => {
     try {
       if (!api.erp?.sync || !api.erp.status || !api.erp.snapshot) throw new Error("当前环境不支持 ERP 映射确认与回读。");
       const before = await api.erp.status(id);
@@ -680,7 +680,7 @@ export function ProductsPage() {
       toast.error(message);
       throw new Error(message);
     }
-  };
+  }, [id, queryClient, toast]);
   const project = projectQuery.data?.summary;
   const config = projectQuery.data?.config;
   const erpSnapshot = erpSnapshotQuery.data;
