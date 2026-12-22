@@ -912,7 +912,7 @@ export function ProductsPage() {
                   <Select ariaLabel="分类" value={query.filters?.category ?? "all"} onValueChange={(value) => onFilter("category", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部分类" }, ...categoryOptions.map((value) => ({ value, label: value }))]} />
                   <FilterCheckbox label="仅关注分类" checked={Boolean(query.filters?.watched_only)} onCheckedChange={(checked) => onFilter("watched_only", checked || undefined)} />
                 </FilterBar>
-                <FilterPopover label="更多产品筛选" trigger={<Button size="small" variant="quiet">更多筛选{secondaryFilterCount ? ` · ${secondaryFilterCount}` : ""}</Button>}>
+                <FilterPopover label="更多产品筛选" trigger={<Button>更多筛选{secondaryFilterCount ? ` · ${secondaryFilterCount}` : ""}</Button>}>
                   <FilterGroup>
                     <FilterField label="价格变动"><Select ariaLabel="价格变动" value={query.filters?.price_changed_within?.toString() ?? "none"} onValueChange={(value) => onFilter("price_changed_within", value === "none" ? undefined : value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={priceOptions} /></FilterField>
                     <FilterField label="商品来源"><Select ariaLabel="商品来源" value={query.filters?.source ?? "all"} onValueChange={(value) => onFilter("source", !value || value === "all" ? undefined : value as ProductFilters["source"])} options={sourceOptions} /></FilterField>
