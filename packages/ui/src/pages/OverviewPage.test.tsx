@@ -83,6 +83,30 @@ describe("OverviewPage 布局和操作", () => {
     expect(url.searchParams.get("todo")).toBeTruthy();
     expect(url.searchParams.get("subject")).toBeTruthy();
   });
+  it("概览不派发已暂缓提醒，标为完成后可撤销并恢复原状态和备注", async () => {
+    const mockApi = createMockApi();
+    const result = await mockApi.todos!.list("demo");
+    const active = result.items.find((item) => item.state.status === "open")!;
+    const deferred = { ...active, finding: { ...active.finding, dedupe_key: `${active.finding.dedupe_key}:deferred` }, state: {
+      ...active.state, dedupe_key: `${active.state.dedupe_key}:deferred`, deferred_until: "2026-12-31", defer_reason: "等待下次核对",
+    } };
+    mockApi.todos!.list = vi.fn(async () => ({ ...result, items: [active, deferred] }));
+    const update = vi.fn(async (_id, input) => ({ ...active.state, status: input.status ?? active.state.status, note: input.note ?? active.state.note }));
+    mockApi.todos!.update = update;
+    await renderOverview(mockApi);
+
+    const module = await screen.findByRole("region", { name: "系统提醒" });
+    expect(within(module).queryByText("等待下次核对")).toBeNull();
+    const markDone = await within(module).findByRole("button", { name: "标为完成" });
+    fireEvent.click(markDone);
+    await waitFor(() => expect(update).toHaveBeenCalledWith("demo", { dedupe_key: active.finding.dedupe_key, status: "done" }));
+    const undo = await within(module).findByRole("button", { name: "撤销" });
+    fireEvent.click(undo);
+    expect(await within(module).findByText(`“${active.finding.title}”已标为完成`, { exact: false })).toBeTruthy();
+    await waitFor(() => expect(update).toHaveBeenLastCalledWith("demo", {
+      dedupe_key: active.finding.dedupe_key, status: active.state.status,
+    }));
+  });
   it("超过最近五条的校验记录仍用于健康条", async () => {
     const mockApi = createMockApi();
     const history = Array.from({ length: 8 }, (_, index) => ({ run_id: `daily-${index}`, job: "daily" as const, status: "ok" as const,

@@ -443,10 +443,21 @@ describe("合并后的产品管理表", () => {
   it("表格筛选条件直接内联展示并支持勾选仅关注分类", async () => {
     const mockApi = await renderProductsPage();
     await screen.findByRole("table");
+    const wideFilters = document.querySelector(".si-products-filter-wide") as HTMLElement;
+    const narrowFilters = document.querySelector(".si-products-filter-narrow") as HTMLElement;
     for (const label of ["库存状态", "分类", "价格变动", "标签"]) {
-      expect(screen.getByRole("combobox", { name: label })).toBeTruthy();
+      expect(within(wideFilters).getByRole("combobox", { name: label })).toBeTruthy();
     }
-    fireEvent.click(screen.getByRole("checkbox", { name: "仅关注分类" }));
+    fireEvent.click(narrowFilters.querySelector('button[aria-haspopup="dialog"]')!);
+    const popover = await screen.findByRole("dialog", { name: "更多产品筛选" });
+    for (const label of ["价格变动", "商品来源", "标签"]) {
+      expect(within(popover).getByRole("combobox", { name: label })).toBeTruthy();
+    }
+    const filters = within(wideFilters);
+    const watched = filters.getByRole("checkbox", { name: "仅关注分类" });
+    const lowFrequency = [filters.getByRole("combobox", { name: "价格变动" }), filters.getByRole("combobox", { name: "商品来源" }), filters.getByRole("combobox", { name: "标签" })];
+    expect(lowFrequency.every((filter) => Boolean(watched.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+    fireEvent.click(watched);
     await waitFor(() => expect(mockApi.inventory.listSkus).toHaveBeenLastCalledWith("demo", expect.objectContaining({
       filters: expect.objectContaining({ watched_only: true }),
     })));
