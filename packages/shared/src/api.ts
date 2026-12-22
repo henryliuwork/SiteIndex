@@ -65,6 +65,27 @@ import type {
 export type ProjectId = string; // 项目文件夹名的 slug
 export type Unsubscribe = () => void;
 
+/** One bearer key authorizes exactly one registered project. The token is returned only when created. */
+export interface McpHostKey {
+  id: string;
+  label: string;
+  projectId: ProjectId;
+  createdAt: string;
+}
+
+/** Local MCP host status. `certificatePem` is the public certificate clients may use to establish trust. */
+export interface McpHostStatus {
+  addresses: string[];
+  endpoint: string | null;
+  certificatePem: string | null;
+  keys: McpHostKey[];
+}
+
+export interface McpHostCreateKeyResult {
+  key: McpHostKey;
+  token: string;
+}
+
 export interface ListQuery<F = Record<string, unknown>> {
   page: number; // 从 1 开始
   pageSize: number; // 标准表格选项为 20 / 50 / 100 / 200；传 0 表示不分页（表格与导出）；保留 number 兼容旧页长调用
@@ -998,6 +1019,14 @@ export interface SiteIndexApi {
   app: {
     version(): Promise<string>;
     platform(): Promise<"win32" | "darwin">;
+  };
+  /** Optional for legacy bridges. The host is disabled until explicitly started; stopping preserves project keys. */
+  mcpHost?: {
+    status(): Promise<McpHostStatus>;
+    start(input: { address: string; port: number }): Promise<McpHostStatus>;
+    stop(): Promise<McpHostStatus>;
+    createKey(input: { label: string; projectId: ProjectId }): Promise<McpHostCreateKeyResult>;
+    revokeKey(id: string): Promise<void>;
   };
   settings: {
     get(): Promise<AppSettingsSnapshot>;

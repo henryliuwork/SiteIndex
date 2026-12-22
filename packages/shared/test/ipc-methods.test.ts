@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AppSettings, CreateProjectInput, ErpConfirmedMappingBatch, ErpConnectInput, ErpMappingConfirmationResult, ErpSnapshot, ListQuery, PageSize, SiteIndexApi } from "../src/api";
+import type { AppSettings, CreateProjectInput, ErpConfirmedMappingBatch, ErpConnectInput, ErpMappingConfirmationResult, ErpSnapshot, ListQuery, McpHostCreateKeyResult, McpHostKey, McpHostStatus, PageSize, SiteIndexApi } from "../src/api";
 import type { SiteConfig, SkuTags } from "../src/models";
 import type { SiteIndexErrorCode } from "../src/errors";
 import { API_INVOKE_METHODS, PENDING_HANDLERS } from "../src/ipc-methods";
@@ -11,6 +11,7 @@ describe("shared IPC method contract", () => {
       "inventory.skuTimeline", "seo.indexHistory",
       "agentActivity.list", "agentActivity.append",
       "gsc.status", "gsc.connect", "gsc.disconnect", "gsc.listProperties", "gsc.selectProperty", "gsc.sync",
+      "mcpHost.status", "mcpHost.start", "mcpHost.stop", "mcpHost.createKey", "mcpHost.revokeKey",
     ]);
   });
 
@@ -182,5 +183,25 @@ describe("shared IPC method contract", () => {
     expect(legacyEdm.setImageSource).toBeUndefined();
     expect(API_INVOKE_METHODS.filter((method) => method === "edm.setImageSource")).toHaveLength(1);
     expect(PENDING_HANDLERS).not.toContain("edm.setImageSource");
+  });
+
+  it("adds an optional MCP host contract and marks its handlers pending", () => {
+    const legacyApi: Pick<SiteIndexApi, "mcpHost"> = {};
+    const key: McpHostKey = { id: "key-1", label: "demo", projectId: "demo-project", createdAt: "2026-12-22T00:00:00Z" };
+    const status: McpHostStatus = {
+      addresses: ["127.0.0.1"],
+      endpoint: null,
+      certificatePem: null,
+      keys: [key],
+    };
+    const keyResult: McpHostCreateKeyResult = { key, token: "synthetic-token" };
+    const methods = ["mcpHost.status", "mcpHost.start", "mcpHost.stop", "mcpHost.createKey", "mcpHost.revokeKey"] as const;
+
+    expect(legacyApi.mcpHost).toBeUndefined();
+    expect(keyResult.key.projectId).toBe("demo-project");
+    for (const method of methods) {
+      expect(API_INVOKE_METHODS.filter((entry) => entry === method)).toHaveLength(1);
+      expect(PENDING_HANDLERS).toContain(method);
+    }
   });
 });
