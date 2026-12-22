@@ -1,2 +1,4 @@
 packages:
   - "packages/*"
+overrides:
+  "@peculiar/x509>@peculiar/asn1-schema": 2.11.1
