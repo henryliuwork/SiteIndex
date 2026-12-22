@@ -130,7 +130,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
-      <div className="si-toast-region" aria-label="通知">
+      <div className="si-toast-region" role="region" aria-label="通知">
         {toasts.map((toast) => <ToastItem key={toast.id} toast={toast} onDismiss={dismiss} />)}
       </div>
     </ToastContext.Provider>

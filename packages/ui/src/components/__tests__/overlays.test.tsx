@@ -111,6 +111,7 @@ describe("Drawer and Toast", () => {
     vi.useFakeTimers();
     render(<ToastProvider><ToastHarness /></ToastProvider>);
     fireEvent.click(screen.getByRole("button", { name: "触发错误" }));
+    expect(screen.getByRole("region", { name: "通知" })).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("保存失败");
     await act(async () => { vi.advanceTimersByTime(5000); });
     expect(screen.getByRole("alert").textContent).toContain("保存失败");

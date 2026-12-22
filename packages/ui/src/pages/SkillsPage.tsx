@@ -117,7 +117,7 @@ export function SkillsPage() {
           {skillsQuery.data.map((skill) => (
             <label key={skill.name} className={`si-skill-choice${skill.name === activeName ? " active" : ""}`}>
               <input className="si-sr-only" type="radio" name="selected-skill" checked={skill.name === activeName} onChange={() => setSelectedName(skill.name)} />
-              <span className="si-skill-choice-top"><code>{skill.name}</code><Chip tone={versionTone(skill)}>{skill.version}{skill.retired ? " · 已退役" : skill.has_update ? " 有更新" : ""}</Chip></span>
+              <span className="si-skill-choice-top"><code title={skill.name}>{skill.name}</code><Chip tone={versionTone(skill)}>{skill.version}{skill.retired ? " · 已退役" : skill.has_update ? " 有更新" : ""}</Chip></span>
               <span className="si-skill-choice-description">{skill.description}</span>
             </label>
           ))}
@@ -130,7 +130,7 @@ export function SkillsPage() {
           {detail && activeSkill && <Card className="si-skill-detail" label={`${detail.info.name} 详情`}>
             <header className="si-skill-detail-heading">
               <div>
-                <div className="si-skill-title"><code>{detail.info.name}</code><Chip tone={versionTone(activeSkill)}>{activeSkill.retired ? "已退役" : detail.info.version}</Chip></div>
+                <div className="si-skill-title"><code title={detail.info.name}>{detail.info.name}</code><Chip tone={versionTone(activeSkill)}>{activeSkill.retired ? "已退役" : detail.info.version}</Chip></div>
               </div>
               <div className="si-skill-copy-actions">
                 <Button icon={<Copy size={14} />} onClick={() => void handleCopy(detail.body, "已复制全文")}>复制全文</Button>
