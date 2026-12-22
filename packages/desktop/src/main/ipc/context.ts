@@ -5,6 +5,7 @@ import type {
   GscSyncInput,
   GscSyncResult,
   ProjectId,
+  SiteIndexApi,
   SiteIndexError,
 } from "@siteindex/shared";
 import type { GscProjectSyncOptions } from "@siteindex/core";
@@ -25,6 +26,7 @@ export interface IpcDependencies {
   settings: SettingsStore;
   uiState: UiStateStore;
   updates: UpdateService;
+  mcpHost?: NonNullable<SiteIndexApi["mcpHost"]>;
   core: CoreService;
   projects: ProjectCatalog;
   /** Optional test seam; production defaults to Core's authoritative classifier. */
