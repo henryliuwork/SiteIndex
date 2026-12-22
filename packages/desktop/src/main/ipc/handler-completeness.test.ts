@@ -18,6 +18,13 @@ import type { IpcContext } from "./context.js";
 function testContext(): IpcContext {
   return {
     withProject: async <T>(_value: unknown, callback: (id: ProjectId) => Promise<T>) => callback("demo" as ProjectId),
+    mcpHost: {
+      status: vi.fn(async () => ({ addresses: ["192.168.77.5"], endpoint: null, certificatePem: null, keys: [] })),
+      start: vi.fn(async () => ({ addresses: ["192.168.77.5"], endpoint: "https://192.168.77.5:18443/mcp", certificatePem: "synthetic-public-certificate", keys: [] })),
+      stop: vi.fn(async () => ({ addresses: ["192.168.77.5"], endpoint: null, certificatePem: null, keys: [] })),
+      createKey: vi.fn(async () => ({ key: { id: "synthetic-key", label: "Synthetic agent", projectId: "demo" as ProjectId, createdAt: "2026-12-22T00:00:00Z" }, token: "synthetic-one-time-token" })),
+      revokeKey: vi.fn(async () => undefined),
+    },
     core: {
       workspace: {
         check: vi.fn(async () => ({ ok: true, invalid_entries: [] })),
@@ -193,6 +200,11 @@ describe("IPC handler completeness", () => {
     expect(registeredSet.has("erp.connect")).toBe(true);
     expect(registeredSet.has("erp.sync")).toBe(true);
     expect(registeredSet.has("erp.snapshot")).toBe(true);
+    expect(registeredSet.has("mcpHost.status")).toBe(true);
+    expect(registeredSet.has("mcpHost.start")).toBe(true);
+    expect(registeredSet.has("mcpHost.stop")).toBe(true);
+    expect(registeredSet.has("mcpHost.createKey")).toBe(true);
+    expect(registeredSet.has("mcpHost.revokeKey")).toBe(true);
   });
 
   it("routes the ERP status method through the preload bridge without exposing credentials", async () => {

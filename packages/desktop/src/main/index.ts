@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   createCoreService,
   inspectProjectStorageLocation,
+  readRemoteMcpTool,
   syncProjectSearchAnalytics,
   type CoreService,
   type CoreServiceContext,
@@ -36,13 +37,14 @@ import { createWindowManager } from "./window-manager.js";
 import { backgroundPolicy, type BackgroundPolicy } from "./background-policy.js";
 import { backgroundSchedulerArgument, createAppTray, updateLoginAutostart, type AppTray } from "./app-background.js";
 import { registerWordPressCredentialHandlers } from "./wordpress-credential-ipc.js";
-import { createWordPressCredentialVault } from "./wordpress-credential-vault.js";
+import { createWordPressCredentialVault, resolveWordPressCredentialDirectory } from "./wordpress-credential-vault.js";
 import { createErpCredentialVault } from "./erp-credential-vault.js";
 import { createWordPressMediaCredentialProvider } from "./wordpress-media-credential-provider.js";
 import { createGscOAuthService } from "./gsc-oauth.js";
 import { isHostedWindowsAcceptanceMode } from "./hosted-acceptance-mode.js";
 import { createEdmIndexSaveAs, resolveEdmIndexDefaultPath } from "./edm-index-save-as.js";
 import { isMediaPrepareReady } from "./media-readiness.js";
+import { createMcpHostService, type McpHostService } from "./mcp-host-service.js";
 import {
   inspectProfilePaths,
   profilePathsAreContained,
@@ -70,6 +72,7 @@ const mainDirectory = dirname(fileURLToPath(import.meta.url));
 const fallbackPath = resolve(mainDirectory, "../renderer/fallback.html");
 const devUiUrl = process.env.SITEINDEX_UI_URL ?? "http://localhost:5173";
 let projectCatalog: ProjectCatalog | null = null;
+let mcpHostService: McpHostService | null = null;
 let isShuttingDown = false;
 let launchHidden = process.platform === "win32" && process.argv.includes(backgroundSchedulerArgument);
 let systemTray: AppTray | null = null;
@@ -272,9 +275,11 @@ if (!hasSingleInstanceLock) {
       void Promise.all([
         jobs.shutdown(),
         projectCatalog?.close(),
+        mcpHostService?.stop().catch(() => undefined),
         startupScheduleReconciliation?.catch(() => undefined),
       ]).finally(() => {
         projectCatalog = null;
+        mcpHostService = null;
         app.quit();
       });
     });
@@ -336,6 +341,34 @@ if (!hasSingleInstanceLock) {
     const coreService = createCoreService(coreContext);
     mediaCore = coreService;
     core = coreService;
+    let mcpHost: McpHostService | undefined;
+    try {
+      const credentialDirectory = resolveWordPressCredentialDirectory({
+        platform: process.platform,
+        localAppData: process.env.LOCALAPPDATA,
+        homeDirectory: app.getPath("home"),
+      });
+      mcpHost = createMcpHostService({
+        vaultPath: join(credentialDirectory, "mcp-host.vault.json"),
+        appVersion: app.getVersion(),
+        safeStorage: {
+          isAsyncEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
+          encryptStringAsync: (plainText) => safeStorage.encryptStringAsync(plainText),
+          decryptStringAsync: (encrypted) => safeStorage.decryptStringAsync(encrypted),
+        },
+        resolveProject: (id) => catalog.resolveProject(id),
+        readTool: (id, call) => {
+          switch (call.name) {
+            case "product_sku_brief": return readRemoteMcpTool(coreService, id, call.name, call.args);
+            case "edm_candidates": return readRemoteMcpTool(coreService, id, call.name, call.args);
+            case "seo_page_brief": return readRemoteMcpTool(coreService, id, call.name, call.args);
+          }
+        },
+      });
+      mcpHostService = mcpHost;
+    } catch {
+      mcpHostService = null;
+    }
     const listLocalProjectEntries = async () => {
       const entries = await catalog.refresh(currentSettings);
       const inspections = await Promise.all(
@@ -557,6 +590,7 @@ if (!hasSingleInstanceLock) {
     registerIpcHandlers({
       logError: errorLogger,
       updates,
+      mcpHost,
       settings: settingsStore,
       uiState: createUiStateStore(async () => (await settingsStore.get()).cache_dir),
       core: coreService,

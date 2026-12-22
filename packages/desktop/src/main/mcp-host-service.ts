@@ -9,7 +9,7 @@ import { Readable } from "node:stream";
 import { McpServer, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
 import selfsigned from "selfsigned";
 import * as z from "zod/v4";
-import type { ProjectId } from "@siteindex/shared";
+import type { McpHostCreateKeyResult, McpHostKey, McpHostStatus, ProjectId } from "@siteindex/shared";
 import type { SafeStorageAdapter } from "./wordpress-credential-vault.js";
 
 const VAULT_VERSION = 1;
@@ -19,25 +19,6 @@ export type McpHostToolCall =
   | { name: "product_sku_brief"; args: { sku: string } }
   | { name: "edm_candidates"; args: { limit?: number } }
   | { name: "seo_page_brief"; args: { url: string } };
-
-export interface McpHostKey {
-  id: string;
-  label: string;
-  projectId: ProjectId;
-  createdAt: string;
-}
-
-export interface McpHostCreateKeyResult {
-  key: McpHostKey;
-  token: string;
-}
-
-export interface McpHostStatus {
-  addresses: string[];
-  endpoint: string | null;
-  certificatePem: string | null;
-  keys: McpHostKey[];
-}
 
 interface StoredKey extends McpHostKey {
   tokenSha256: string;

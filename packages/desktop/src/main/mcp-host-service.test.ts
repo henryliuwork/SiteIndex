@@ -96,6 +96,32 @@ afterEach(async () => {
 });
 
 describe("MCP host service", () => {
+  it("does not access local storage, certificates, or network interfaces until explicitly used", () => {
+    const safeStorage = {
+      isAsyncEncryptionAvailable: vi.fn(async () => false),
+      encryptStringAsync: vi.fn(async () => Buffer.alloc(0)),
+      decryptStringAsync: vi.fn(async () => ({ result: "", shouldReEncrypt: false })),
+    };
+    const getLocalIPv4Addresses = vi.fn(() => [] as string[]);
+    const generateCertificate = vi.fn(async () => ({ privateKeyPem: "", certificatePem: "" }));
+    const createListener = vi.fn(() => ({ listen: async () => undefined, close: async () => undefined }));
+
+    expect(() => createMcpHostService({
+      vaultPath: path.join(root, "mcp-host.vault.json"),
+      appVersion: "synthetic-version",
+      safeStorage,
+      resolveProject: () => projectPath,
+      readTool: async () => null,
+      getLocalIPv4Addresses,
+      generateCertificate,
+      createListener,
+    })).not.toThrow();
+    expect(safeStorage.isAsyncEncryptionAvailable).not.toHaveBeenCalled();
+    expect(getLocalIPv4Addresses).not.toHaveBeenCalled();
+    expect(generateCertificate).not.toHaveBeenCalled();
+    expect(createListener).not.toHaveBeenCalled();
+  });
+
   it("allows only private and CGNAT IPv4 addresses", () => {
     expect(isAllowedMcpHostAddress("10.4.1.2")).toBe(true);
     expect(isAllowedMcpHostAddress("172.31.1.2")).toBe(true);

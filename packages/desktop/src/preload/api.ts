@@ -9,6 +9,7 @@ export interface IpcTransport {
 const IPC_ERROR_PREFIX = "__SITEINDEX_IPC_ERROR__:";
 type UiStateApi = NonNullable<SiteIndexApi["uiState"]>;
 type UpdatesApi = NonNullable<SiteIndexApi["updates"]>;
+type McpHostApi = NonNullable<SiteIndexApi["mcpHost"]>;
 type SkuApi = NonNullable<SiteIndexApi["sku"]>;
 type WorkspaceApi = NonNullable<SiteIndexApi["workspace"]>;
 type MediaApi = NonNullable<SiteIndexApi["media"]>;
@@ -63,6 +64,13 @@ export function createApiBridge(transport: IpcTransport): SiteIndexApi {
       download: () => invoke<UpdatesApi["download"]>("updates.download"),
       install: () => invoke<UpdatesApi["install"]>("updates.install"),
       onStatus: (callback: Parameters<UpdatesApi["onStatus"]>[0]) => listen("updates.onStatus", callback),
+    },
+    mcpHost: {
+      status: () => invoke<McpHostApi["status"]>("mcpHost.status"),
+      start: (...args) => invoke<McpHostApi["start"]>("mcpHost.start", ...args),
+      stop: () => invoke<McpHostApi["stop"]>("mcpHost.stop"),
+      createKey: (...args) => invoke<McpHostApi["createKey"]>("mcpHost.createKey", ...args),
+      revokeKey: (...args) => invoke<McpHostApi["revokeKey"]>("mcpHost.revokeKey", ...args),
     },
     app: {
       version: () => invoke<SiteIndexApi["app"]["version"]>("app.version"),

@@ -1,6 +1,32 @@
 import { describe, expect, it, vi } from "vitest";
 import { createApiBridge } from "./api.js";
 
+describe("MCP host API bridge", () => {
+  it("forwards status, start, stop, createKey, and revokeKey", async () => {
+    const status = { addresses: ["192.168.77.5"], endpoint: null, certificatePem: null, keys: [] };
+    const created = {
+      key: { id: "key-1", label: "Synthetic agent", projectId: "fixture-project", createdAt: "2026-12-22T00:00:00Z" },
+      token: "synthetic-one-time-token",
+    };
+    const responses: unknown[] = [status, status, status, created, undefined];
+    const invoke = vi.fn(async () => responses.shift());
+    const bridge = createApiBridge({ invoke, listen: () => () => undefined });
+
+    await expect(bridge.mcpHost?.status()).resolves.toEqual(status);
+    await expect(bridge.mcpHost?.start({ address: "192.168.77.5", port: 18443 })).resolves.toEqual(status);
+    await expect(bridge.mcpHost?.stop()).resolves.toEqual(status);
+    await expect(bridge.mcpHost?.createKey({ label: "Synthetic agent", projectId: "fixture-project" })).resolves.toEqual(created);
+    await expect(bridge.mcpHost?.revokeKey("key-1")).resolves.toBeUndefined();
+    expect(invoke.mock.calls).toEqual([
+      ["si:mcpHost.status"],
+      ["si:mcpHost.start", { address: "192.168.77.5", port: 18443 }],
+      ["si:mcpHost.stop"],
+      ["si:mcpHost.createKey", { label: "Synthetic agent", projectId: "fixture-project" }],
+      ["si:mcpHost.revokeKey", "key-1"],
+    ]);
+  });
+});
+
 describe("createApiBridge IPC errors", () => {
   it("preserves a production media readiness error through the transparent bridge", async () => {
     const invoke = vi.fn(async () => {
