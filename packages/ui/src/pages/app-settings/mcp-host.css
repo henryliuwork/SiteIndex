@@ -1,0 +1,35 @@
+.si-mcp-host-card { gap: var(--space-3); }
+.si-mcp-host-status-row { display: grid; min-width: 0; grid-template-columns: auto auto minmax(0,1fr) auto; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--color-line-soft); }
+.si-mcp-host-status-row > strong, .si-mcp-host-field > span { color: var(--color-ink); font-size: var(--fs-sub-title); font-weight: var(--fw-sub-title); }
+.si-mcp-host-endpoint { min-width: 0; overflow-wrap: anywhere; color: var(--color-ink-2); font: var(--fw-mono) var(--fs-mono)/var(--lh-mono) var(--font-mono); }
+.si-mcp-host-muted, .si-mcp-host-inline-state { min-width: 0; color: var(--color-muted); font-size: var(--fs-body); line-height: var(--lh-body); }
+.si-mcp-host-start-row { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr) 120px auto; align-items: end; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--color-line-soft); }
+.si-mcp-host-field { display: grid; min-width: 0; gap: var(--space-2); }
+.si-mcp-host-field .si-text-field { width: 100%; }
+.si-mcp-host-start-row > .si-mcp-host-inline-state { grid-column: 1 / -1; margin: 0; }
+.si-mcp-host-actions { display: flex; justify-content: flex-end; padding: var(--space-2) 0; }
+.si-mcp-host-certificate { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--color-line-soft); border-radius: var(--radius-control); background: var(--color-subtle); }
+.si-mcp-host-certificate summary { color: var(--color-brand-strong); cursor: pointer; }
+.si-mcp-host-certificate p { margin: 0; color: var(--color-muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.si-mcp-host-certificate pre, .si-mcp-secret-config { max-height: 180px; margin: 0; padding: var(--space-3); overflow: auto; border: 1px solid var(--color-line-soft); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-ink-2); font: var(--fw-mono) var(--fs-mono)/var(--lh-mono) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.si-mcp-host-keys { display: grid; min-width: 0; gap: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-line-soft); }
+.si-mcp-host-keys > header { display: grid; gap: var(--space-1); }
+.si-mcp-host-keys h3 { margin: 0; color: var(--color-ink); font-size: var(--fs-sub-title); font-weight: var(--fw-sub-title); }
+.si-mcp-host-keys > header > span, .si-mcp-host-key-copy > span { color: var(--color-muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.si-mcp-host-create-key { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; align-items: end; gap: var(--space-3); }
+.si-mcp-host-create-key > small { grid-column: 1 / -1; color: var(--color-muted); font-size: var(--fs-caption); }
+.si-mcp-host-key-list { display: grid; min-width: 0; }
+.si-mcp-host-key { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--color-line-soft); }
+.si-mcp-host-key-copy { display: grid; min-width: 0; gap: var(--space-1); }
+.si-mcp-host-key-copy > strong { overflow-wrap: anywhere; color: var(--color-ink); font-size: var(--fs-body); }
+.si-mcp-secret-dialog { display: grid; max-width: min(640px, calc(100vw - var(--space-6))); gap: var(--space-3); }
+.si-mcp-secret-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.si-mcp-secret-heading .si-dialog-title { margin: 0; }
+.si-mcp-secret-close { display: inline-grid; width: var(--control-height); height: var(--control-height); flex: none; place-items: center; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--color-muted); cursor: pointer; }
+.si-mcp-secret-close:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+@media (max-width: 640px) {
+  .si-mcp-host-status-row, .si-mcp-host-start-row, .si-mcp-host-create-key { grid-template-columns: 1fr; align-items: start; }
+  .si-mcp-host-status-row > .si-mcp-host-inline-state, .si-mcp-host-create-key > small { grid-column: auto; }
+  .si-mcp-host-key { grid-template-columns: minmax(0,1fr); align-items: start; }
+  .si-mcp-secret-dialog { max-height: calc(100vh - var(--space-6)); overflow-y: auto; }
+}
