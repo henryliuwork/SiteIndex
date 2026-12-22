@@ -55,4 +55,6 @@ export {
   type AppendAgentActivityOptions,
 } from "./agent-activity";
 export { computeProjectChanges } from "./changes";
+export { readRemoteMcpTool } from "./remote-mcp";
+export type { RemoteMcpService, RemoteMcpToolArgs, RemoteMcpToolName, RemoteMcpToolResultMap } from "./remote-mcp";
 export const CORE_SCHEMA_VERSION = SCHEMA_VERSION;
