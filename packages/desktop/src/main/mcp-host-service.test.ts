@@ -1,0 +1,214 @@
+import { X509Certificate } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProjectId } from "@siteindex/shared";
+import {
+  createMcpHostCertificate,
+  createMcpHostService,
+  isAllowedMcpHostAddress,
+  validateMcpHostRequestTarget,
+  type McpHostService,
+} from "./mcp-host-service.js";
+
+const PROJECT_ID = "synthetic-project" as ProjectId;
+const ADDRESS = "192.168.77.5";
+const PORT = 18443;
+const EXPECTED_HOST = `${ADDRESS}:${PORT}`;
+
+let root: string;
+let projectPath: string;
+let service: McpHostService;
+let handler: ((request: Request) => Promise<Response>) | null;
+let calls: Array<{ projectId: ProjectId; name: string; args: unknown }>;
+let generateCertificate: ReturnType<typeof vi.fn>;
+
+function fakeSafeStorage() {
+  return {
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async (value: string) => Buffer.from(`synthetic-encrypted:${value}`, "utf8"),
+    decryptStringAsync: async (value: Buffer) => ({ result: value.toString("utf8").slice("synthetic-encrypted:".length), shouldReEncrypt: false }),
+  };
+}
+
+function createService(vaultPath: string, resolveProject: () => string = () => projectPath) {
+  return createMcpHostService({
+    vaultPath,
+    appVersion: "synthetic-version",
+    safeStorage: fakeSafeStorage(),
+    resolveProject: () => resolveProject(),
+    getLocalIPv4Addresses: () => [ADDRESS, "100.64.8.2", "203.0.113.9"],
+    generateCertificate,
+    readTool: async (projectId, call) => {
+      calls.push({ projectId, name: call.name, args: call.args });
+      return { data: { synthetic: true }, metadata: { collected_at: "2026-12-01T00:00:00Z", quality: "complete", missing_fields: [] } };
+    },
+    createListener: (_certificate, host, requestHandler) => {
+      expect(host).toBe(EXPECTED_HOST);
+      handler = requestHandler;
+      return {
+        listen: async (address, port) => {
+          expect(address).toBe(ADDRESS);
+          expect(port).toBe(PORT);
+        },
+        close: async () => { handler = null; },
+      };
+    },
+  });
+}
+
+async function postRequest(token: string, body: unknown, overrides: Record<string, string> = {}) {
+  if (!handler) throw new Error("synthetic listener was not started");
+  return handler(new Request(`https://${EXPECTED_HOST}/mcp`, {
+    method: "POST",
+    headers: {
+      host: EXPECTED_HOST,
+      origin: `https://${EXPECTED_HOST}`,
+      authorization: `Bearer ${token}`,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+      "mcp-protocol-version": "2025-03-26",
+      ...overrides,
+    },
+    body: JSON.stringify(body),
+  }));
+}
+
+beforeEach(async () => {
+  root = await mkdtemp(path.join(tmpdir(), "siteindex-mcp-host-synthetic-"));
+  projectPath = path.join(root, "project-one");
+  const alternatePath = path.join(root, "project-two");
+  await mkdir(projectPath);
+  await mkdir(alternatePath);
+  handler = null;
+  calls = [];
+  generateCertificate = vi.fn(async (address: string) => ({
+    privateKeyPem: `synthetic-private-${address}`,
+    certificatePem: `synthetic-public-${address}`,
+  }));
+  service = createService(path.join(root, "mcp-host.vault.json"));
+});
+
+afterEach(async () => {
+  handler = null;
+  await rm(root, { recursive: true, force: true });
+});
+
+describe("MCP host service", () => {
+  it("allows only private and CGNAT IPv4 addresses", () => {
+    expect(isAllowedMcpHostAddress("10.4.1.2")).toBe(true);
+    expect(isAllowedMcpHostAddress("172.31.1.2")).toBe(true);
+    expect(isAllowedMcpHostAddress("192.168.77.5")).toBe(true);
+    expect(isAllowedMcpHostAddress("100.64.8.2")).toBe(true);
+    expect(isAllowedMcpHostAddress("127.0.0.1")).toBe(false);
+    expect(isAllowedMcpHostAddress("203.0.113.9")).toBe(false);
+    expect(isAllowedMcpHostAddress("0.0.0.0")).toBe(false);
+  });
+
+  it("statically rejects unexpected methods, hosts, origins, and paths before Request construction", () => {
+    expect(validateMcpHostRequestTarget("POST", "/mcp", EXPECTED_HOST, undefined, EXPECTED_HOST)).toMatchObject({ ok: true });
+    expect(validateMcpHostRequestTarget("PUT", "/mcp", EXPECTED_HOST, undefined, EXPECTED_HOST)).toMatchObject({ ok: false, status: 405 });
+    expect(validateMcpHostRequestTarget("POST", "/other", EXPECTED_HOST, undefined, EXPECTED_HOST)).toMatchObject({ ok: false, status: 404 });
+    expect(validateMcpHostRequestTarget("POST", "http://203.0.113.9/mcp", EXPECTED_HOST, undefined, EXPECTED_HOST)).toMatchObject({ ok: false, status: 404 });
+    expect(validateMcpHostRequestTarget("POST", "/mcp", "203.0.113.9:18443", undefined, EXPECTED_HOST)).toMatchObject({ ok: false, status: 403 });
+    expect(validateMcpHostRequestTarget("POST", "/mcp", EXPECTED_HOST, "https://other.example.test", EXPECTED_HOST)).toMatchObject({ ok: false, status: 403 });
+    expect(validateMcpHostRequestTarget("POST", "http://[bad/mcp", EXPECTED_HOST, undefined, EXPECTED_HOST)).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("creates a SAN certificate for a synthetic IP address", async () => {
+    const certificate = await createMcpHostCertificate(ADDRESS);
+    const parsed = new X509Certificate(certificate.certificatePem);
+    expect(parsed.subjectAltName).toContain(`IP Address:${ADDRESS}`);
+    expect(certificate.privateKeyPem).toContain("PRIVATE KEY");
+  });
+
+  it("binds an authorization to one project path and exposes only the certificate", async () => {
+    const created = await service.createKey({ label: "Synthetic agent", projectId: PROJECT_ID });
+    const vaultText = await readFile(path.join(root, "mcp-host.vault.json"), "utf8");
+    expect(vaultText).not.toContain(created.token);
+    const started = await service.start({ address: ADDRESS, port: PORT });
+    expect(started).toMatchObject({
+      endpoint: `https://${EXPECTED_HOST}/mcp`,
+      certificatePem: `synthetic-public-${ADDRESS}`,
+      keys: [created.key],
+    });
+    expect(JSON.stringify(started)).not.toContain("synthetic-private");
+    expect(await readFile(path.join(root, "mcp-host.vault.json"), "utf8")).not.toContain("synthetic-private");
+
+    const unauthorized = await postRequest("invalid-token-synthetic-123456789012345678901", { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect(unauthorized.status).toBe(401);
+    const wrongOrigin = await postRequest(created.token, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { origin: "https://other.example.test" });
+    expect(wrongOrigin.status).toBe(403);
+    const wrongHost = await postRequest(created.token, { jsonrpc: "2.0", id: 3, method: "tools/list" }, { host: "203.0.113.9:18443" });
+    expect(wrongHost.status).toBe(403);
+
+    const initialize = await postRequest(created.token, {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "synthetic-client", version: "1" } },
+    });
+    expect(initialize.status).toBe(200);
+    expect(await initialize.json()).toMatchObject({ result: { serverInfo: { name: "siteindex", version: "synthetic-version" } } });
+    const toolList = await postRequest(created.token, { jsonrpc: "2.0", id: 5, method: "tools/list" });
+    const toolListBody = await toolList.json() as { result?: { tools?: Array<{ name: string }> } };
+    expect(toolList.status).toBe(200);
+    expect(toolListBody.result?.tools?.map((tool) => tool.name).sort()).toEqual([
+      "edm_candidates", "product_sku_brief", "seo_page_brief",
+    ]);
+    const toolCall = await postRequest(created.token, {
+      jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "product_sku_brief", arguments: { sku: "SYN-001" } },
+    });
+    const toolCallText = JSON.stringify(await toolCall.json());
+    expect(toolCall.status).toBe(200);
+    expect(toolCallText).toContain("collected_at");
+    expect(calls).toEqual([{ projectId: PROJECT_ID, name: "product_sku_brief", args: { sku: "SYN-001" } }]);
+    const edmCall = await postRequest(created.token, {
+      jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "edm_candidates", arguments: {} },
+    });
+    expect(edmCall.status).toBe(200);
+    expect(calls[1]).toEqual({ projectId: PROJECT_ID, name: "edm_candidates", args: { limit: 20 } });
+    const oversize = await postRequest(created.token, {
+      jsonrpc: "2.0", id: 8, method: "tools/list", params: { padding: "x".repeat(65 * 1024) },
+    });
+    expect(oversize.status).toBe(413);
+    const invalidLimit = await postRequest(created.token, {
+      jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "edm_candidates", arguments: { limit: 51 } },
+    });
+    expect(invalidLimit.status).toBe(200);
+    expect(calls).toHaveLength(2);
+
+    const movedPath = path.join(root, "project-two");
+    const movedService = createService(path.join(root, "mcp-host.vault.json"), () => movedPath);
+    await movedService.start({ address: ADDRESS, port: PORT });
+    const stale = await postRequest(created.token, { jsonrpc: "2.0", id: 7, method: "tools/list" });
+    expect(stale.status).toBe(403);
+    await movedService.stop();
+    const stopped = await service.stop();
+    expect(stopped).toMatchObject({ endpoint: null, keys: [created.key], certificatePem: `synthetic-public-${ADDRESS}` });
+    expect(handler).toBeNull();
+  });
+
+  it("reuses the certificate across restart and removes revoked grants", async () => {
+    const created = await service.createKey({ label: "Synthetic agent", projectId: PROJECT_ID });
+    await service.start({ address: ADDRESS, port: PORT });
+    await service.stop();
+    const restarted = createService(path.join(root, "mcp-host.vault.json"));
+    const status = await restarted.start({ address: ADDRESS, port: PORT });
+    expect(status.certificatePem).toBe(`synthetic-public-${ADDRESS}`);
+    expect(generateCertificate).toHaveBeenCalledOnce();
+    await restarted.revokeKey(created.key.id);
+    expect((await restarted.status()).keys).toEqual([]);
+    const rejectedAfterRevoke = await postRequest(created.token, { jsonrpc: "2.0", id: 10, method: "tools/list" });
+    expect(rejectedAfterRevoke.status).toBe(401);
+    await restarted.stop();
+  });
+
+  it("rejects public, loopback, and unregistered bind addresses without opening a listener", async () => {
+    await expect(service.start({ address: "203.0.113.9", port: PORT })).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await expect(service.start({ address: "127.0.0.1", port: PORT })).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await expect(service.start({ address: "192.168.77.6", port: PORT })).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    expect(handler).toBeNull();
+  });
+});
