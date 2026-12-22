@@ -156,11 +156,6 @@ export const PENDING_HANDLERS: readonly string[] = [
   "gsc.listProperties",
   "gsc.selectProperty",
   "gsc.sync",
-  "mcpHost.status",
-  "mcpHost.start",
-  "mcpHost.stop",
-  "mcpHost.createKey",
-  "mcpHost.revokeKey",
 ];
 
 export type ApiInvokeMethod = (typeof API_INVOKE_METHODS)[number];
