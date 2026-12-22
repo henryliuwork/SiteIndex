@@ -53,6 +53,40 @@ describe("SkillsPage skill catalog", () => {
     expect((await mockApi.skills.get("sku-media-enrich")).info.writes).toEqual(["index/ledgers/sku_tags.csv"]);
   });
 
+  it("keeps the 11-item Skill list independently scrollable and identifies MC Send in full", async () => {
+    const mockApi = createMockApi();
+    const currentSkills = await mockApi.skills.list();
+    const detail = await mockApi.skills.get("siteindex-edm-manual-image");
+    const targets = await mockApi.skills.targets("siteindex-edm-manual-image");
+    const extraNames = ["example-skill-09", "example-skill-10", "siteindex-edm-mc-send"];
+    const fixture = [...currentSkills, ...extraNames.map((name) => ({
+      name,
+      version: "1.0.0",
+      description: "合成测试 Skill",
+      has_update: false,
+      reads: [],
+      writes: [],
+    }))];
+    vi.spyOn(mockApi.skills, "list").mockResolvedValue(fixture);
+    vi.spyOn(mockApi.skills, "get").mockImplementation(async (name) => ({ ...detail, info: { ...detail.info, name } }));
+    vi.spyOn(mockApi.skills, "targets").mockResolvedValue(targets);
+    setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={queryClient}><ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
+
+    const mcSend = await screen.findByRole("radio", { name: /siteindex-edm-mc-send/ });
+    const list = mcSend.closest(".si-skill-choice-list");
+    expect(within(list as HTMLElement).getAllByRole("radio")).toHaveLength(11);
+    const pageBody = document.querySelector(".si-page-frame-body") as HTMLElement;
+    pageBody.scrollTop = 160;
+    const pageScrollBeforeSelect = pageBody.scrollTop;
+    fireEvent.click(mcSend);
+    expect(pageBody.scrollTop).toBe(pageScrollBeforeSelect);
+    expect((mcSend as HTMLInputElement).checked).toBe(true);
+    await waitFor(() => expect(screen.getAllByText("siteindex-edm-mc-send", { selector: "code" })).toHaveLength(2));
+    expect(screen.getByRole("heading", { name: "Skill 中心" })).toBeTruthy();
+  });
+
   it("renders a top-level empty state when the Skills API returns no items", async () => {
     const mockApi = createMockApi();
     vi.spyOn(mockApi.skills, "list").mockResolvedValue([]);
