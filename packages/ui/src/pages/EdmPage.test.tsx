@@ -455,6 +455,61 @@ describe("EdmPage D-5", () => {
     expect(await screen.findByText("已复制 2 个图片 URL。")).toBeTruthy();
   }, 15_000);
 
+  it("未保存首图提供取消或仅复制已保存版本，均不写入草稿", async () => {
+    enableTableRows();
+    const row = mediaImageRow("DEMO-COPY-SAVED", "https://images.example.test/demo/feed.jpg", "https://images.example.test/demo/saved.jpg");
+    const { mockApi, setManualImage } = await renderEdmPage(true, true, [row]);
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "选择当前页全部行" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: `${row.sku} 手动首图地址` }), { target: { value: "https://images.example.test/demo/unsaved.jpg" } });
+    fireEvent.click(screen.getByRole("button", { name: "复制图片 URL" }));
+    const prompt = await screen.findByRole("dialog", { name: "所选商品有未保存的手动首图" });
+    fireEvent.click(within(prompt).getByRole("button", { name: "取消" }));
+    expect(setManualImage).not.toHaveBeenCalled();
+    expect(copyText).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "复制图片 URL" }));
+    const savedChoice = await screen.findByRole("dialog", { name: "所选商品有未保存的手动首图" });
+    fireEvent.click(within(savedChoice).getByRole("button", { name: "仅复制已保存版本" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("https://images.example.test/demo/saved.jpg"));
+    expect(setManualImage).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it("保存后复制等待读回并采用 Agent 当前使用的首图", async () => {
+    enableTableRows();
+    const row = { ...mediaImageRow("DEMO-COPY-AFTER-SAVE", "https://images.example.test/demo/feed.jpg", "https://images.example.test/demo/saved.jpg"), preferred_source: "manual" as const };
+    const otherRow = mediaImageRow("DEMO-COPY-OTHER-DRAFT", "https://images.example.test/demo/other-feed.jpg");
+    let currentRows = [row, otherRow];
+    const { mockApi, listImages, setManualImage } = await renderEdmPage(true, true, currentRows);
+    listImages.mockImplementation(async () => ({ rows: currentRows, total: currentRows.length }));
+    setManualImage.mockImplementation(async (_id, sku, url) => {
+      currentRows = currentRows.map((item) => item.sku === sku ? { ...item, manual_image_url: url, used: url ? "manual" : "feed" } : item);
+      return currentRows.find((item) => item.sku === sku)!;
+    });
+    const copyText = vi.spyOn(mockApi.shell, "copyText");
+    const table = await screen.findByRole("region", { name: "edm.images 数据表" });
+    const toolbar = table.querySelector(".si-table-toolbar");
+    const skuHeader = within(table).getByRole("columnheader", { name: "SKU" });
+    fireEvent.click(await within(table).findByRole("checkbox", { name: "选择第 1 行" }));
+    expect(table.querySelector(".si-table-toolbar")).toBe(toolbar);
+    expect(within(table).getByRole("columnheader", { name: "SKU" })).toBe(skuHeader);
+    fireEvent.change(await screen.findByRole("textbox", { name: `${row.sku} 手动首图地址` }), { target: { value: "https://images.example.test/demo/new-manual.jpg" } });
+    const otherDraft = "https://images.example.test/demo/other-unsaved.jpg";
+    fireEvent.change(await screen.findByRole("textbox", { name: `${otherRow.sku} 手动首图地址` }), { target: { value: otherDraft } });
+    fireEvent.click(screen.getByRole("button", { name: "复制图片 URL" }));
+    const prompt = await screen.findByRole("dialog", { name: "所选商品有未保存的手动首图" });
+    fireEvent.click(within(prompt).getByRole("button", { name: "保存后复制" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("https://images.example.test/demo/new-manual.jpg"));
+    expect(await screen.findByText("已保存 1 条手动首图并复制 1 个图片 URL。")).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: `${otherRow.sku} 手动首图地址` }) as HTMLInputElement).value).toBe(otherDraft);
+    setManualImage.mockRejectedValueOnce(new Error("synthetic save failure"));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "选择第 2 行" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制图片 URL" }));
+    fireEvent.click(await within(await screen.findByRole("dialog", { name: "所选商品有未保存的手动首图" })).findByRole("button", { name: "保存后复制" }));
+    expect(await screen.findByText("已保存 0 条手动首图；1 条保存失败，草稿已保留，图片 URL 未复制。")).toBeTruthy();
+    expect(copyText).toHaveBeenCalledTimes(1);
+  }, 15_000);
+
   it("部分缺图时仅复制有图项并报告数量，全缺图时不改剪贴板", async () => {
     enableTableRows();
     const rows = [

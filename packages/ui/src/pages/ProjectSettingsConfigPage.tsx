@@ -585,7 +585,7 @@ export function ProjectSettingsConfigPage() {
           <TextField label="推荐冷却期（天）" type="number" value={String(draft.edm?.cooldown_days ?? 21)} onChange={(value) => patchEdm("cooldown_days", Number(value) || 0)} />
           <TextField label="UTM source" value={draft.edm?.utm?.source ?? ""} onChange={(value) => patchEdm("utm", { ...draft.edm?.utm, source: value })} />
           <TextField label="UTM medium" value={draft.edm?.utm?.medium ?? ""} onChange={(value) => patchEdm("utm", { ...draft.edm?.utm, medium: value })} />
-          <SelectField label="图片优先级" value={(draft.edm?.image_priority ?? ["feed", "manual"]).join(",")} options={[{ value: "feed,manual", label: "抓取首图 → 手动首图" }, { value: "manual,feed", label: "手动首图 → 抓取首图" }]} onChange={(value) => patchEdm("image_priority", value.split(",") as NonNullable<SiteConfig["edm"]>["image_priority"])} />
+          <div className="si-config-field"><span>图片取用规则</span><InfoTooltip label="图片取用规则" content="在 EDM 按 SKU 选择“Agent 使用”的图片；未单独选择时优先使用有效手动首图，再使用抓取首图。都没有时标记为待补图。" /></div>
         </div><TextField label="默认受众" value={String(draft.integrations?.mailchimp?.audience ?? "")} placeholder="Mailchimp audience / segment" onChange={(value) => patch("integrations", { ...draft.integrations, mailchimp: { ...draft.integrations?.mailchimp, audience: value } })} /></ConfigCard>
 
         <ConfigCard id="integrations" title="集成与预留数据源"><div className="si-config-grid si-config-grid-2">

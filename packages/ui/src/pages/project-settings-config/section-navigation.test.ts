@@ -52,5 +52,6 @@ describe("项目配置区块导航", () => {
     expect(filesRoute).toContain("ProjectSettingsConfigPage");
     expect(inventorySource).toContain("/settings/config?section=watched-categories");
     expect(inventorySource).not.toContain("/settings/config#watched-categories");
+    expect(source).toContain("未单独选择时优先使用有效手动首图，再使用抓取首图");
   });
 });
