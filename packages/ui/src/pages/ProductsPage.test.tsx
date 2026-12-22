@@ -241,12 +241,12 @@ describe("产品页正价与来源库存口径", () => {
     const input = screen.getByRole("searchbox", { name: "搜索产品与 SKU" }) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "虚构" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    fireEvent.click(screen.getByRole("checkbox", { name: "仅关注分类" }));
+    fireEvent.click(within(document.querySelector(".si-products-filter-wide") as HTMLElement).getByRole("checkbox", { name: "仅关注分类" }));
     const row = await screen.findByText("虚构组合商品子款", { selector: "strong" });
     fireEvent.click(screen.getByRole("button", { name: "SKU" }));
     const sortHeader = screen.getByRole("columnheader", { name: /SKU/ });
     expect(sortHeader.getAttribute("aria-sort")).toBe("ascending");
-    const watched = screen.getByRole("checkbox", { name: "仅关注分类" });
+    const watched = within(document.querySelector(".si-products-filter-wide") as HTMLElement).getByRole("checkbox", { name: "仅关注分类" });
     fireEvent.click(row);
     const drawer = await screen.findByRole("dialog");
     const calls = vi.mocked(mockApi.products.list).mock.calls.length;
@@ -324,9 +324,10 @@ describe("产品页正价与来源库存口径", () => {
       expect(findCell(row, "库存状态")).toBe(expected);
       expect(findCell(row, "来源")).toBe(index % 2 ? "Feed" : "页面发现");
     }
-    const sourceFilter = screen.getByRole("combobox", { name: "商品来源" });
+    const wideFilters = within(document.querySelector(".si-products-filter-wide") as HTMLElement);
+    const sourceFilter = wideFilters.getByRole("combobox", { name: "商品来源" });
     expect(sourceFilter.closest(".si-table-toolbar")).toBeTruthy();
-    fireEvent.click(screen.getByRole("combobox", { name: "库存状态" }));
+    fireEvent.click(wideFilters.getByRole("combobox", { name: "库存状态" }));
     fireEvent.click(await screen.findByRole("option", { name: "缺货" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "查看 SOURCE-2 详情" })).toBeNull());
     expect(await screen.findByRole("button", { name: "查看 SOURCE-0 详情" })).toBeTruthy();
