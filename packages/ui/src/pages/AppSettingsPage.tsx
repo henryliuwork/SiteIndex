@@ -7,6 +7,7 @@ import { ApiErrorNotice, Button, Card, Chip, InfoTooltip, Input, InputWithAction
 import { ReleaseNotesMarkdown } from "../components/release-notes-markdown";
 import { displayVersion, formatUpdatePercent, updateStatusLabel, useAnyRunningJob, useUpdatesController } from "../updates";
 import { WordPressCredentialsCard } from "./app-settings/wordpress-credentials";
+import { McpHostSettings } from "./app-settings/mcp-host";
 import "./app-settings/page.css";
 
 const RELEASES_URL = "https://github.com/henryliuwork/SiteIndex/releases/latest";
@@ -14,6 +15,7 @@ const settingsTabs = [
   { value: "basic", label: "基本信息" },
   { value: "environment", label: "浏览器与命令行" },
   { value: "skills", label: "Agent 平台" },
+  { value: "mcp", label: "MCP 服务" },
   { value: "about", label: "关于" },
 ] as const;
 type SettingsTab = (typeof settingsTabs)[number]["value"];
@@ -312,6 +314,8 @@ export function AppSettingsPage() {
         </div>
       </Card>
       </>}
+
+      {activeTab === "mcp" && <McpHostSettings />}
 
       {activeTab === "skills" && <Card className="si-app-settings-card">
         <h2>Agent 平台 Skill 目录</h2>

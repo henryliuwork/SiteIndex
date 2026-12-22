@@ -145,6 +145,13 @@ describe("AppSettingsPage background options", () => {
     expect(screen.queryByRole("tab", { name: "通知" })).toBeNull();
   });
 
+  it("opens the optional MCP Host area from software settings", async () => {
+    await renderSettings();
+    fireEvent.click(await screen.findByRole("tab", { name: "MCP 服务" }));
+    expect(await screen.findByRole("heading", { name: "局域网与 VPN MCP 服务" })).toBeTruthy();
+    expect(await screen.findByText("已停止")).toBeTruthy();
+  });
+
   it("keeps another session's setting change and retries only the edited field after refresh", async () => {
     const { mockApi, save, externalUpdate } = await renderSettings();
     const closeToTray = await screen.findByRole("checkbox", { name: /关闭窗口时最小化到托盘/ });
