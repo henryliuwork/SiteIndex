@@ -7,7 +7,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { EdmCommandInput, EdmSkuIndexExportResult, JobResult, ListQuery, MediaPrepareSkuResult, RunLog, SkuGroupingRule, SkuImageFilters, SkuImageRow, StockStatus } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, DetailPanel, Drawer, DrawerState, FilterBar, FilterCheckbox, FilterPill, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, DetailPanel, Drawer, DrawerFooter, DrawerSection, DrawerState, FilterBar, FilterCheckbox, FilterPill, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
 import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
 import { SkuGroupingRuleDrawer } from "./products/sku-grouping-drawer";
 import { getEdmMediaCapability } from "./edm/media-capability";
@@ -227,22 +227,30 @@ function ImageThumbnail({ src, label }: { src: string | null; label: string }) {
     : <span className="si-edm-thumbnail-empty" role="img" aria-label={label}><ImageIcon size={16} /><small>{src ? "图片" : "无图片"}</small></span>;
 }
 
-function ManualImageCell({ projectId, row }: { projectId: string; row: SkuImageRow }) {
+type ManualImageDraftMap = Record<string, string>;
+function manualImageDraftKey(projectId: string, sku: string): string { return `${projectId}\0${sku}`; }
+
+function ManualImageCell({ projectId, row, draftsRef }: { projectId: string; row: SkuImageRow; draftsRef: { current: ManualImageDraftMap } }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [url, setUrl] = useState(row.manual_image_url ?? "");
-  useEffect(() => { setUrl(row.manual_image_url ?? ""); }, [row.manual_image_url]);
+  const key = manualImageDraftKey(projectId, row.sku);
+  const [url, setUrl] = useState(() => draftsRef.current[key] ?? row.manual_image_url ?? "");
+  useEffect(() => { setUrl(draftsRef.current[key] ?? row.manual_image_url ?? ""); }, [key, row.manual_image_url]);
   const mutation = useMutation({
     mutationFn: () => api.edm.setManualImage(projectId, row.sku, url.trim() || null),
-    onSuccess: async () => {
+    onSuccess: async (updated) => {
       const refreshed = await refreshEdmImageQueries(queryClient, projectId);
-      if (refreshed) toast.success("手动首图已保存。");
-      else toast.error("手动首图已保存，但关联数据刷新失败，请重新加载相关列表或检查结果。");
+      if (refreshed) {
+        delete draftsRef.current[key];
+        setUrl(updated.manual_image_url ?? "");
+        toast.success("手动首图已保存。");
+      } else toast.error("手动首图已保存，但关联数据刷新失败，请重新加载相关列表或检查结果。");
     },
     onError: (cause) => toast.error(apiErrorMessage(cause, "手动首图保存失败。")),
   });
-  return <InputWithAction className="si-edm-manual-cell" action={<Button disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? "保存中" : "保存"}</Button>}>
-    <Input type="url" aria-label={row.sku + " 手动首图地址"} value={url} placeholder="粘贴 Mailchimp 等图片地址" onChange={(event) => setUrl(event.target.value)} />
+  const dirty = url.trim() !== (row.manual_image_url ?? "").trim();
+  return <InputWithAction className="si-edm-manual-cell" action={<Button disabled={!dirty || mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? "保存中" : "保存"}</Button>}>
+    <Input type="url" aria-label={row.sku + " 手动首图地址"} value={url} disabled={mutation.isPending} placeholder="粘贴 Mailchimp 等图片地址" onChange={(event) => { setUrl(event.target.value); draftsRef.current[key] = event.target.value; }} />
   </InputWithAction>;
 }
 
@@ -302,7 +310,7 @@ function visibleVariantTitle(value: string | null | undefined): string | null {
   return trimmed;
 }
 
-function imageColumns(projectId: string): ColumnDef<SkuImageRow, unknown>[] {
+function imageColumns(projectId: string, manualDraftsRef: { current: ManualImageDraftMap }): ColumnDef<SkuImageRow, unknown>[] {
   return [
     { id: "sku", accessorKey: "sku", header: "SKU", meta: { width: 136, grow: 0, minWidth: 112, sticky: "left", text: "single" }, enableHiding: false, cell: ({ row }) => <CopyableCell value={row.original.sku} label="复制 SKU" toastMessage="已复制 SKU"><span className="si-edm-sku">{row.original.sku}</span></CopyableCell>, enableSorting: true },
     { id: "product", accessorKey: "title", header: "产品 / 变体", meta: { width: 290, grow: 2, minWidth: 210, text: "clamp2" }, enableHiding: false, cell: ({ row }) => {
@@ -311,7 +319,7 @@ function imageColumns(projectId: string): ColumnDef<SkuImageRow, unknown>[] {
     }, enableSorting: true },
     { id: "stock_status", accessorKey: "stock_status", header: "库存", meta: { width: 88, grow: 0, minWidth: 84, text: "single", defaultHidden: true }, cell: ({ row }) => <Chip tone={stockTone[row.original.stock_status]}>{stockLabels[row.original.stock_status]}</Chip>, enableSorting: true },
     { id: "feed_image_url", accessorKey: "feed_image_url", header: "抓取到的首图 URL", meta: { width: 300, grow: 2, minWidth: 210, text: "single", defaultHidden: true }, cell: ({ row }) => <span className="si-edm-feed-cell"><ImageThumbnail src={row.original.feed_image_url} label={row.original.sku + " Feed 首图"} /><code title={row.original.feed_image_url ?? undefined}>{feedImageLabel(row.original.feed_image_url)}</code></span> },
-    { id: "manual_image_url", accessorKey: "manual_image_url", header: "手动输入的首图 URL", meta: { width: 300, grow: 2, minWidth: 260, text: "single" }, cell: ({ row }) => <ManualImageCell projectId={projectId} row={row.original} /> },
+    { id: "manual_image_url", accessorKey: "manual_image_url", header: "手动输入的首图 URL", meta: { width: 300, grow: 2, minWidth: 260, text: "single" }, cell: ({ row }) => <ManualImageCell key={`${projectId}:${row.original.sku}`} projectId={projectId} row={row.original} draftsRef={manualDraftsRef} /> },
     { id: "used", accessorKey: "used", header: "Agent 使用", meta: { width: 140, grow: 0, minWidth: 124, text: "single" }, cell: ({ row }) => <ImageSourceCell projectId={projectId} row={row.original} />, enableSorting: true },
   ];
 }
@@ -404,6 +412,9 @@ function EdmPageContent({
     },
   });
   const [selectedRows, setSelectedRows] = useState<SkuImageRow[]>([]);
+  const manualImageDraftsRef = useRef<ManualImageDraftMap>({});
+  const [pendingImageCopy, setPendingImageCopy] = useState<{ projectId: string; skus: string[] } | null>(null);
+  const [copyingImageUrls, setCopyingImageUrls] = useState(false);
   const [mediaDemoStatuses, setMediaDemoStatuses] = useState<Record<string, MediaDemoRowState>>({});
   const [mediaDemoOutcome, setMediaDemoOutcome] = useState<MediaDemoOutcome>("complete");
   const [mediaDemoRunning, setMediaDemoRunning] = useState(false);
@@ -570,7 +581,7 @@ function EdmPageContent({
     || (isMockApi ? mediaDemoOpen : canUploadToWordPress && (mediaRunBusy || Boolean(visibleMediaRunMessage)));
   const groupingRule: SkuGroupingRule = skuGrouping?.rule ?? { type: "separator", value: "-" };
   const summary = summaryQuery.data;
-  const columns = useMemo(() => imageColumns(id), [id]);
+  const columns = useMemo(() => imageColumns(id, manualImageDraftsRef), [id]);
   const currentView: ImageView = query.filters?.view ?? "all";
   const missingImageCount = currentView === "none" ? listQuery.data?.total : summary?.none;
   const imageQueriesFetching = useIsFetching({ queryKey: ["edm", "images", id] });
@@ -780,21 +791,86 @@ function EdmPageContent({
       toast.error(apiErrorMessage(cause, "复制 SKU 失败。"));
     }
   };
-  const copySelectedImageUrls = async () => {
-    if (!selectedRows.length || listQuery.isFetching) return;
-    const selectedSkus = selectedRows.map((row) => row.sku);
-    const { urls, missingCount } = buildSelectedImageUrlCopy(listQuery.data?.rows ?? [], selectedSkus);
+  const copyImageUrls = async (selectedSkus: string[], rows: readonly SkuImageRow[], savedCount = 0) => {
+    const { urls, missingCount } = buildSelectedImageUrlCopy(rows, selectedSkus);
     if (urls.length === 0) {
-      toast.info(`所选 ${selectedSkus.length} 个 SKU 均没有当前可用图片，剪贴板未更改。`);
+      toast.info(savedCount > 0 ? `已保存 ${savedCount} 条手动首图；所选 SKU 均没有当前可用图片，剪贴板未更改。` : `所选 ${selectedSkus.length} 个 SKU 均没有当前可用图片，剪贴板未更改。`);
       return;
     }
     try {
       await api.shell.copyText(urls.join("\n"));
+      const savedLabel = savedCount > 0 ? `已保存 ${savedCount} 条手动首图并` : "已";
       toast.success(missingCount > 0
-        ? `已复制 ${urls.length} 个图片 URL；另有 ${missingCount} 个 SKU 缺少当前图片。`
-        : `已复制 ${urls.length} 个图片 URL。`);
+        ? `${savedLabel}复制 ${urls.length} 个图片 URL；另有 ${missingCount} 个 SKU 缺少当前图片。`
+        : `${savedLabel}复制 ${urls.length} 个图片 URL。`);
     } catch (cause) {
-      toast.error(apiErrorMessage(cause, "复制图片 URL 失败，剪贴板未更改。"));
+      toast.error(apiErrorMessage(cause, savedCount > 0 ? `已保存 ${savedCount} 条手动首图，但复制图片 URL 失败，剪贴板未更改。` : "复制图片 URL 失败，剪贴板未更改。"));
+    }
+  };
+  const latestSelectedRows = (skus: string[], freshRows: readonly SkuImageRow[] = []) => {
+    const bySku = new Map<string, SkuImageRow>();
+    for (const row of selectedRows) bySku.set(row.sku, row);
+    for (const row of listQuery.data?.rows ?? []) bySku.set(row.sku, row);
+    for (const row of freshRows) bySku.set(row.sku, row);
+    return skus.map((sku) => bySku.get(sku)).filter((row): row is SkuImageRow => Boolean(row));
+  };
+  const requestCopySelectedImageUrls = () => {
+    if (!selectedRows.length || listQuery.isFetching) return;
+    const skus = selectedRows.map((row) => row.sku);
+    const selectedBySku = new Map(latestSelectedRows(skus).map((row) => [row.sku, row]));
+    const dirtySkus = skus.filter((sku) => {
+      const draft = manualImageDraftsRef.current[manualImageDraftKey(id, sku)];
+      const row = selectedBySku.get(sku);
+      return draft !== undefined && row && draft.trim() !== (row.manual_image_url ?? "").trim();
+    });
+    if (dirtySkus.length > 0) {
+      setPendingImageCopy({ projectId: id, skus });
+      return;
+    }
+    void copyImageUrls(skus, latestSelectedRows(skus));
+  };
+  const copySavedImageVersions = async () => {
+    const pending = pendingImageCopy;
+    if (!pending || pending.projectId !== currentProjectIdRef.current) return;
+    await copyImageUrls(pending.skus, latestSelectedRows(pending.skus));
+    setPendingImageCopy(null);
+  };
+  const saveThenCopyImageUrls = async () => {
+    const pending = pendingImageCopy;
+    if (!pending || pending.projectId !== currentProjectIdRef.current || copyingImageUrls) return;
+    setCopyingImageUrls(true);
+    try {
+      const savedRows: SkuImageRow[] = [];
+      const savedDrafts: { sku: string; value: string }[] = [];
+      const failedSkus: string[] = [];
+      const rowsBySku = new Map(latestSelectedRows(pending.skus).map((row) => [row.sku, row]));
+      for (const sku of pending.skus) {
+        const key = manualImageDraftKey(id, sku);
+        const draft = manualImageDraftsRef.current[key];
+        const row = rowsBySku.get(sku);
+        if (draft === undefined || !row || draft.trim() === (row.manual_image_url ?? "").trim()) continue;
+        try {
+          if (currentProjectIdRef.current !== pending.projectId) return;
+          savedRows.push(await api.edm.setManualImage(pending.projectId, sku, draft.trim() || null));
+          savedDrafts.push({ sku, value: draft });
+        } catch { failedSkus.push(sku); }
+      }
+      if (currentProjectIdRef.current !== pending.projectId) return;
+      const refreshed = savedDrafts.length > 0 ? await refreshEdmImageQueries(queryClient, pending.projectId) : true;
+      if (currentProjectIdRef.current !== pending.projectId) return;
+      if (savedDrafts.length > 0 && refreshed) savedDrafts.forEach(({ sku }) => { delete manualImageDraftsRef.current[manualImageDraftKey(pending.projectId, sku)]; });
+      if (!refreshed) {
+        toast.error(`手动首图已保存，但关联数据刷新失败，请重新加载相关列表或检查结果。${failedSkus.length ? `另有 ${failedSkus.length} 条保存失败，草稿已保留。` : ""}`);
+        return;
+      }
+      if (failedSkus.length > 0) {
+        toast.error(`已保存 ${savedDrafts.length} 条手动首图；${failedSkus.length} 条保存失败，草稿已保留，图片 URL 未复制。`);
+        return;
+      }
+      await copyImageUrls(pending.skus, latestSelectedRows(pending.skus, [...(listQuery.data?.rows ?? []), ...savedRows]), savedDrafts.length);
+      setPendingImageCopy(null);
+    } finally {
+      setCopyingImageUrls(false);
     }
   };
   return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="edm" hasTabPanel actions={exportCapability.available ? <Button variant="primary" disabled={exportMutation.isPending || exportSafetyBlocked} onClick={startExport}>{exportMutation.isPending ? "正在准备 SKU 清单…" : "导出 SKU 清单"}</Button> : undefined} overflow={[
@@ -878,7 +954,7 @@ function EdmPageContent({
           rows: [...selectedRows],
           parentOnly: Boolean(query.filters?.parent_only && groupingEnabled),
         })}>{agentHandoffMutation.isPending ? "正在整理交接文本…" : "复制本期选品给 Agent"}</Button>
-        <Button size="small" disabled={listQuery.isFetching} onClick={() => void copySelectedImageUrls()}>复制图片 URL</Button>
+        <Button size="small" disabled={listQuery.isFetching || copyingImageUrls} onClick={requestCopySelectedImageUrls}>复制图片 URL</Button>
         {!isMockApi && canUploadToWordPress && mediaCapability.available && <Button size="small" variant="primary" disabled={mediaRunBusy || mediaHistoryCheckPending} onClick={requestMediaPreparation}>{mediaRunBusy ? "正在上传到 WordPress…" : `上传图片到 WordPress（${selectedRows.length}）`}</Button>}
         {isMockApi && mediaDemoOpen && <Button size="small" variant="primary" disabled={mediaDemoRunning} onClick={simulateMediaPreparation}>{mediaDemoRunning ? "模拟处理中…" : `模拟获取图片 URL（${selectedRows.length}）`}</Button>}
       </div> : <TableToolbar className="si-edm-toolbar"
@@ -937,6 +1013,21 @@ function EdmPageContent({
       >
         {recoveredMediaRun && <MediaHistoryRecovery run={recoveredMediaRun} stale={mediaHistoryQuery.isError} />}
       </DrawerState>
+    </Drawer>
+    <Drawer
+      open={pendingImageCopy !== null && pendingImageCopy.projectId === id}
+      onOpenChange={(open) => { if (!open && !copyingImageUrls) setPendingImageCopy(null); }}
+      title="所选商品有未保存的手动首图"
+      width="standard"
+      footer={<DrawerFooter>
+        <Button disabled={copyingImageUrls} onClick={() => setPendingImageCopy(null)}>取消</Button>
+        <Button disabled={copyingImageUrls} onClick={() => void copySavedImageVersions()}>仅复制已保存版本</Button>
+        <Button variant="primary" disabled={copyingImageUrls} onClick={() => void saveThenCopyImageUrls()}>{copyingImageUrls ? "保存并读取中…" : "保存后复制"}</Button>
+      </DrawerFooter>}
+    >
+      <DrawerSection title="复制图片 URL">
+        已选 SKU 中有未保存的首图地址。可以先按原保存流程保存并读取 Agent 当前使用的图片，也可以忽略草稿，只复制已保存版本；取消不会写入或复制。
+      </DrawerSection>
     </Drawer>
     <ConfirmDialog
       open={Boolean(pendingMediaPrepare)}
