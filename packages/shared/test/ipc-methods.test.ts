@@ -11,7 +11,6 @@ describe("shared IPC method contract", () => {
       "inventory.skuTimeline", "seo.indexHistory",
       "agentActivity.list", "agentActivity.append",
       "gsc.status", "gsc.connect", "gsc.disconnect", "gsc.listProperties", "gsc.selectProperty", "gsc.sync",
-      "mcpHost.status", "mcpHost.start", "mcpHost.stop", "mcpHost.createKey", "mcpHost.revokeKey",
     ]);
   });
 
@@ -201,7 +200,7 @@ describe("shared IPC method contract", () => {
     expect(keyResult.key.projectId).toBe("demo-project");
     for (const method of methods) {
       expect(API_INVOKE_METHODS.filter((entry) => entry === method)).toHaveLength(1);
-      expect(PENDING_HANDLERS).toContain(method);
+      expect(PENDING_HANDLERS).not.toContain(method);
     }
   });
 });
