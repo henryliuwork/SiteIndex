@@ -901,16 +901,15 @@ export function ProductsPage() {
               <FilterBar className="si-products-filter-conditions si-products-filter-wide">
                 <Select ariaLabel="库存状态" value={query.filters?.status ?? "all"} onValueChange={(value) => onFilter("status", !value || value === "all" ? undefined : value as SkuStockFilters["status"])} options={stockOptions} />
                 <Select ariaLabel="分类" value={query.filters?.category ?? "all"} onValueChange={(value) => onFilter("category", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部分类" }, ...categoryOptions.map((value) => ({ value, label: value }))]} />
-                <FilterCheckbox label="仅关注分类" checked={Boolean(query.filters?.watched_only)} onCheckedChange={(checked) => onFilter("watched_only", checked || undefined)} />
                 <Select ariaLabel="价格变动" value={query.filters?.price_changed_within?.toString() ?? "none"} onValueChange={(value) => onFilter("price_changed_within", value === "none" ? undefined : value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={priceOptions} />
                 <Select ariaLabel="商品来源" value={query.filters?.source ?? "all"} onValueChange={(value) => onFilter("source", !value || value === "all" ? undefined : value as ProductFilters["source"])} options={sourceOptions} />
                 <Select ariaLabel="标签" value={query.filters?.tag ?? "all"} onValueChange={(value) => onFilter("tag", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部标签" }, ...(tagsQuery.data ?? []).map((item) => ({ value: item.tag, label: item.tag }))]} />
+                <FilterCheckbox label="仅关注分类" checked={Boolean(query.filters?.watched_only)} onCheckedChange={(checked) => onFilter("watched_only", checked || undefined)} />
               </FilterBar>
               <div className="si-products-filter-narrow">
                 <FilterBar className="si-products-filter-conditions">
                   <Select ariaLabel="库存状态" value={query.filters?.status ?? "all"} onValueChange={(value) => onFilter("status", !value || value === "all" ? undefined : value as SkuStockFilters["status"])} options={stockOptions} />
                   <Select ariaLabel="分类" value={query.filters?.category ?? "all"} onValueChange={(value) => onFilter("category", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部分类" }, ...categoryOptions.map((value) => ({ value, label: value }))]} />
-                  <FilterCheckbox label="仅关注分类" checked={Boolean(query.filters?.watched_only)} onCheckedChange={(checked) => onFilter("watched_only", checked || undefined)} />
                 </FilterBar>
                 <FilterPopover label="更多产品筛选" trigger={<Button>更多筛选{secondaryFilterCount ? ` · ${secondaryFilterCount}` : ""}</Button>}>
                   <FilterGroup>
@@ -919,6 +918,7 @@ export function ProductsPage() {
                     <FilterField label="标签"><Select ariaLabel="标签" value={query.filters?.tag ?? "all"} onValueChange={(value) => onFilter("tag", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部标签" }, ...(tagsQuery.data ?? []).map((item) => ({ value: item.tag, label: item.tag }))]} /></FilterField>
                   </FilterGroup>
                 </FilterPopover>
+                <FilterCheckbox label="仅关注分类" checked={Boolean(query.filters?.watched_only)} onCheckedChange={(checked) => onFilter("watched_only", checked || undefined)} />
               </div>
               {tagsQuery.isError && <ApiErrorNotice label="标签筛选加载失败。" error={tagsQuery.error} onRetry={() => void tagsQuery.refetch()} />}
             </>}

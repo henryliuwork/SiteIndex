@@ -456,8 +456,6 @@ describe("合并后的产品管理表", () => {
     }
     const filters = within(wideFilters);
     const watched = filters.getByRole("checkbox", { name: "仅关注分类" });
-    const lowFrequency = [filters.getByRole("combobox", { name: "价格变动" }), filters.getByRole("combobox", { name: "商品来源" }), filters.getByRole("combobox", { name: "标签" })];
-    expect(lowFrequency.every((filter) => Boolean(watched.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
     fireEvent.click(watched);
     await waitFor(() => expect(mockApi.inventory.listSkus).toHaveBeenLastCalledWith("demo", expect.objectContaining({
       filters: expect.objectContaining({ watched_only: true }),
