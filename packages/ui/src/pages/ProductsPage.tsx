@@ -8,7 +8,7 @@ import { EXIT, type ErpConfirmedMappingBatch, type ErpScope, type ErpSnapshot, t
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, Drawer, DrawerKeyValueList, DrawerList, DrawerMetricGrid, DrawerSection, DrawerState, FilterBar, FilterCheckbox, formatDateTime, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, Select, SummaryLine, TableToolbar, useToast, stockTone, erpSnapshotQueryKey } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, Drawer, DrawerKeyValueList, DrawerList, DrawerMetricGrid, DrawerSection, DrawerState, FilterBar, FilterCheckbox, FilterField, FilterGroup, FilterPopover, formatDateTime, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, Select, SummaryLine, TableToolbar, useToast, stockTone, erpSnapshotQueryKey } from "../components";
 import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
 import { formatInventoryDetailDuration, formatInventoryTableDuration, InventoryHistoryCell, InventoryRateCell } from "./inventory/table-cells";
 import { hasFeedlessProductCollection } from "./project-settings-config/product-source";
@@ -772,6 +772,7 @@ export function ProductsPage() {
 
   const onSearch = (search: string) => setQuery((current) => ({ ...current, page: 1, search: search || undefined }));
   const onFilter = <K extends keyof ProductManagementFilters>(key: K, value: ProductManagementFilters[K] | undefined) => setQuery((current) => ({ ...current, page: 1, filters: { ...current.filters, [key]: value } }));
+  const secondaryFilterCount = [query.filters?.price_changed_within, query.filters?.source, query.filters?.tag].filter((value) => value !== undefined).length;
   const onTableQueryChange = (next: ProductManagementQuery) => setQuery((current) => ({ ...next, search: current.search, filters: current.filters }));
   const onViewChange = (value: "parent" | "child") => {
     if (summaryMetric) {
@@ -897,7 +898,7 @@ export function ProductsPage() {
           toolbar={<TableToolbar className="si-products-toolbar"
             left={<>
               <SearchInput value={query.search ?? ""} onSearch={onSearch} label="搜索产品与 SKU" placeholder="搜索 SKU、产品、变体、分类或标签" />
-              <FilterBar className="si-products-filter-conditions">
+              <FilterBar className="si-products-filter-conditions si-products-filter-wide">
                 <Select ariaLabel="库存状态" value={query.filters?.status ?? "all"} onValueChange={(value) => onFilter("status", !value || value === "all" ? undefined : value as SkuStockFilters["status"])} options={stockOptions} />
                 <Select ariaLabel="分类" value={query.filters?.category ?? "all"} onValueChange={(value) => onFilter("category", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部分类" }, ...categoryOptions.map((value) => ({ value, label: value }))]} />
                 <Select ariaLabel="价格变动" value={query.filters?.price_changed_within?.toString() ?? "none"} onValueChange={(value) => onFilter("price_changed_within", value === "none" ? undefined : value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={priceOptions} />
@@ -905,6 +906,20 @@ export function ProductsPage() {
                 <Select ariaLabel="标签" value={query.filters?.tag ?? "all"} onValueChange={(value) => onFilter("tag", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部标签" }, ...(tagsQuery.data ?? []).map((item) => ({ value: item.tag, label: item.tag }))]} />
                 <FilterCheckbox label="仅关注分类" checked={Boolean(query.filters?.watched_only)} onCheckedChange={(checked) => onFilter("watched_only", checked || undefined)} />
               </FilterBar>
+              <div className="si-products-filter-narrow">
+                <FilterBar className="si-products-filter-conditions">
+                  <Select ariaLabel="库存状态" value={query.filters?.status ?? "all"} onValueChange={(value) => onFilter("status", !value || value === "all" ? undefined : value as SkuStockFilters["status"])} options={stockOptions} />
+                  <Select ariaLabel="分类" value={query.filters?.category ?? "all"} onValueChange={(value) => onFilter("category", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部分类" }, ...categoryOptions.map((value) => ({ value, label: value }))]} />
+                </FilterBar>
+                <FilterPopover label="更多产品筛选" trigger={<Button>更多筛选{secondaryFilterCount ? ` · ${secondaryFilterCount}` : ""}</Button>}>
+                  <FilterGroup>
+                    <FilterField label="价格变动"><Select ariaLabel="价格变动" value={query.filters?.price_changed_within?.toString() ?? "none"} onValueChange={(value) => onFilter("price_changed_within", value === "none" ? undefined : value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={priceOptions} /></FilterField>
+                    <FilterField label="商品来源"><Select ariaLabel="商品来源" value={query.filters?.source ?? "all"} onValueChange={(value) => onFilter("source", !value || value === "all" ? undefined : value as ProductFilters["source"])} options={sourceOptions} /></FilterField>
+                    <FilterField label="标签"><Select ariaLabel="标签" value={query.filters?.tag ?? "all"} onValueChange={(value) => onFilter("tag", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部标签" }, ...(tagsQuery.data ?? []).map((item) => ({ value: item.tag, label: item.tag }))]} /></FilterField>
+                  </FilterGroup>
+                </FilterPopover>
+                <FilterCheckbox label="仅关注分类" checked={Boolean(query.filters?.watched_only)} onCheckedChange={(checked) => onFilter("watched_only", checked || undefined)} />
+              </div>
               {tagsQuery.isError && <ApiErrorNotice label="标签筛选加载失败。" error={tagsQuery.error} onRetry={() => void tagsQuery.refetch()} />}
             </>}
             right={<>

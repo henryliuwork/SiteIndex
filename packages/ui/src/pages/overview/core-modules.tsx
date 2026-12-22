@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { InventorySummary, ProjectTodo, ProjectTodosResult, SeoIssue, SeoPageTableResult, SeoSummary } from "@siteindex/shared";
 import { api } from "../../api";
-import { ApiErrorNotice, Button, Chip, Notice, Segmented } from "../../components";
+import { ApiErrorNotice, Button, Chip, Notice, Segmented, useToast } from "../../components";
 
 export type ModuleQuery<T> = { data: T | undefined; isPending: boolean; isError: boolean; error: unknown; refetch: () => unknown };
 
@@ -37,10 +37,12 @@ export function TodoModule({ id, available, query }: { id: string; available: bo
   const to = `/p/${encodeURIComponent(id)}/todos?status=active`;
   const [moduleFilter, setModuleFilter] = useState<ReminderModuleKey>("all");
   const [updatingKey, setUpdatingKey] = useState<string | null>(null);
+  const [undo, setUndo] = useState<{ item: ProjectTodo; status: ProjectTodo["state"]["status"] } | null>(null);
+  const toast = useToast();
   const result = query.data;
   const displayable = result?.scan.status === "complete" || result?.scan.status === "partial";
   const isPartial = result?.scan.status === "partial";
-  const allUnfinished = displayable ? result.items.filter((item) => !["done", "ignored"].includes(item.state.status)) : [];
+  const allUnfinished = displayable ? result.items.filter((item) => !["done", "ignored"].includes(item.state.status) && !item.state.deferred_until) : [];
   const nonSeoUnfinished = allUnfinished.filter((item) => !item.finding.rule_id.startsWith("seo."));
   const seoUnfinishedCount = allUnfinished.length - nonSeoUnfinished.length;
   const visibleReminders = nonSeoUnfinished
@@ -54,7 +56,24 @@ export function TodoModule({ id, available, query }: { id: string; available: bo
     setUpdatingKey(item.finding.dedupe_key);
     try {
       await api.todos!.update!(id, { dedupe_key: item.finding.dedupe_key, status: "done" });
+      setUndo({ item, status: item.state.status });
       await query.refetch();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "标记完成失败。");
+    } finally {
+      setUpdatingKey(null);
+    }
+  };
+
+  const undoDone = async () => {
+    if (!undo || !canUpdate || updatingKey) return;
+    setUpdatingKey(undo.item.finding.dedupe_key);
+    try {
+      await api.todos!.update!(id, { dedupe_key: undo.item.finding.dedupe_key, status: undo.status });
+      setUndo(null);
+      await query.refetch();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "撤销完成失败。");
     } finally {
       setUpdatingKey(null);
     }
@@ -71,6 +90,7 @@ export function TodoModule({ id, available, query }: { id: string; available: bo
                 <Metric label="SEO 待办" value={String(seoUnfinishedCount)} to={`/p/${encodeURIComponent(id)}/seo`} tone={seoUnfinishedCount ? "danger" : undefined} />
               </div>
               {isPartial && <p className="si-overview-module-hint">部分数据源尚未同步，当前仅展示已扫描来源的提醒。</p>}
+              {undo && <p className="si-overview-module-hint" role="status">“{undo.item.finding.title}”已标为完成 <Button size="small" variant="quiet" disabled={updatingKey === undo.item.finding.dedupe_key} onClick={() => void undoDone()}>撤销</Button></p>}
               {nonSeoUnfinished.length > 0 && <div className="si-overview-reminder-filters">
                 <Segmented
                   value={moduleFilter}
@@ -91,7 +111,7 @@ export function TodoModule({ id, available, query }: { id: string; available: bo
                     <Chip tone={item.finding.severity === "high" ? "danger" : item.finding.severity === "mid" ? "warn" : "neutral"}>{reminderModuleLabels[mod]}</Chip>
                     <Link to={`${to}&${new URLSearchParams({ todo: item.finding.dedupe_key, subject: item.finding.subject.key })}`} title={item.finding.title}>{item.finding.title}</Link>
                   </div>
-                  {canUpdate && <Button size="small" variant="quiet" disabled={updatingKey === item.finding.dedupe_key} onClick={() => void markDone(item)}>已处理</Button>}
+                  {canUpdate && <Button size="small" variant="quiet" disabled={updatingKey === item.finding.dedupe_key} onClick={() => void markDone(item)}>标为完成</Button>}
                 </li>;
               })}</ul> : <p className="si-overview-module-empty">当前产品、EDM 与抓取任务均无待处理提醒。</p>}
             </>}

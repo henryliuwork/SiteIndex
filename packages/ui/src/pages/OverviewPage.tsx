@@ -193,7 +193,7 @@ export function OverviewPage() {
     {guardAbortRunId && <Notice tone="warn" title="每日同步被商品消失比例保护拦截" action={<Button size="small" onClick={() => navigate(`/p/${id}/runs?run=${encodeURIComponent(guardAbortRunId)}`)}>查看运行记录</Button>}>本次同步未执行；可在运行记录中查看拦截原因。</Notice>}
     {summary.sync.state === "failed" && !running && <Notice tone="error" title="最近一次同步失败">请查看运行记录中的原因，或重新同步。</Notice>}
     <div className="si-overview-modules" aria-label="项目概览模块">
-      <TodoModule id={id} available={hasTodos} query={todosQuery} />
+      <TodoModule key={id} id={id} available={hasTodos} query={todosQuery} />
       <ProductModule id={id} query={productQuery} />
       <SeoModule id={id} summaryQuery={seoSummaryQuery} pagesQuery={seoCardsQuery} hasPageRows={Boolean(listPageRows)}
         reminders={seoReminders} onIgnore={canIgnoreAttention ? (rule) => void ignoreAttentionRule(rule) : undefined} />
