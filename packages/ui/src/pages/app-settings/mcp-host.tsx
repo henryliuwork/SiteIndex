@@ -10,6 +10,11 @@ import "./mcp-host.css";
 const statusQueryKey = ["mcp-host", "status"] as const;
 const projectQueryKey = ["mcp-host", "projects"] as const;
 type McpHostProtocol = "http" | "https";
+type McpAccess = NonNullable<McpHostKey["access"]>;
+
+function keyAccess(key: McpHostKey): McpAccess {
+  return key.access ?? "basic";
+}
 
 function endpointProtocol(endpoint: string | null): McpHostProtocol | null {
   if (!endpoint) return null;
@@ -34,6 +39,7 @@ export function McpHostSettings() {
   const [address, setAddress] = useState("");
   const [port, setPort] = useState("9601");
   const [protocol, setProtocol] = useState<McpHostProtocol>("http");
+  const [access, setAccess] = useState<McpAccess>("basic");
   const [keyLabel, setKeyLabel] = useState("");
   const [projectId, setProjectId] = useState<ProjectId | "">("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -92,7 +98,7 @@ export function McpHostSettings() {
     if (!host || !project || !endpoint || !label || busy) return;
     setBusy("create-key");
     try {
-      const result = await host.createKey({ label, projectId: project.id });
+      const result = await host.createKey({ label, projectId: project.id, access });
       queryClient.setQueryData<McpHostStatus>(statusQueryKey, (current) => current
         ? { ...current, keys: [...current.keys.filter((key) => key.id !== result.key.id), result.key] }
         : current);
@@ -101,6 +107,7 @@ export function McpHostSettings() {
       }, null, 2);
       setOneTimeConfig({ label, endpoint, token: result.token, text });
       setKeyLabel("");
+      setAccess("basic");
     } catch (error) {
       toast.error("创建项目密钥失败：" + apiErrorMessage(error, "请稍后重试。"));
     } finally {
@@ -184,14 +191,17 @@ export function McpHostSettings() {
           {projects.length > 0 && <div className="si-mcp-host-create-key">
             <label className="si-mcp-host-field"><span>密钥名称</span><Input aria-label="密钥名称" value={keyLabel} placeholder="例如：备用电脑" onChange={(event) => setKeyLabel(event.target.value)} /></label>
             <label className="si-mcp-host-field"><span>授权项目</span><Select ariaLabel="授权项目" value={projectId} disabled={Boolean(busy)} options={projects.map((project) => ({ value: project.id, label: project.name }))} placeholder="选择项目" onValueChange={(value) => setProjectId(value as ProjectId)} /></label>
+            <label className="si-mcp-host-field"><span>授权范围</span><Select ariaLabel="MCP 密钥授权范围" value={access} disabled={Boolean(busy)} options={[{ value: "basic", label: "基础只读（3 项）" }, { value: "operations", label: "运营只读（13 项）" }]} onValueChange={(value) => setAccess(value as McpAccess)} /></label>
             <Button disabled={!running || !projectId || !keyLabel.trim() || Boolean(busy) || projectsQuery.isLoading || projectsQuery.isError} onClick={() => void createKey()}>{busy === "create-key" ? "创建中…" : "创建密钥"}</Button>
             {!running && <small>启动服务后才能生成包含连接地址的客户端配置。</small>}
           </div>}
+          {access === "operations" && projects.length > 0 && <Notice tone="warn" title="运营只读包含敏感项目数据">会开放 13 项查询，包含 ERP、流量与待办等运营信息；仍只读且只限所选项目。旧密钥权限不变，可另建运营密钥。</Notice>}
           {status.keys.length > 0 ? <div className="si-mcp-host-key-list">
             {status.keys.map((key) => {
               const project = projects.find((item) => item.id === key.projectId);
+              const scope = keyAccess(key);
               return <div className="si-mcp-host-key" key={key.id}>
-                <div className="si-mcp-host-key-copy"><strong>{key.label}</strong><span>{project?.name ?? "项目不可用"} · 创建于 {formatDateTime(key.createdAt)}</span></div>
+                <div className="si-mcp-host-key-copy"><div className="si-mcp-host-key-title"><strong>{key.label}</strong><Chip tone={scope === "operations" ? "warn" : "neutral"}>{scope === "operations" ? "运营只读 · 13 项" : "基础只读 · 3 项"}</Chip></div><span>{project?.name ?? "项目不可用"} · 创建于 {formatDateTime(key.createdAt)}</span></div>
                 <Button size="small" variant="danger" disabled={Boolean(busy)} onClick={() => setRevokeTarget(key)}>{busy === `revoke:${key.id}` ? "撤销中…" : "撤销密钥"}</Button>
               </div>;
             })}

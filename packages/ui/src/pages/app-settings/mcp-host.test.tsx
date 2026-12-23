@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { McpHostStatus } from "@siteindex/shared";
 import { resetTestApiOverrides, setTestApiOverrides } from "../../api";
@@ -31,6 +31,8 @@ describe("software settings MCP Host", () => {
     expect((screen.getByLabelText("MCP 服务端口") as HTMLInputElement).value).toBe("9601");
     expect(screen.getByRole("combobox", { name: "MCP 服务连接模式" }).textContent).toContain("HTTP 简易模式");
     expect(screen.getByText("HTTP 明文模式")).toBeTruthy();
+    const accessSelect = await screen.findByRole("combobox", { name: "MCP 密钥授权范围" });
+    expect(accessSelect.textContent).toContain("基础只读（3 项）");
     fireEvent.click(screen.getByRole("button", { name: "启动服务" }));
     await screen.findByText("运行中 · HTTP 明文");
     expect(start).toHaveBeenCalledWith({ address: "192.0.2.10", port: 9601 });
@@ -38,10 +40,14 @@ describe("software settings MCP Host", () => {
 
     const projects = await api.projects.list();
     const selectedProject = projects[0]!;
-    fireEvent.change(screen.getByLabelText("密钥名称"), { target: { value: "Synthetic client" } });
+    fireEvent.click(accessSelect);
+    fireEvent.click(screen.getByRole("option", { name: "运营只读（13 项）" }));
+    expect(screen.getByText("运营只读包含敏感项目数据")).toBeTruthy();
+    expect(screen.getByText(/ERP、流量与待办/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("密钥名称"), { target: { value: "Operations client" } });
     fireEvent.click(screen.getByRole("button", { name: "创建密钥" }));
     const secretDialog = await screen.findByRole("dialog", { name: "设备连接配置（仅显示一次）" });
-    await waitFor(() => expect(createKey).toHaveBeenCalledWith({ label: "Synthetic client", projectId: selectedProject.id }));
+    await waitFor(() => expect(createKey).toHaveBeenCalledWith({ label: "Operations client", projectId: selectedProject.id, access: "operations" }));
     const configText = secretDialog.querySelector(".si-mcp-secret-config")?.textContent ?? "";
     expect(configText).toContain('"mcpServers"');
     expect(configText).toContain("http://192.0.2.10:9601/mcp");
@@ -57,15 +63,29 @@ describe("software settings MCP Host", () => {
     fireEvent.click(screen.getByRole("button", { name: "关闭一次性配置" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "设备连接配置（仅显示一次）" })).toBeNull());
     expect(document.body.textContent).not.toContain("synthetic-mcp-secret-1");
-    expect(screen.getByText("Synthetic client")).toBeTruthy();
+    expect(screen.getByText("Operations client")).toBeTruthy();
+    expect(screen.getByText("运营只读 · 13 项")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "MCP 密钥授权范围" }).textContent).toContain("基础只读（3 项）");
+
+    fireEvent.change(screen.getByLabelText("密钥名称"), { target: { value: "Basic client" } });
+    fireEvent.click(screen.getByRole("button", { name: "创建密钥" }));
+    const basicDialog = await screen.findByRole("dialog", { name: "设备连接配置（仅显示一次）" });
+    await waitFor(() => expect(createKey).toHaveBeenLastCalledWith({ label: "Basic client", projectId: selectedProject.id, access: "basic" }));
+    fireEvent.click(within(basicDialog).getByRole("button", { name: "关闭一次性配置" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "设备连接配置（仅显示一次）" })).toBeNull());
+    expect(screen.getByText("基础只读 · 3 项")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "停止服务" }));
     await screen.findByText("已停止");
-    expect(screen.getByText("Synthetic client")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "撤销密钥" }));
-    fireEvent.click(screen.getAllByRole("button", { name: "撤销密钥" }).at(-1)!);
+    expect(screen.getByText("Operations client")).toBeTruthy();
+    expect(screen.getByText("Basic client")).toBeTruthy();
+    const operationsRow = screen.getByText("Operations client").closest(".si-mcp-host-key");
+    expect(operationsRow).toBeTruthy();
+    fireEvent.click(within(operationsRow as HTMLElement).getByRole("button", { name: "撤销密钥" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "撤销密钥" }));
     await waitFor(() => expect(revokeKey).toHaveBeenCalledWith(expect.any(String)));
-    await waitFor(() => expect(screen.queryByText("Synthetic client")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Operations client")).toBeNull());
+    expect(screen.getByText("Basic client")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("combobox", { name: "MCP 服务连接模式" }));
     fireEvent.click(screen.getByRole("option", { name: "HTTPS" }));
@@ -99,5 +119,21 @@ describe("software settings MCP Host", () => {
 
     expect(await screen.findByText("此版本没有提供 MCP Host 接口，服务不会启动，也不会修改网络设置。")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "启动服务" })).toBeNull();
+  });
+
+  it("treats legacy keys without an access field as basic read-only", async () => {
+    const api = createMockApi();
+    const projects = await api.projects.list();
+    const host = api.mcpHost!;
+    const status = await host.status();
+    vi.spyOn(host, "status").mockResolvedValue({
+      ...status,
+      keys: [{ id: "legacy-key", label: "Legacy client", projectId: projects[0]!.id, createdAt: "2026-12-22T00:00:00Z" }],
+    });
+    renderMcpHost(api);
+
+    expect(await screen.findByText("Legacy client")).toBeTruthy();
+    expect(screen.getByText("基础只读 · 3 项")).toBeTruthy();
+    expect(screen.queryByText("运营只读 · 13 项")).toBeNull();
   });
 });
