@@ -9,6 +9,17 @@ import "./mcp-host.css";
 
 const statusQueryKey = ["mcp-host", "status"] as const;
 const projectQueryKey = ["mcp-host", "projects"] as const;
+type McpHostProtocol = "http" | "https";
+
+function endpointProtocol(endpoint: string | null): McpHostProtocol | null {
+  if (!endpoint) return null;
+  try {
+    const protocol = new URL(endpoint).protocol;
+    return protocol === "https:" ? "https" : protocol === "http:" ? "http" : null;
+  } catch {
+    return null;
+  }
+}
 
 export function McpHostSettings() {
   const host = api.mcpHost;
@@ -19,18 +30,24 @@ export function McpHostSettings() {
   const status = statusQuery.data;
   const projects = projectsQuery.data ?? [];
   const running = Boolean(status?.endpoint);
+  const actualProtocol = endpointProtocol(status?.endpoint ?? null);
   const [address, setAddress] = useState("");
   const [port, setPort] = useState("9601");
+  const [protocol, setProtocol] = useState<McpHostProtocol>("http");
   const [keyLabel, setKeyLabel] = useState("");
   const [projectId, setProjectId] = useState<ProjectId | "">("");
   const [busy, setBusy] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<McpHostKey | null>(null);
-  const [oneTimeConfig, setOneTimeConfig] = useState<{ label: string; text: string } | null>(null);
+  const [oneTimeConfig, setOneTimeConfig] = useState<{ label: string; endpoint: string; token: string; text: string } | null>(null);
+  const selectedProtocol = running ? actualProtocol : protocol;
 
   useEffect(() => {
     const addresses = status?.addresses ?? [];
     setAddress((current) => addresses.includes(current) ? current : addresses[0] ?? "");
   }, [status?.addresses]);
+  useEffect(() => {
+    if (actualProtocol) setProtocol(actualProtocol);
+  }, [actualProtocol]);
   useEffect(() => {
     setProjectId((current) => projects.some((project) => project.id === current) ? current : projects[0]?.id ?? "");
   }, [projects]);
@@ -44,7 +61,8 @@ export function McpHostSettings() {
     if (!host || !address || !availableAddresses.includes(address) || !validPort || busy) return;
     setBusy("service");
     try {
-      updateStatus(await host.start({ address, port: normalizedPort }));
+      const input = { address, port: normalizedPort, ...(protocol === "https" ? { protocol } : {}) };
+      updateStatus(await host.start(input));
       toast.success("MCP 服务已启动。只有选定项目的密钥可以读取数据。");
     } catch (error) {
       toast.error("启动 MCP 服务失败：" + apiErrorMessage(error, "请检查地址和端口后重试。"));
@@ -81,7 +99,7 @@ export function McpHostSettings() {
       const text = JSON.stringify({
         mcpServers: { siteindex: { type: "http", url: endpoint, headers: { Authorization: `Bearer ${result.token}` } } },
       }, null, 2);
-      setOneTimeConfig({ label, text });
+      setOneTimeConfig({ label, endpoint, token: result.token, text });
       setKeyLabel("");
     } catch (error) {
       toast.error("创建项目密钥失败：" + apiErrorMessage(error, "请稍后重试。"));
@@ -119,7 +137,7 @@ export function McpHostSettings() {
     <Card className="si-app-settings-card si-mcp-host-card">
       <h2>局域网与 VPN MCP 服务</h2>
       <Notice tone="info" title="默认关闭，只允许私网访问">
-        客户端只能读取密钥绑定项目的只读数据。启动时选择服务返回的私网地址；主机需保持在线。客户端首次连接需信任下方服务器证书，不要关闭证书验证。
+        客户端只能读取密钥绑定项目的只读数据。启动时选择服务返回的私网地址；主机需保持在线。HTTPS 模式的客户端首次连接需信任服务器证书，不要关闭证书验证。
       </Notice>
       {!host && <Notice tone="warn" title="当前桌面端暂不支持 MCP 服务">此版本没有提供 MCP Host 接口，服务不会启动，也不会修改网络设置。</Notice>}
       {host && statusQuery.isLoading && <span role="status" className="si-mcp-host-inline-state">正在读取 MCP 服务状态…</span>}
@@ -127,7 +145,7 @@ export function McpHostSettings() {
       {host && status && <>
         <div className="si-mcp-host-status-row">
           <strong>服务状态</strong>
-          <Chip tone={running ? "ok" : "neutral"}>{running ? "运行中" : "已停止"}</Chip>
+          <Chip tone={running ? "ok" : "neutral"}>{running ? `运行中 · ${actualProtocol === "https" ? "HTTPS" : actualProtocol === "http" ? "HTTP 明文" : "协议未知"}` : "已停止"}</Chip>
           {running ? <code className="si-mcp-host-endpoint">{status.endpoint}</code> : <span className="si-mcp-host-muted">未启动；停止后授权密钥会保留。</span>}
           <Button size="small" disabled={Boolean(busy)} icon={<RefreshCw size={14} />} onClick={() => void statusQuery.refetch()}>刷新</Button>
         </div>
@@ -141,16 +159,22 @@ export function McpHostSettings() {
           <label className="si-mcp-host-field"><span>端口</span>
             <Input aria-label="MCP 服务端口" type="number" min={1} max={65535} step={1} value={port} onChange={(event) => setPort(event.target.value)} />
           </label>
+          <label className="si-mcp-host-field"><span>连接模式</span>
+            <Select ariaLabel="MCP 服务连接模式" value={protocol} disabled={Boolean(busy)} options={[{ value: "http", label: "HTTP 简易模式" }, { value: "https", label: "HTTPS" }]} onValueChange={(value) => setProtocol(value as McpHostProtocol)} />
+          </label>
           <Button variant="primary" disabled={Boolean(busy) || !address || !validPort} onClick={() => void start()}>{busy === "service" ? "启动中…" : "启动服务"}</Button>
           {availableAddresses.length === 0 && <p className="si-mcp-host-inline-state">没有可用的私网或 VPN 地址，暂时无法启动。</p>}
         </div>}
 
-        {status.certificatePem ? <details className="si-mcp-host-certificate">
+        {selectedProtocol === "http" && <Notice tone="warn" title="HTTP 明文模式">请求和授权密钥会以明文传输；仅在可信内网或已加密的 VPN 中使用。</Notice>}
+        {selectedProtocol === "https" && !running && <Notice tone="info" title="HTTPS 加密模式">客户端需要信任服务端公钥证书；证书会在服务启动后显示。</Notice>}
+
+        {running && actualProtocol === "https" && status.certificatePem ? <details className="si-mcp-host-certificate">
           <summary>服务器公钥证书（客户端信任用）</summary>
           <p>仅用于验证服务端身份；不要跳过 HTTPS 证书校验。</p>
           <pre><code>{status.certificatePem}</code></pre>
           <Button size="small" icon={<Copy size={14} />} onClick={() => void copy(status.certificatePem!, "已复制服务器公钥证书。", "复制证书失败，请重试。")}>复制证书</Button>
-        </details> : <span className="si-mcp-host-muted">服务端证书会在桌面端提供后显示。</span>}
+        </details> : running && actualProtocol === "https" ? <Notice tone="warn" title="HTTPS 证书尚未返回">暂时无法复制服务器公钥证书，请重试检查服务状态。</Notice> : null}
 
         <section className="si-mcp-host-keys" aria-labelledby="si-mcp-host-keys-title">
           <header><h3 id="si-mcp-host-keys-title">项目访问密钥</h3><span>每把密钥只授权一个项目，可分别撤销。</span></header>
@@ -186,9 +210,13 @@ export function McpHostSettings() {
           <Dialog.Description className="si-dialog-description">{oneTimeConfig?.label} 的访问令牌只在这次创建后显示。请复制并安全保存；关闭后无法再次查看。</Dialog.Description>
           <Notice tone="warn" title="配置包含敏感密钥">复制后只交给此授权项目的可信客户端；需要分享时先确认接收方。若丢失，请撤销并重新创建。</Notice>
           <pre className="si-mcp-secret-config"><code>{oneTimeConfig?.text}</code></pre>
+          <div className="si-mcp-secret-copy-actions">
+            <Button onClick={() => oneTimeConfig && void copy(oneTimeConfig.endpoint, "已复制连接地址。", "复制连接地址失败，请重试。")}>复制连接地址</Button>
+            <Button onClick={() => oneTimeConfig && void copy(oneTimeConfig.token, "已复制访问密钥，请安全保存。", "复制访问密钥失败，请重试。")}>复制访问密钥</Button>
+          </div>
           <div className="si-dialog-actions">
             <Button onClick={() => setOneTimeConfig(null)}>关闭并隐藏密钥</Button>
-            <Button variant="primary" onClick={() => oneTimeConfig && void copy(oneTimeConfig.text, "已复制连接配置，请安全保存。", "复制配置失败；密钥仍只在此窗口可见。")}>复制连接配置</Button>
+            <Button variant="primary" onClick={() => oneTimeConfig && void copy(oneTimeConfig.text, "已复制完整连接配置，请安全保存。", "复制配置失败；密钥仍只在此窗口可见。")}>复制完整配置</Button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

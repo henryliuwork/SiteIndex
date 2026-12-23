@@ -27,16 +27,14 @@ describe("software settings MCP Host", () => {
     const createKey = vi.spyOn(host, "createKey");
     const revokeKey = vi.spyOn(host, "revokeKey");
     const copyText = vi.spyOn(api.shell, "copyText");
-    const certificatePem = (await host.status()).certificatePem;
-
     expect(await screen.findByText("已停止")).toBeTruthy();
     expect((screen.getByLabelText("MCP 服务端口") as HTMLInputElement).value).toBe("9601");
+    expect(screen.getByRole("combobox", { name: "MCP 服务连接模式" }).textContent).toContain("HTTP 简易模式");
+    expect(screen.getByText("HTTP 明文模式")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "启动服务" }));
-    await screen.findByText("运行中");
+    await screen.findByText("运行中 · HTTP 明文");
     expect(start).toHaveBeenCalledWith({ address: "192.0.2.10", port: 9601 });
-    fireEvent.click(screen.getByText("服务器公钥证书（客户端信任用）"));
-    fireEvent.click(screen.getByRole("button", { name: "复制证书" }));
-    await waitFor(() => expect(copyText).toHaveBeenCalledWith(certificatePem));
+    expect(screen.queryByText("服务器公钥证书（客户端信任用）")).toBeNull();
 
     const projects = await api.projects.list();
     const selectedProject = projects[0]!;
@@ -46,9 +44,13 @@ describe("software settings MCP Host", () => {
     await waitFor(() => expect(createKey).toHaveBeenCalledWith({ label: "Synthetic client", projectId: selectedProject.id }));
     const configText = secretDialog.querySelector(".si-mcp-secret-config")?.textContent ?? "";
     expect(configText).toContain('"mcpServers"');
-    expect(configText).toContain("https://192.0.2.10:9601/mcp");
+    expect(configText).toContain("http://192.0.2.10:9601/mcp");
     expect(configText).toContain("Bearer synthetic-mcp-secret-1");
-    fireEvent.click(screen.getByRole("button", { name: "复制连接配置" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制连接地址" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("http://192.0.2.10:9601/mcp"));
+    fireEvent.click(screen.getByRole("button", { name: "复制访问密钥" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("synthetic-mcp-secret-1"));
+    fireEvent.click(screen.getByRole("button", { name: "复制完整配置" }));
     await waitFor(() => expect(copyText).toHaveBeenCalledWith(configText));
     expect(JSON.stringify(queryClient.getQueryCache().getAll().map((query) => query.state.data))).not.toContain("synthetic-mcp-secret-1");
 
@@ -64,6 +66,16 @@ describe("software settings MCP Host", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "撤销密钥" }).at(-1)!);
     await waitFor(() => expect(revokeKey).toHaveBeenCalledWith(expect.any(String)));
     await waitFor(() => expect(screen.queryByText("Synthetic client")).toBeNull());
+
+    fireEvent.click(screen.getByRole("combobox", { name: "MCP 服务连接模式" }));
+    fireEvent.click(screen.getByRole("option", { name: "HTTPS" }));
+    fireEvent.click(screen.getByRole("button", { name: "启动服务" }));
+    await screen.findByText("运行中 · HTTPS");
+    expect(start).toHaveBeenLastCalledWith({ address: "192.0.2.10", port: 9601, protocol: "https" });
+    fireEvent.click(screen.getByText("服务器公钥证书（客户端信任用）"));
+    const certificatePem = (await host.status()).certificatePem;
+    fireEvent.click(screen.getByRole("button", { name: "复制证书" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(certificatePem));
   });
 
   it("explains when no private address or registered project is available", async () => {

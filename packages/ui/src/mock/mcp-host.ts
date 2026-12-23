@@ -2,29 +2,33 @@ import type { McpHostKey, McpHostStatus, SiteIndexApi } from "@siteindex/shared"
 
 const MOCK_ADDRESSES = ["192.0.2.10", "192.0.2.11"];
 const MOCK_CERTIFICATE = "-----BEGIN CERTIFICATE-----\nU1lOVEhFVElDLVNFUlZFUi1DRVJUSUZJQ0FURQ==\n-----END CERTIFICATE-----";
+type McpHostProtocol = "http" | "https";
 
 export function createMcpHostMock(): NonNullable<SiteIndexApi["mcpHost"]> {
   let endpoint: string | null = null;
+  let activeProtocol: McpHostProtocol | null = null;
   let keys: McpHostKey[] = [];
   let nextKey = 1;
 
   const snapshot = (): McpHostStatus => ({
     addresses: [...MOCK_ADDRESSES],
     endpoint,
-    certificatePem: MOCK_CERTIFICATE,
+    certificatePem: activeProtocol === "https" ? MOCK_CERTIFICATE : null,
     keys: keys.map((key) => ({ ...key })),
   });
 
   return {
     async status() { return snapshot(); },
-    async start({ address, port }) {
+    async start({ address, port, protocol = "http" }: { address: string; port: number; protocol?: McpHostProtocol }) {
       if (!MOCK_ADDRESSES.includes(address)) throw new Error("请选择服务返回的地址。");
       if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("端口范围无效。");
-      endpoint = `https://${address}:${port}/mcp`;
+      activeProtocol = protocol;
+      endpoint = `${protocol}://${address}:${port}/mcp`;
       return snapshot();
     },
     async stop() {
       endpoint = null;
+      activeProtocol = null;
       return snapshot();
     },
     async createKey({ label, projectId }) {
