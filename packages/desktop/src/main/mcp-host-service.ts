@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
+import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { networkInterfaces } from "node:os";
 import { mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -9,7 +10,7 @@ import { Readable } from "node:stream";
 import { McpServer, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
 import selfsigned from "selfsigned";
 import * as z from "zod/v4";
-import type { McpHostCreateKeyResult, McpHostKey, McpHostStatus, ProjectId } from "@siteindex/shared";
+import type { McpHostCreateKeyResult, McpHostKey, McpHostStatus, ProjectId, SiteIndexApi } from "@siteindex/shared";
 import type { SafeStorageAdapter } from "./wordpress-credential-vault.js";
 
 const VAULT_VERSION = 1;
@@ -25,17 +26,22 @@ interface StoredKey extends McpHostKey {
   projectPathSha256: string;
 }
 
-interface StoredCertificate {
+export interface McpHostCertificate {
   privateKeyPem: string;
   certificatePem: string;
 }
 
+type McpHostApi = NonNullable<SiteIndexApi["mcpHost"]>;
+export type McpHostStartInput = Parameters<McpHostApi["start"]>[0];
+export type McpHostProtocol = NonNullable<McpHostStartInput["protocol"]>;
+
 interface HostVault {
   version: 1;
   keys: StoredKey[];
-  certificates: Record<string, StoredCertificate>;
+  certificates: Record<string, McpHostCertificate>;
   lastAddress: string | null;
   lastPort: number | null;
+  lastProtocol: McpHostProtocol;
 }
 
 interface HostRequestHandler {
@@ -54,8 +60,13 @@ export interface McpHostServiceOptions {
   resolveProject(projectId: ProjectId): string | Promise<string>;
   readTool(projectId: ProjectId, call: McpHostToolCall): Promise<unknown>;
   getLocalIPv4Addresses?: () => string[];
-  createListener?: (options: StoredCertificate, expectedHost: string, handler: HostRequestHandler) => HostListener;
-  generateCertificate?: (address: string) => Promise<StoredCertificate>;
+  createListener?: (
+    certificate: McpHostCertificate | null,
+    expectedHost: string,
+    handler: HostRequestHandler,
+    protocol: McpHostProtocol,
+  ) => HostListener;
+  generateCertificate?: (address: string) => Promise<McpHostCertificate>;
   platform?: NodeJS.Platform;
 }
 
@@ -97,7 +108,7 @@ function localIPv4Addresses(): string[] {
 }
 
 function defaultVault(): HostVault {
-  return { version: VAULT_VERSION, keys: [], certificates: {}, lastAddress: null, lastPort: null };
+  return { version: VAULT_VERSION, keys: [], certificates: {}, lastAddress: null, lastPort: null, lastProtocol: "http" };
 }
 
 function parseVault(value: unknown): HostVault {
@@ -112,18 +123,23 @@ function parseVault(value: unknown): HostVault {
     typeof item.projectId === "string" && typeof item.createdAt === "string" && typeof item.tokenSha256 === "string" &&
     typeof item.projectPathSha256 === "string")) throw new McpHostError("LOCAL_STORAGE_UNAVAILABLE");
 
-  const certificates: Record<string, StoredCertificate> = {};
+  const certificates: Record<string, McpHostCertificate> = {};
   for (const [address, certificate] of Object.entries(value.certificates)) {
     if (!isAllowedMcpHostAddress(address) || !isRecord(certificate) || typeof certificate.privateKeyPem !== "string" ||
       typeof certificate.certificatePem !== "string") throw new McpHostError("LOCAL_STORAGE_UNAVAILABLE");
     certificates[address] = { privateKeyPem: certificate.privateKeyPem, certificatePem: certificate.certificatePem };
   }
+  const legacyProtocol: McpHostProtocol =
+    typeof value.lastAddress === "string" && certificates[value.lastAddress] ? "https" : "http";
+  const lastProtocol = value.lastProtocol === undefined ? legacyProtocol : value.lastProtocol;
+  if (lastProtocol !== "http" && lastProtocol !== "https") throw new McpHostError("LOCAL_STORAGE_UNAVAILABLE");
   return {
     version: VAULT_VERSION,
     keys: keys as StoredKey[],
     certificates,
     lastAddress: value.lastAddress as string | null,
     lastPort: value.lastPort as number | null,
+    lastProtocol,
   };
 }
 
@@ -140,7 +156,7 @@ async function projectPathIdentity(projectPath: string, platform: NodeJS.Platfor
   }
 }
 
-export async function createMcpHostCertificate(address: string): Promise<StoredCertificate> {
+export async function createMcpHostCertificate(address: string): Promise<McpHostCertificate> {
   const notAfterDate = new Date();
   notAfterDate.setFullYear(notAfterDate.getFullYear() + 2);
   const pems = await selfsigned.generate([{ name: "commonName", value: address }], {
@@ -181,17 +197,18 @@ export function validateMcpHostRequestTarget(
   hostHeader: string | undefined,
   originHeader: string | undefined,
   expectedHost: string,
+  protocol: McpHostProtocol = "http",
 ): McpHostRequestTargetValidation {
   if (!["GET", "POST", "DELETE"].includes(method)) {
     return { ok: false, status: 405, code: "METHOD_NOT_ALLOWED", message: "MCP method not supported." };
   }
   if (hostHeader !== expectedHost) return { ok: false, status: 403, code: "HOST_REJECTED", message: "Request host rejected." };
-  if (originHeader && originHeader !== `https://${expectedHost}`) {
+  if (originHeader && originHeader !== `${protocol}://${expectedHost}`) {
     return { ok: false, status: 403, code: "ORIGIN_REJECTED", message: "Request origin rejected." };
   }
   try {
-    const url = new URL(target || "/", `https://${expectedHost}`);
-    if (url.origin !== `https://${expectedHost}` || url.pathname !== "/mcp" || url.search || url.hash) {
+    const url = new URL(target || "/", `${protocol}://${expectedHost}`);
+    if (url.origin !== `${protocol}://${expectedHost}` || url.pathname !== "/mcp" || url.search || url.hash) {
       return { ok: false, status: 404, code: "NOT_FOUND", message: "MCP endpoint not found." };
     }
     return { ok: true, url: url.toString() };
@@ -218,8 +235,13 @@ async function sendResponse(response: Response, outgoing: import("node:http").Se
   await pipeline(Readable.fromWeb(response.body as unknown as NodeReadableStream), outgoing);
 }
 
-function createNodeListener(options: StoredCertificate, expectedHost: string, handler: HostRequestHandler): HostListener {
-  const server: HttpsServer = createHttpsServer({ key: options.privateKeyPem, cert: options.certificatePem }, (incoming, outgoing) => {
+function createNodeListener(
+  certificate: McpHostCertificate | null,
+  expectedHost: string,
+  handler: HostRequestHandler,
+  protocol: McpHostProtocol,
+): HostListener {
+  const onRequest = (incoming: IncomingMessage, outgoing: ServerResponse) => {
     const reject = (status: number, code: string, message: string) => {
       outgoing.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
       outgoing.end(JSON.stringify({ error: { code, message } }));
@@ -230,6 +252,7 @@ function createNodeListener(options: StoredCertificate, expectedHost: string, ha
       incoming.headers.host,
       incoming.headers.origin,
       expectedHost,
+      protocol,
     );
     if (!target.ok) {
       if (target.status === 405) outgoing.setHeader("Allow", "GET, POST, DELETE");
@@ -261,7 +284,11 @@ function createNodeListener(options: StoredCertificate, expectedHost: string, ha
         else outgoing.writeHead(500, { "Content-Type": "application/json" }).end(JSON.stringify({ error: { code: "HOST_ERROR", message: "本地 MCP 请求未能完成。" } }));
       },
     ).catch(() => outgoing.destroy());
-  });
+  };
+  if (protocol === "https" && !certificate) throw new McpHostError("HOST_START_FAILED");
+  const server = protocol === "https"
+    ? createHttpsServer({ key: certificate!.privateKeyPem, cert: certificate!.certificatePem }, onRequest)
+    : createHttpServer(onRequest);
 
   return {
     listen: (address, port) => new Promise<void>((resolve, reject) => {
@@ -284,7 +311,13 @@ export function createMcpHostService(options: McpHostServiceOptions) {
   const platform = options.platform ?? process.platform;
   const getAddresses = options.getLocalIPv4Addresses ?? localIPv4Addresses;
   const listenerFactory = options.createListener ?? createNodeListener;
-  let running: { address: string; port: number; listener: HostListener } | null = null;
+  let running: {
+    address: string;
+    port: number;
+    protocol: McpHostProtocol;
+    certificate: McpHostCertificate | null;
+    listener: HostListener;
+  } | null = null;
   let writeQueue: Promise<void> = Promise.resolve();
 
   async function readVault(): Promise<HostVault> {
@@ -343,20 +376,22 @@ export function createMcpHostService(options: McpHostServiceOptions) {
     await writeQueue;
     const vault = await readVault();
     const address = running?.address ?? vault.lastAddress;
+    const protocol = running?.protocol ?? vault.lastProtocol;
+    const certificate = running?.certificate ?? (protocol === "https" && address ? vault.certificates[address] ?? null : null);
     return {
       addresses: [...new Set(getAddresses().filter(isAllowedMcpHostAddress))].sort(),
-      endpoint: running ? `https://${running.address}:${running.port}/mcp` : null,
-      certificatePem: address ? vault.certificates[address]?.certificatePem ?? null : null,
+      endpoint: running ? `${running.protocol}://${running.address}:${running.port}/mcp` : null,
+      certificatePem: protocol === "https" ? certificate?.certificatePem ?? null : null,
       keys: vault.keys.map(({ id, label, projectId, createdAt }) => ({ id, label, projectId, createdAt })),
     };
   }
 
-  async function handleRequest(request: Request, expectedHost: string): Promise<Response> {
+  async function handleRequest(request: Request, expectedHost: string, protocol: McpHostProtocol): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname !== "/mcp" || url.search || url.hash) return jsonResponse(404, "NOT_FOUND", "MCP endpoint not found.");
     if (request.headers.get("host") !== expectedHost) return jsonResponse(403, "HOST_REJECTED", "Request host rejected.");
     const origin = request.headers.get("origin");
-    if (origin && origin !== `https://${expectedHost}`) return jsonResponse(403, "ORIGIN_REJECTED", "Request origin rejected.");
+    if (origin && origin !== `${protocol}://${expectedHost}`) return jsonResponse(403, "ORIGIN_REJECTED", "Request origin rejected.");
     const token = getAuthorizationToken(request);
     if (!token) return jsonResponse(401, "UNAUTHORIZED", "A valid bearer token is required.");
 
@@ -408,9 +443,11 @@ export function createMcpHostService(options: McpHostServiceOptions) {
 
   return {
     status,
-    async start(input: { address: string; port: number }): Promise<McpHostStatus> {
+    async start(input: McpHostStartInput): Promise<McpHostStatus> {
+      const protocol = input.protocol === undefined ? "http" : input.protocol;
+      if (protocol !== "http" && protocol !== "https") throw new McpHostError("INVALID_INPUT");
       if (running) {
-        if (running.address === input.address && running.port === input.port) return status();
+        if (running.address === input.address && running.port === input.port && running.protocol === protocol) return status();
         throw new McpHostError("HOST_ALREADY_RUNNING");
       }
       if (!isAllowedMcpHostAddress(input.address) || !getAddresses().includes(input.address) || !isPort(input.port)) {
@@ -418,21 +455,25 @@ export function createMcpHostService(options: McpHostServiceOptions) {
       }
 
       const certificate = await mutateVault(async (value) => {
-        const selected = value.certificates[input.address] ?? await (options.generateCertificate ?? createMcpHostCertificate)(input.address);
-        value.certificates[input.address] = selected;
+        let selected: McpHostCertificate | null = null;
+        if (protocol === "https") {
+          selected = value.certificates[input.address] ?? await (options.generateCertificate ?? createMcpHostCertificate)(input.address);
+          value.certificates[input.address] = selected;
+        }
         value.lastAddress = input.address;
         value.lastPort = input.port;
+        value.lastProtocol = protocol;
         return { value, result: selected };
       });
       const expectedHost = `${input.address}:${input.port}`;
-      const listener = listenerFactory(certificate, expectedHost, (request) => handleRequest(request, expectedHost));
+      const listener = listenerFactory(certificate, expectedHost, (request) => handleRequest(request, expectedHost, protocol), protocol);
       try {
         await listener.listen(input.address, input.port);
       } catch {
         try { await listener.close(); } catch { /* listener may not have bound */ }
         throw new McpHostError("HOST_START_FAILED");
       }
-      running = { address: input.address, port: input.port, listener };
+      running = { address: input.address, port: input.port, protocol, certificate, listener };
       return status();
     },
     async stop(): Promise<McpHostStatus> {

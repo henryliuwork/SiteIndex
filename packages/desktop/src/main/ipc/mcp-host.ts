@@ -1,6 +1,7 @@
 import type { ProjectId, SiteIndexApi, SiteIndexError, SiteIndexErrorCode } from "@siteindex/shared";
 import type { IpcHandlerImplementations } from "../ipc-registry.js";
 import type { IpcContext } from "./context.js";
+import type { McpHostProtocol, McpHostStartInput } from "../mcp-host-service.js";
 
 type McpHostApi = NonNullable<SiteIndexApi["mcpHost"]>;
 type McpHostFailureCode =
@@ -50,8 +51,14 @@ export function createMcpHostHandlers(context: IpcContext): IpcHandlerImplementa
     "mcpHost.status": () => invokeHost(() => host.status()),
     "mcpHost.start": (input) => {
       if (!isRecord(input) || typeof input.address !== "string" || !Number.isInteger(input.port) ||
-        Number(input.port) < 1 || Number(input.port) > 65535) throw invalidInput();
-      return invokeHost(() => host.start({ address: input.address as string, port: input.port as number }));
+        Number(input.port) < 1 || Number(input.port) > 65535 ||
+        (input.protocol !== undefined && input.protocol !== "http" && input.protocol !== "https")) throw invalidInput();
+      const startInput: McpHostStartInput = {
+        address: input.address as string,
+        port: input.port as number,
+        ...(input.protocol === undefined ? {} : { protocol: input.protocol as McpHostProtocol }),
+      };
+      return invokeHost(() => host.start(startInput));
     },
     "mcpHost.stop": () => invokeHost(() => host.stop()),
     "mcpHost.createKey": (input) => {
