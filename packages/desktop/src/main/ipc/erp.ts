@@ -3,11 +3,13 @@ import {
   isSiteIndexError,
   type ErpConfirmedMappingBatch,
   type ErpConnectInput,
+  type ProjectId,
+  type ErpSnapshot,
   type ErpScope,
   type SiteIndexError,
   type SiteIndexErrorCode,
 } from "@siteindex/shared";
-import { ErpCredentialVaultError } from "../erp-credential-vault.js";
+import { ErpCredentialVaultError, type ErpCredentialVault } from "../erp-credential-vault.js";
 import { collectErpSnapshot, connectErp, ErpMcpError, type ErpFetch } from "../erp-mcp-client.js";
 import type { IpcContext } from "./context.js";
 
@@ -59,6 +61,17 @@ function sameScope(left: unknown, right: ErpScope): boolean {
     left.brand === right.brand && left.shop === right.shop && left.country === right.country;
 }
 
+export async function readScopedErpSnapshot(
+  projectPath: string,
+  projectId: ProjectId,
+  vault: Pick<ErpCredentialVault, "getForProject">,
+): Promise<ErpSnapshot | null> {
+  const connection = await vault.getForProject(projectId);
+  if (!connection) return null;
+  const snapshot = await readErpSnapshot(projectPath);
+  return snapshot && sameScope(snapshot.scope, connection.scope) ? snapshot : null;
+}
+
 function isConfirmationBatch(value: unknown): value is ErpConfirmedMappingBatch {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   if (!("scope" in value) || !("mappings" in value) || !Array.isArray(value.mappings)) return false;
@@ -74,7 +87,7 @@ function isConfirmationBatch(value: unknown): value is ErpConfirmedMappingBatch 
   });
 }
 
-async function withLocalProject<T>(context: IpcContext, value: unknown, callback: (id: string, projectPath: string) => Promise<T>): Promise<T> {
+async function withLocalProject<T>(context: IpcContext, value: unknown, callback: (id: ProjectId, projectPath: string) => Promise<T>): Promise<T> {
   return context.withProject(value, async (id) => {
     const projectPath = context.projects.resolveProject(id);
     await context.assertProjectStorageLocal(projectPath);
@@ -124,10 +137,7 @@ export function createErpHandlers(context: IpcContext, fetcher?: ErpFetch) {
     })),
 
     "erp.snapshot": (id: unknown) => safely(() => withLocalProject(context, id, async (projectId, projectPath) => {
-      const connection = await context.erpCredentialVault.getForProject(projectId);
-      if (!connection) return null;
-      const snapshot = await readErpSnapshot(projectPath);
-      return snapshot && sameScope(snapshot.scope, connection.scope) ? snapshot : null;
+      return readScopedErpSnapshot(projectPath, projectId, context.erpCredentialVault);
     })),
   };
 }

@@ -228,6 +228,16 @@ describe("ERP Desktop IPC", () => {
     expect(readErpSnapshot).toHaveBeenCalledWith(projectPath);
   });
 
+  it("returns the snapshot only when it matches the active connection scope", async () => {
+    const currentSnapshot = { scope: storedConnection.scope } as ErpSnapshot;
+    vi.mocked(readErpSnapshot).mockResolvedValueOnce(currentSnapshot);
+    const { context } = makeContext({ vault: { getForProject: vi.fn(async () => storedConnection) } });
+    const api = bridgeFor(context);
+
+    await expect(api.erp?.snapshot(projectId)).resolves.toEqual(currentSnapshot);
+    expect(readErpSnapshot).toHaveBeenCalledWith(projectPath);
+  });
+
   it("returns a safe IPC error when a remote failure mentions the credential", async () => {
     const { context } = makeContext();
     const fetcher: ErpFetch = async () => { throw new Error(connectInput.password); };
