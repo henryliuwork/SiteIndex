@@ -203,4 +203,13 @@ describe("shared IPC method contract", () => {
       expect(PENDING_HANDLERS).not.toContain(method);
     }
   });
+
+  it("keeps MCP host start HTTP-compatible while allowing explicit HTTPS", () => {
+    type StartInput = Parameters<NonNullable<SiteIndexApi["mcpHost"]>["start"]>[0];
+    const defaultHttp: StartInput = { address: "127.0.0.1", port: 4317 };
+    const https: StartInput = { address: "127.0.0.1", port: 4317, protocol: "https" };
+
+    expect(defaultHttp.protocol).toBeUndefined();
+    expect(https.protocol).toBe("https");
+  });
 });
