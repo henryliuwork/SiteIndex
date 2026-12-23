@@ -1023,7 +1023,7 @@ export interface SiteIndexApi {
   /** Optional for legacy bridges. The host is disabled until explicitly started; stopping preserves project keys. */
   mcpHost?: {
     status(): Promise<McpHostStatus>;
-    start(input: { address: string; port: number }): Promise<McpHostStatus>;
+    start(input: { address: string; port: number; protocol?: "http" | "https" }): Promise<McpHostStatus>;
     stop(): Promise<McpHostStatus>;
     createKey(input: { label: string; projectId: ProjectId }): Promise<McpHostCreateKeyResult>;
     revokeKey(id: string): Promise<void>;
