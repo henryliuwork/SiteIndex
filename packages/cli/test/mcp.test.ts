@@ -97,7 +97,7 @@ async function connectTestClient() {
     capabilities: {},
     clientInfo: { name: "synthetic-test-client", version: "1.0.0" },
   });
-  expect(property(resultOf(initialize), "serverInfo")).toMatchObject({ name: "siteindex", version: "1.0.2" });
+  expect(property(resultOf(initialize), "serverInfo")).toMatchObject({ name: "siteindex", version: "1.1.0" });
   await clientTransport.send(parseJSONRPCMessage({ jsonrpc: "2.0", method: "notifications/initialized" }));
   return { request };
 }
@@ -105,7 +105,7 @@ async function connectTestClient() {
 describe("read-only MCP scenario tools", () => {
   it("matches the CLI package and MCP server version", async () => {
     const packageInfo: unknown = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
-    expect(property(packageInfo, "version")).toBe("1.0.2");
+    expect(property(packageInfo, "version")).toBe("1.1.0");
   });
 
   it("rejects write options and JSON wrapping before starting stdio", async () => {
