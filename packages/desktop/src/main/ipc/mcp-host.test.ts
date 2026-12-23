@@ -23,10 +23,12 @@ describe("MCP host IPC handlers", () => {
 
     await expect(handlers["mcpHost.status"]?.()).resolves.toEqual(status);
     await expect(handlers["mcpHost.start"]?.({ address: "192.168.77.5", port: 18443 })).resolves.toEqual(status);
+    await expect(handlers["mcpHost.start"]?.({ address: "192.168.77.5", port: 18443, protocol: "https" })).resolves.toEqual(status);
     await expect(handlers["mcpHost.stop"]?.()).resolves.toEqual(status);
     await expect(handlers["mcpHost.createKey"]?.({ label: "Synthetic agent", projectId: "fixture-project" })).resolves.toEqual(created);
     await expect(handlers["mcpHost.revokeKey"]?.("key-1")).resolves.toBeUndefined();
     expect(host.start).toHaveBeenCalledWith({ address: "192.168.77.5", port: 18443 });
+    expect(host.start).toHaveBeenCalledWith({ address: "192.168.77.5", port: 18443, protocol: "https" });
     expect(host.createKey).toHaveBeenCalledWith({ label: "Synthetic agent", projectId: "fixture-project" });
     expect(host.revokeKey).toHaveBeenCalledWith("key-1");
   });
@@ -48,6 +50,7 @@ describe("MCP host IPC handlers", () => {
     const handlers = createMcpHostHandlers({ mcpHost: host } as IpcContext);
 
     await expect(Promise.resolve().then(() => handlers["mcpHost.start"]?.(null))).rejects.toMatchObject({ code: "CONFIG_INVALID" });
+    await expect(Promise.resolve().then(() => handlers["mcpHost.start"]?.({ address: "192.168.77.5", port: 18443, protocol: "ftp" }))).rejects.toMatchObject({ code: "CONFIG_INVALID" });
     await expect(Promise.resolve().then(() => handlers["mcpHost.createKey"]?.({ label: "Synthetic", projectId: 4 }))).rejects.toMatchObject({ code: "CONFIG_INVALID" });
     await expect(Promise.resolve().then(() => handlers["mcpHost.revokeKey"]?.(""))).rejects.toMatchObject({ code: "CONFIG_INVALID" });
     expect(start).not.toHaveBeenCalled();

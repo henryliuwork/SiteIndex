@@ -1,5 +1,5 @@
 import { X509Certificate } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import {
   createMcpHostService,
   isAllowedMcpHostAddress,
   validateMcpHostRequestTarget,
+  type McpHostProtocol,
   type McpHostService,
 } from "./mcp-host-service.js";
 
@@ -21,6 +22,7 @@ let root: string;
 let projectPath: string;
 let service: McpHostService;
 let handler: ((request: Request) => Promise<Response>) | null;
+let listenerProtocol: McpHostProtocol;
 let calls: Array<{ projectId: ProjectId; name: string; args: unknown }>;
 let generateCertificate: ReturnType<typeof vi.fn>;
 
@@ -44,8 +46,11 @@ function createService(vaultPath: string, resolveProject: () => string = () => p
       calls.push({ projectId, name: call.name, args: call.args });
       return { data: { synthetic: true }, metadata: { collected_at: "2026-12-01T00:00:00Z", quality: "complete", missing_fields: [] } };
     },
-    createListener: (_certificate, host, requestHandler) => {
+    createListener: (certificate, host, requestHandler, protocol) => {
       expect(host).toBe(EXPECTED_HOST);
+      listenerProtocol = protocol;
+      if (protocol === "http") expect(certificate).toBeNull();
+      if (protocol === "https") expect(certificate?.certificatePem).toContain("synthetic-public-");
       handler = requestHandler;
       return {
         listen: async (address, port) => {
@@ -60,11 +65,11 @@ function createService(vaultPath: string, resolveProject: () => string = () => p
 
 async function postRequest(token: string, body: unknown, overrides: Record<string, string> = {}) {
   if (!handler) throw new Error("synthetic listener was not started");
-  return handler(new Request(`https://${EXPECTED_HOST}/mcp`, {
+  return handler(new Request(`${listenerProtocol}://${EXPECTED_HOST}/mcp`, {
     method: "POST",
     headers: {
       host: EXPECTED_HOST,
-      origin: `https://${EXPECTED_HOST}`,
+      origin: `${listenerProtocol}://${EXPECTED_HOST}`,
       authorization: `Bearer ${token}`,
       accept: "application/json, text/event-stream",
       "content-type": "application/json",
@@ -82,6 +87,7 @@ beforeEach(async () => {
   await mkdir(projectPath);
   await mkdir(alternatePath);
   handler = null;
+  listenerProtocol = "http";
   calls = [];
   generateCertificate = vi.fn(async (address: string) => ({
     privateKeyPem: `synthetic-private-${address}`,
@@ -153,7 +159,7 @@ describe("MCP host service", () => {
     const created = await service.createKey({ label: "Synthetic agent", projectId: PROJECT_ID });
     const vaultText = await readFile(path.join(root, "mcp-host.vault.json"), "utf8");
     expect(vaultText).not.toContain(created.token);
-    const started = await service.start({ address: ADDRESS, port: PORT });
+    const started = await service.start({ address: ADDRESS, port: PORT, protocol: "https" });
     expect(started).toMatchObject({
       endpoint: `https://${EXPECTED_HOST}/mcp`,
       certificatePem: `synthetic-public-${ADDRESS}`,
@@ -207,7 +213,7 @@ describe("MCP host service", () => {
 
     const movedPath = path.join(root, "project-two");
     const movedService = createService(path.join(root, "mcp-host.vault.json"), () => movedPath);
-    await movedService.start({ address: ADDRESS, port: PORT });
+    await movedService.start({ address: ADDRESS, port: PORT, protocol: "https" });
     const stale = await postRequest(created.token, { jsonrpc: "2.0", id: 7, method: "tools/list" });
     expect(stale.status).toBe(403);
     await movedService.stop();
@@ -218,10 +224,10 @@ describe("MCP host service", () => {
 
   it("reuses the certificate across restart and removes revoked grants", async () => {
     const created = await service.createKey({ label: "Synthetic agent", projectId: PROJECT_ID });
-    await service.start({ address: ADDRESS, port: PORT });
+    await service.start({ address: ADDRESS, port: PORT, protocol: "https" });
     await service.stop();
     const restarted = createService(path.join(root, "mcp-host.vault.json"));
-    const status = await restarted.start({ address: ADDRESS, port: PORT });
+    const status = await restarted.start({ address: ADDRESS, port: PORT, protocol: "https" });
     expect(status.certificatePem).toBe(`synthetic-public-${ADDRESS}`);
     expect(generateCertificate).toHaveBeenCalledOnce();
     await restarted.revokeKey(created.key.id);
@@ -229,6 +235,46 @@ describe("MCP host service", () => {
     const rejectedAfterRevoke = await postRequest(created.token, { jsonrpc: "2.0", id: 10, method: "tools/list" });
     expect(rejectedAfterRevoke.status).toBe(401);
     await restarted.stop();
+  });
+
+  it("reads a pre-protocol HTTPS vault without changing its meaning", async () => {
+    await service.start({ address: ADDRESS, port: PORT, protocol: "https" });
+    await service.stop();
+    const vaultPath = path.join(root, "mcp-host.vault.json");
+    const envelope = JSON.parse(await readFile(vaultPath, "utf8")) as { ciphertext: string };
+    const legacy = JSON.parse(Buffer.from(envelope.ciphertext, "base64").toString("utf8").slice("synthetic-encrypted:".length)) as Record<string, unknown>;
+    delete legacy.lastProtocol;
+    const ciphertext = Buffer.from(`synthetic-encrypted:${JSON.stringify(legacy)}`, "utf8").toString("base64");
+    await writeFile(vaultPath, JSON.stringify({ version: 1, ciphertext }), "utf8");
+
+    expect(await createService(vaultPath).status()).toMatchObject({ endpoint: null, certificatePem: `synthetic-public-${ADDRESS}` });
+  });
+
+  it("defaults to HTTP without generating a certificate and rejects scheme mismatches", async () => {
+    const created = await service.createKey({ label: "Synthetic HTTP agent", projectId: PROJECT_ID });
+    const started = await service.start({ address: ADDRESS, port: PORT });
+    expect(started).toMatchObject({ endpoint: `http://${EXPECTED_HOST}/mcp`, certificatePem: null });
+    expect(generateCertificate).not.toHaveBeenCalled();
+    const initialized = await postRequest(created.token, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "synthetic-client", version: "1" } },
+    });
+    expect(initialized.status).toBe(200);
+    const toolList = await postRequest(created.token, { jsonrpc: "2.0", id: 2, method: "tools/list" });
+    expect(toolList.status).toBe(200);
+    const wrongScheme = await postRequest(created.token, {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/list",
+    }, { origin: `https://${EXPECTED_HOST}` });
+    expect(wrongScheme.status).toBe(403);
+    await expect(service.start({ address: ADDRESS, port: PORT, protocol: "https" })).rejects.toMatchObject({ code: "HOST_ALREADY_RUNNING" });
+    expect(await service.stop()).toMatchObject({ endpoint: null, certificatePem: null });
+    const https = await service.start({ address: ADDRESS, port: PORT, protocol: "https" });
+    expect(https).toMatchObject({ endpoint: `https://${EXPECTED_HOST}/mcp`, certificatePem: `synthetic-public-${ADDRESS}` });
+    await service.stop();
   });
 
   it("rejects public, loopback, and unregistered bind addresses without opening a listener", async () => {
