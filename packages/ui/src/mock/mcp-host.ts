@@ -31,7 +31,7 @@ export function createMcpHostMock(): NonNullable<SiteIndexApi["mcpHost"]> {
       activeProtocol = null;
       return snapshot();
     },
-    async createKey({ label, projectId }) {
+    async createKey({ label, projectId, access = "basic" }) {
       if (!endpoint) throw new Error("请先启动 MCP 服务。");
       const id = `mock-mcp-key-${nextKey}`;
       const key: McpHostKey = {
@@ -39,6 +39,7 @@ export function createMcpHostMock(): NonNullable<SiteIndexApi["mcpHost"]> {
         label: label.trim(),
         projectId,
         createdAt: "2026-12-22T00:00:00Z",
+        access,
       };
       const token = `synthetic-mcp-secret-${nextKey}`;
       nextKey += 1;

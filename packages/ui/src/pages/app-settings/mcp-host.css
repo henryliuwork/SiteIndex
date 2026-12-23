@@ -16,11 +16,12 @@
 .si-mcp-host-keys > header { display: grid; gap: var(--space-1); }
 .si-mcp-host-keys h3 { margin: 0; color: var(--color-ink); font-size: var(--fs-sub-title); font-weight: var(--fw-sub-title); }
 .si-mcp-host-keys > header > span, .si-mcp-host-key-copy > span { color: var(--color-muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
-.si-mcp-host-create-key { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; align-items: end; gap: var(--space-3); }
+.si-mcp-host-create-key { display: grid; min-width: 0; grid-template-columns: repeat(3,minmax(0,1fr)) auto; align-items: end; gap: var(--space-3); }
 .si-mcp-host-create-key > small { grid-column: 1 / -1; color: var(--color-muted); font-size: var(--fs-caption); }
 .si-mcp-host-key-list { display: grid; min-width: 0; }
 .si-mcp-host-key { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--color-line-soft); }
 .si-mcp-host-key-copy { display: grid; min-width: 0; gap: var(--space-1); }
+.si-mcp-host-key-title { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .si-mcp-host-key-copy > strong { overflow-wrap: anywhere; color: var(--color-ink); font-size: var(--fs-body); }
 .si-mcp-secret-dialog { display: grid; max-width: min(640px, calc(100vw - var(--space-6))); gap: var(--space-3); }
 .si-mcp-secret-copy-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
