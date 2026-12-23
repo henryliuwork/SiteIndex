@@ -1,9 +1,10 @@
 import type { ProjectId, SiteIndexApi, SiteIndexError, SiteIndexErrorCode } from "@siteindex/shared";
 import type { IpcHandlerImplementations } from "../ipc-registry.js";
 import type { IpcContext } from "./context.js";
-import type { McpHostAccess, McpHostProtocol, McpHostStartInput } from "../mcp-host-service.js";
+import type { McpHostProtocol, McpHostStartInput } from "../mcp-host-service.js";
 
 type McpHostApi = NonNullable<SiteIndexApi["mcpHost"]>;
+type McpHostAccess = NonNullable<Parameters<McpHostApi["createKey"]>[0]["access"]>;
 type McpHostFailureCode =
   | "INVALID_INPUT"
   | "PROJECT_NOT_FOUND"

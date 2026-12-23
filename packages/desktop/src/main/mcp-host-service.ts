@@ -21,7 +21,7 @@ export type McpHostToolCall =
   | { name: "edm_candidates"; args: { limit?: number } }
   | { name: "seo_page_brief"; args: { url: string } };
 
-export type McpHostAccess = "basic" | "operations";
+export type McpHostAccess = NonNullable<McpHostKey["access"]>;
 
 type ListPage = { page: number; limit: number };
 export type McpHostOperationsToolCall =
