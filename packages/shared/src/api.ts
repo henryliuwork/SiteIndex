@@ -71,6 +71,8 @@ export interface McpHostKey {
   label: string;
   projectId: ProjectId;
   createdAt: string;
+  /** Missing access on a legacy key means basic access. */
+  access?: "basic" | "operations";
 }
 
 /** Local MCP host status. `certificatePem` is the public certificate clients may use to establish trust. */
@@ -1025,7 +1027,7 @@ export interface SiteIndexApi {
     status(): Promise<McpHostStatus>;
     start(input: { address: string; port: number; protocol?: "http" | "https" }): Promise<McpHostStatus>;
     stop(): Promise<McpHostStatus>;
-    createKey(input: { label: string; projectId: ProjectId }): Promise<McpHostCreateKeyResult>;
+    createKey(input: { label: string; projectId: ProjectId; access?: "basic" | "operations" }): Promise<McpHostCreateKeyResult>;
     revokeKey(id: string): Promise<void>;
   };
   settings: {

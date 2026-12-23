@@ -212,4 +212,17 @@ describe("shared IPC method contract", () => {
     expect(defaultHttp.protocol).toBeUndefined();
     expect(https.protocol).toBe("https");
   });
+
+  it("keeps MCP keys basic by default and accepts explicit operations access", () => {
+    type CreateKeyInput = Parameters<NonNullable<SiteIndexApi["mcpHost"]>["createKey"]>[0];
+    const legacyKey: McpHostKey = { id: "key-basic", label: "legacy", projectId: "demo-project", createdAt: "2026-12-22T00:00:00Z" };
+    const operationsKey: McpHostKey = { ...legacyKey, id: "key-operations", access: "operations" };
+    const basicInput: CreateKeyInput = { label: "basic", projectId: "demo-project" };
+    const operationsInput: CreateKeyInput = { label: "operations", projectId: "demo-project", access: "operations" };
+
+    expect(legacyKey.access ?? "basic").toBe("basic");
+    expect(operationsKey.access).toBe("operations");
+    expect(basicInput.access).toBeUndefined();
+    expect(operationsInput.access).toBe("operations");
+  });
 });
