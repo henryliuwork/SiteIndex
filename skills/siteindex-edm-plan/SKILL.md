@@ -1,6 +1,6 @@
 ---
 name: siteindex-edm-plan
-version: 1.2.0
+version: 1.3.0
 description: 按项目已批准的 EDM 日历、实际商品数据和活动历史制定可审核计划。
 reads:
   - _site-index/workspace.json
@@ -58,3 +58,9 @@ writes:
 - 本 Skill 不调用邮件平台、不创建平台草稿、不排期、不发送。复盘只读本地记录与可信导出；规划及草稿只按上文规则写入本地计划/台账。人工审核后，平台草稿由 `siteindex-edm-mc-send` 在用户单独授权时处理。
 - 不编造 SKU、价格、库存、图片 URL、折扣、handle、活动日期、表现指标或审批状态。
 - 凭据、受众 ID、连接标识和邮件正文不得写入台账或日志.
+
+## 仅远程 MCP 的只读选品
+
+当只能使用 Desktop MCP Host 时，调用 `project_overview` 核对来源状态，再用 `edm_candidates` 查看可发送候选并按需翻页；以 `edm_history` 核对真实活动历史。仅在当前项目和 ERP 授权范围一致时用 `erp_products` 参考唯一匹配 SKU 的销量，不给 shared SKU 分摊。MCP 工具只读取已保存资料，不访问 DATA_ROOT 或外部服务，也不写活动台账、模板、HTML 或平台草稿。
+
+远程 MCP 不提供批准日历、策略或模板内容。用户未在当前对话提供已批准的活动日期/主题时，只能给候选与排除理由，不自行定活动；也不得声称已生成本地计划/邮件草稿、创建平台草稿、排期或发送。保留每个结果的来源时间、价格/库存缺口和 `null`，不补零。

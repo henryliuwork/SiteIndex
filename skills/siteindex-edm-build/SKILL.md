@@ -1,6 +1,6 @@
 ---
 name: siteindex-edm-build
-version: 1.3.0
+version: 1.4.0
 description: 根据用户交接的选品资料、逐 SKU 图片来源与模板制作 EDM 草稿。所有路径从 workspace.json 的逻辑键读取。
 reads:
   - _site-index/workspace.json
@@ -248,3 +248,9 @@ draft → ready
 - SKU、商品名、价格、库存、图片 URL、受众与连接标识必须来自当前项目数据或用户明确提供；不得编造、借用其他项目的数据或写入示例真值。
 - 凭据由 SiteIndex 或用户配置读取；不要请求、复制、记录或输出密码、密钥、受众 ID、连接 ID。
 - 创建草稿和改写台账前先读取现有内容；写入后回读核对。没有用户明确授权时不排期、不发送。
+
+## 仅远程 MCP 的边界
+
+远程 MCP Host 只提供已保存的商品/EDM 查询，不读取本地模板、profile、workspace 文件，不访问邮件平台，也不写 HTML、文件或台账。可用 `edm_candidates`、`edm_history`、`product_sku_brief` 和 `project_overview` 在回复中给出候选、排除理由与待补资料；如需 ERP 销量，另用 `erp_products` 核对当前范围及唯一匹配。
+
+MCP-only 模式不能声称已制作或保存草稿。仅当用户在当前对话提供完整模板 HTML、已批准活动信息和全部必要材料时，才可在回复中提供供人工复制审阅的内容；未提供的模板、活动主题、链接或商品事实不得从外部补齐。否则只列明缺项并等待用户补充。此模式不启用本 Skill 的本地写入流程。
