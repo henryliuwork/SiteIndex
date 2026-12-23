@@ -10,6 +10,7 @@ import {
   isAllowedMcpHostAddress,
   validateMcpHostRequestTarget,
   type McpHostProtocol,
+  type McpHostOperationsToolCall,
   type McpHostService,
 } from "./mcp-host-service.js";
 
@@ -34,7 +35,11 @@ function fakeSafeStorage() {
   };
 }
 
-function createService(vaultPath: string, resolveProject: () => string = () => projectPath) {
+function createService(
+  vaultPath: string,
+  resolveProject: () => string = () => projectPath,
+  readOperationsTool?: (projectId: ProjectId, call: McpHostOperationsToolCall, context: { projectPath: string }) => Promise<unknown>,
+) {
   return createMcpHostService({
     vaultPath,
     appVersion: "synthetic-version",
@@ -46,6 +51,7 @@ function createService(vaultPath: string, resolveProject: () => string = () => p
       calls.push({ projectId, name: call.name, args: call.args });
       return { data: { synthetic: true }, metadata: { collected_at: "2026-12-01T00:00:00Z", quality: "complete", missing_fields: [] } };
     },
+    ...(readOperationsTool ? { readOperationsTool } : {}),
     createListener: (certificate, host, requestHandler, protocol) => {
       expect(host).toBe(EXPECTED_HOST);
       listenerProtocol = protocol;
@@ -220,6 +226,84 @@ describe("MCP host service", () => {
     const stopped = await service.stop();
     expect(stopped).toMatchObject({ endpoint: null, keys: [created.key], certificatePem: `synthetic-public-${ADDRESS}` });
     expect(handler).toBeNull();
+  });
+
+  it("keeps a legacy key without access at basic scope", async () => {
+    const created = await service.createKey({ label: "Synthetic legacy agent", projectId: PROJECT_ID });
+    expect(created.key.access).toBe("basic");
+    const vaultPath = path.join(root, "mcp-host.vault.json");
+    const envelope = JSON.parse(await readFile(vaultPath, "utf8")) as { ciphertext: string };
+    const clearText = Buffer.from(envelope.ciphertext, "base64").toString("utf8").slice("synthetic-encrypted:".length);
+    const legacyVault = JSON.parse(clearText) as { keys: Array<Record<string, unknown>> };
+    delete legacyVault.keys[0]?.access;
+    const ciphertext = Buffer.from(`synthetic-encrypted:${JSON.stringify(legacyVault)}`, "utf8").toString("base64");
+    await writeFile(vaultPath, JSON.stringify({ version: 1, ciphertext }), "utf8");
+
+    const legacyService = createService(vaultPath);
+    expect((await legacyService.status()).keys).toEqual([{ ...created.key, access: "basic" }]);
+    await legacyService.start({ address: ADDRESS, port: PORT });
+    const tools = await postRequest(created.token, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect((await tools.json() as { result?: { tools?: Array<{ name: string }> } }).result?.tools?.map((tool) => tool.name).sort())
+      .toEqual(["edm_candidates", "product_sku_brief", "seo_page_brief"]);
+    await legacyService.stop();
+  });
+
+  it("exposes strict operations schemas only for an explicitly authorized key", async () => {
+    const operationsCalls: Array<{ projectId: ProjectId; call: McpHostOperationsToolCall; projectPath: string }> = [];
+    const readOperationsTool = vi.fn(async (projectId: ProjectId, call: McpHostOperationsToolCall, context: { projectPath: string }) => {
+      operationsCalls.push({ projectId, call, projectPath: context.projectPath });
+      return { data: { synthetic: true }, metadata: { collected_at: "2026-12-01T00:00:00Z", quality: "complete", missing_fields: [] } };
+    });
+    const operationsService = createService(path.join(root, "operations.vault.json"), () => projectPath, readOperationsTool);
+    const created = await operationsService.createKey({ label: "Synthetic operations", projectId: PROJECT_ID, access: "operations" });
+    expect(created.key.access).toBe("operations");
+    expect((await operationsService.status()).keys).toEqual([created.key]);
+    await operationsService.start({ address: ADDRESS, port: PORT });
+    const list = await postRequest(created.token, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const names = (await list.json() as { result?: { tools?: Array<{ name: string }> } }).result?.tools?.map((tool) => tool.name).sort();
+    expect(names).toEqual([
+      "content_search", "edm_candidates", "edm_history", "erp_products", "ga4_report", "gsc_report",
+      "inventory_changes", "product_search", "product_sku_brief", "project_overview", "seo_issues", "seo_page_brief", "todo_brief",
+    ]);
+
+    const query = await postRequest(created.token, {
+      jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "product_search", arguments: { stock: "in" } },
+    });
+    expect(query.status).toBe(200);
+    expect(operationsCalls[0]).toEqual({
+      projectId: PROJECT_ID,
+      projectPath,
+      call: { name: "product_search", args: { stock: "in", page: 1, limit: 20 } },
+    });
+    const brief = await postRequest(created.token, {
+      jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "todo_brief", arguments: {} },
+    });
+    expect(brief.status).toBe(200);
+    expect(operationsCalls[1]?.call).toEqual({ name: "todo_brief", args: { period: "daily" } });
+
+    for (const argumentsValue of [
+      { stock: "in", projectId: "other-project" },
+      { stock: "in", access: "basic" },
+      { price_min: 20, price_max: 10 },
+      { limit: 51 },
+    ]) {
+      await postRequest(created.token, {
+        jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "product_search", arguments: argumentsValue },
+      });
+    }
+    const invalidDateRange = await postRequest(created.token, {
+      jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "inventory_changes", arguments: { from: "2026-12-31", to: "2026-12-01" } },
+    });
+    expect(invalidDateRange.status).toBe(200);
+    expect(operationsCalls).toHaveLength(2);
+    expect(readOperationsTool).toHaveBeenCalledTimes(2);
+    await operationsService.stop();
+  });
+
+  it("does not create an operations key before the Core query handler is available", async () => {
+    await expect(service.createKey({ label: "Synthetic operations", projectId: PROJECT_ID, access: "operations" }))
+      .rejects.toMatchObject({ code: "OPERATIONS_UNAVAILABLE" });
+    expect((await service.status()).keys).toEqual([]);
   });
 
   it("reuses the certificate across restart and removes revoked grants", async () => {
