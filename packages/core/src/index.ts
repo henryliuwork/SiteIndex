@@ -57,4 +57,6 @@ export {
 export { computeProjectChanges } from "./changes";
 export { readRemoteMcpTool } from "./remote-mcp";
 export type { RemoteMcpService, RemoteMcpToolArgs, RemoteMcpToolName, RemoteMcpToolResultMap } from "./remote-mcp";
+export { readOperationsMcpTool } from "./operations-mcp";
+export type { OperationsMcpContext, OperationsMcpToolArgs, OperationsMcpToolName } from "./operations-mcp";
 export const CORE_SCHEMA_VERSION = SCHEMA_VERSION;
