@@ -1,6 +1,6 @@
 ---
 name: blog-writer
-version: 1.3.0
+version: 1.4.0
 description: 按项目 SEO 与内容证据筛选已有文章，生成可审核的本地更新稿并复核同一 URL。
 reads:
   - README.md
@@ -53,3 +53,9 @@ writes:
 ## 数据写入规则
 
 用户确认写关键词映射时，经 `siteindex ledger upsert <project> keywords --rows <file|-> --json` 合并更新。命令不可用时保留待提交副本，不直接覆盖台账。新映射必须包含 DATA_SPEC 要求的真实字段；没有用户确认的计划不占用台账。
+
+## 仅远程 MCP 的内容机会分析
+
+使用 Desktop MCP Host 时，以用户指定的精确 URL 调用 `seo_page_brief`、`seo_issues`、`gsc_report`、`ga4_report` 和 `content_search(kind="blog", url=...)`；保留各来源的真实时间窗与更新时间，不跨项目或猜测 URL 关联。该入口只读已保存数据，不抓取网页、不访问本地项目文件、不写文章或关键词台账。
+
+`content_search` 或 SEO 摘要若没有完整文章原文，不根据标题、摘要或关键词补写事实；请用户粘贴原文/必要片段后再起草。材料足够时可在回复中给出优先级、理由和供审核的修改建议，但不得声称已保存、更新或复核线上页面。人工更新后的同 URL 抓取复核不属于远程 MCP 的能力。

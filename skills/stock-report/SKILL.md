@@ -1,6 +1,6 @@
 ---
 name: stock-report
-version: 1.2.0
+version: 1.3.0
 description: 根据库存、变化事件与运行记录回答库存问题并生成日报、周报或趋势分析；只读。
 reads:
   - DATA_ROOT/logs/runs.jsonl
@@ -51,3 +51,9 @@ writes: []
 ## 写哪些台账
 
 无。本 skill 只在对话中返回库存分析；如用户要求保存报告，先询问保存位置，并按用户指定的位置保存，不创建固定报告目录。
+
+## 仅远程 MCP 的只读分析
+
+使用 Desktop MCP Host 的 operations 授权时，以 `project_overview` 查看来源健康和更新时间；用 `product_search`、`inventory_changes` 和 `edm_history` 查网站商品、已记录变化与推广记录；需要 ERP 时再调用 `erp_products`，只使用返回的当前授权范围和唯一匹配行。列表按 `page`/`limit` 翻页（从 1 开始，默认 20、最多 50），依据 `total` 判断是否完整。
+
+该入口仅读取已保存数据，不触发刷新，不允许访问 DATA_ROOT、本地文件、外部 ERP 或站点，也不能写报告或台账。只在对话中列出有依据的库存核查、分类排序候选、推广风险和选品建议；保留来源时间、ERP 范围、`null`/`0` 差异及缺口。没有可验证的前台分类位置时标为待人工核实，不把 GSC position 当作分类排序位置。

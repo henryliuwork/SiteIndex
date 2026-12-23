@@ -254,14 +254,14 @@ describe("desktop skill service", () => {
     expect(skills).toHaveLength(11);
     expect(skills.every((skill) => skill.reads.length > 0)).toBe(true);
     for (const [name, version] of [
-      ["siteindex-data", "1.6.0"],
-      ["siteindex-edm-plan", "1.2.0"],
-      ["siteindex-edm-build", "1.3.0"],
+      ["siteindex-data", "1.7.0"],
+      ["siteindex-edm-plan", "1.3.0"],
+      ["siteindex-edm-build", "1.4.0"],
       ["siteindex-edm-mc-send", "1.1.2"],
       ["siteindex-edm-manual-image", "1.1.0"],
       ["sku-media-enrich", "1.3.0"],
-      ["blog-writer", "1.3.0"],
-      ["stock-report", "1.2.0"],
+      ["blog-writer", "1.4.0"],
+      ["stock-report", "1.3.0"],
     ]) {
       expect(skills.find((skill) => skill.name === name)?.version).toBe(version);
     }
@@ -295,11 +295,22 @@ describe("desktop skill service", () => {
     const blogWriter = await service.get("blog-writer");
     expect(blogWriter.body).toContain("3–5 个已有 URL");
     expect(blogWriter.body).toContain("workspace.paths.outputs");
+    expect(blogWriter.body).toContain("仅远程 MCP 的内容机会分析");
+    expect(blogWriter.body).toContain("不抓取网页、不访问本地项目文件");
+    const remoteData = await service.get("siteindex-data");
+    expect(remoteData.body).toContain("工具只由 Desktop MCP Host 的 operations 授权提供");
+    expect(remoteData.body).toContain("不要把远程 operations 工具描述成本机 stdio 能力");
+    const stock = await service.get("stock-report");
+    expect(stock.body).toContain("仅远程 MCP 的只读分析");
+    const remoteEdmPlan = await service.get("siteindex-edm-plan");
+    expect(remoteEdmPlan.body).toContain("仅远程 MCP 的只读选品");
+    const edmBuildBoundary = await service.get("siteindex-edm-build");
+    expect(edmBuildBoundary.body).toContain("仅远程 MCP 的边界");
     expect(skills.find((skill) => skill.name === "siteindex-edm-manual-image")?.version).toBe("1.1.0");
     expect(skills.find((skill) => skill.name === "sku-media-enrich")?.version).toBe("1.3.0");
     expect(skills.find((skill) => skill.name === "stock-report")?.writes).toEqual([]);
     const stockReport = await service.get("stock-report");
-    expect(stockReport.info.version).toBe("1.2.0");
+    expect(stockReport.info.version).toBe("1.3.0");
     expect(stockReport.body).toContain("四类运营建议");
     expect(stockReport.body).toContain("网站 `stock_status`、数量及核验时间和 ERP `stock_status` 分开呈现");
     expect(stockReport.body).toContain("不得把 GSC `position` 当作店铺分类位置或排序依据");
@@ -310,7 +321,7 @@ describe("desktop skill service", () => {
     expect(skills.some((skill) => skill.name === "edm-builder")).toBe(false);
     await expect(service.get("edm-builder")).rejects.toMatchObject({ code: "CONFIG_INVALID" });
     const data = await service.get("siteindex-data");
-    expect(data.info.version).toBe("1.6.0");
+    expect(data.info.version).toBe("1.7.0");
     expect(data.body).toContain("UTF-8 无 BOM、LF 换行");
     expect(data.body).toContain("siteindex todo brief <project> --period daily --json");
     expect(data.body).toContain("siteindex todo brief <project> --period weekly --json");

@@ -1,6 +1,6 @@
 ---
 name: siteindex-data
-version: 1.6.0
+version: 1.7.0
 description: SiteIndex 项目数据目录、字段、查询命令与台账写入规则的基础参考。所有 SiteIndex 场景 skill 应先遵循本 skill。
 reads:
   - README.md
@@ -219,9 +219,9 @@ query 只读已索引的数据。项目参数可传项目目录或项目名；�
 
 ### MCP 工具映射
 
-这些工具按项目本地索引工作；只读工具不会抓取网页，待办更新仅修改指定待办字段。
+以下工具由 CLI stdio 当前公布；待办更新会改动指定待办字段，其余为只读。
 
-| 任务 | MCP 工具 |
+| 任务 | CLI stdio MCP 工具 |
 |---|---|
 | SEO 页面摘要、问题候选、内链上下文 | `seo_page_brief`、`seo_issue_candidates`、`seo_internal_link_context` |
 | 商品摘要、变更和父子 SKU 家族 | `product_sku_brief`、`product_changes`、`product_group_family` |
@@ -229,6 +229,18 @@ query 只读已索引的数据。项目参数可传项目目录或项目名；�
 | 查看或更新项目待办 | `todo_list`、`todo_update` |
 
 MCP 工具名不是 CLI 子命令；参数以当前工具 schema 为准。
+
+### Desktop 远程 MCP operations（v1.1.0）
+
+**MCP-only 远程 operations 工具只由 Desktop MCP Host 的 operations 授权提供，不是 CLI stdio 能力；basic 密钥只保留原三项工具。** 调用范围由密钥绑定的单一项目决定，参数中不传项目路径、密钥或授权级别。
+
+新增的只读工具为：`project_overview`、`product_search`、`inventory_changes`、`erp_products`、`ga4_report`、`gsc_report`、`seo_issues`、`edm_history`、`content_search`、`todo_brief`；operations 授权下的 `product_sku_brief`、`edm_candidates`、`seo_page_brief` 使用扩展结果。列表筛选后分页，`page` 从 1 开始，`limit` 默认 20、最大 50；先读 `total`，再按需获取剩余页。保留来源时间/窗口、`null` 与 `0` 的差异。ERP 只按当前连接范围返回，shared SKU 不分摊销量。工具不暴露项目路径、凭据、任意日志或个人备注。
+
+- **运营简报**：以 `project_overview` 核对健康状态和各来源更新时间；用 `todo_brief(period="daily"|"weekly")` 获取全量待处理/待复核摘要；按需用库存、产品、ERP、GA4/GSC、SEO、EDM 和内容工具补充证据。周待办最多 5 项，暂缓项不进入派工。只输出来源能支持的结论；MCP 不提供的待审目录、活动日历或人工确认状态要向用户索取。
+- **EDM 选品**：用 `edm_candidates` 过滤并分页，再用 `edm_history` 查实际活动记录；只有当 `erp_products` 的项目范围与当前授权范围一致且 SKU 唯一匹配时才引用销量。MCP 不读取模板或批准日历、不访问 Mailchimp，也不能写本地 HTML/台账；若用户未提供批准日期、主题或模板，先标缺失。该模式仅在回复中给出候选与排除理由，不声称已建稿、排期或发送。
+- **SEO/内容更新**：以用户给定的准确 URL 调用 `seo_page_brief`、`seo_issues`、`gsc_report`、`ga4_report` 和 `content_search(kind="blog", url=...)`。页面/分析关联只接受相同项目下的精确 URL，不猜非唯一映射。若工具结果没有完整原文，要求用户提供原文后再写实质改稿；MCP-only 模式不抓取网页、不访问本地项目、不写文件或台账，只在回复中产出有证据的机会和待补项。
+
+远程工具名与 CLI 子命令不是同一接口，参数以 Desktop Host 当前公布的 schema 为准；不要把远程 operations 工具描述成本机 stdio 能力。
 
 ~~~~bash
 siteindex query <project> products --stock in --page 1 --size 50 --json
