@@ -1,7 +1,7 @@
 import type { ProjectId, SiteIndexApi, SiteIndexError, SiteIndexErrorCode } from "@siteindex/shared";
 import type { IpcHandlerImplementations } from "../ipc-registry.js";
 import type { IpcContext } from "./context.js";
-import type { McpHostProtocol, McpHostStartInput } from "../mcp-host-service.js";
+import type { McpHostAccess, McpHostProtocol, McpHostStartInput } from "../mcp-host-service.js";
 
 type McpHostApi = NonNullable<SiteIndexApi["mcpHost"]>;
 type McpHostFailureCode =
@@ -10,7 +10,8 @@ type McpHostFailureCode =
   | "ENCRYPTION_UNAVAILABLE"
   | "LOCAL_STORAGE_UNAVAILABLE"
   | "HOST_ALREADY_RUNNING"
-  | "HOST_START_FAILED";
+  | "HOST_START_FAILED"
+  | "OPERATIONS_UNAVAILABLE";
 
 const HOST_FAILURES: Record<McpHostFailureCode, { code: SiteIndexErrorCode; message: string }> = {
   INVALID_INPUT: { code: "CONFIG_INVALID", message: "MCP 主机参数无效。" },
@@ -19,6 +20,7 @@ const HOST_FAILURES: Record<McpHostFailureCode, { code: SiteIndexErrorCode; mess
   LOCAL_STORAGE_UNAVAILABLE: { code: "WRITE_FAILED", message: "MCP 主机本地配置无法读取或保存。" },
   HOST_ALREADY_RUNNING: { code: "CONFIG_INVALID", message: "MCP 主机已在其他地址运行，请先停止。" },
   HOST_START_FAILED: { code: "UNKNOWN", message: "MCP 主机无法启动，请检查地址与端口。" },
+  OPERATIONS_UNAVAILABLE: { code: "UNKNOWN", message: "MCP operations 查询尚未接入。" },
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -62,8 +64,12 @@ export function createMcpHostHandlers(context: IpcContext): IpcHandlerImplementa
     },
     "mcpHost.stop": () => invokeHost(() => host.stop()),
     "mcpHost.createKey": (input) => {
-      if (!isRecord(input) || typeof input.label !== "string" || typeof input.projectId !== "string") throw invalidInput();
-      return invokeHost(() => host.createKey({ label: input.label as string, projectId: input.projectId as ProjectId }));
+      if (!isRecord(input) || typeof input.label !== "string" || typeof input.projectId !== "string" ||
+          Object.keys(input).some((key) => !["label", "projectId", "access"].includes(key)) ||
+          (input.access !== undefined && input.access !== "basic" && input.access !== "operations")) throw invalidInput();
+      const access: McpHostAccess = input.access === "operations" ? "operations" : "basic";
+      const createInput = { label: input.label, projectId: input.projectId as ProjectId, access };
+      return invokeHost(() => host.createKey(createInput));
     },
     "mcpHost.revokeKey": (id) => {
       if (typeof id !== "string" || !id.trim()) throw invalidInput();

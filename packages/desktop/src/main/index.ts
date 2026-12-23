@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   createCoreService,
   inspectProjectStorageLocation,
+  readOperationsMcpTool,
   readRemoteMcpTool,
   syncProjectSearchAnalytics,
   type CoreService,
@@ -45,6 +46,7 @@ import { isHostedWindowsAcceptanceMode } from "./hosted-acceptance-mode.js";
 import { createEdmIndexSaveAs, resolveEdmIndexDefaultPath } from "./edm-index-save-as.js";
 import { isMediaPrepareReady } from "./media-readiness.js";
 import { createMcpHostService, type McpHostService } from "./mcp-host-service.js";
+import { readScopedErpSnapshot } from "./ipc/erp.js";
 import {
   inspectProfilePaths,
   profilePathsAreContained,
@@ -363,6 +365,12 @@ if (!hasSingleInstanceLock) {
             case "edm_candidates": return readRemoteMcpTool(coreService, id, call.name, call.args);
             case "seo_page_brief": return readRemoteMcpTool(coreService, id, call.name, call.args);
           }
+        },
+        readOperationsTool: async (id, call, { projectPath }) => {
+          const erpSnapshot = call.name === "product_sku_brief" || call.name === "erp_products"
+            ? await readScopedErpSnapshot(projectPath, id, erpCredentialVault)
+            : null;
+          return readOperationsMcpTool(coreService, id, call.name, call.args, { projectPath, erpSnapshot });
         },
       });
       mcpHostService = mcpHost;
