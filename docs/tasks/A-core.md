@@ -283,3 +283,6 @@
 
 ### v1.0.0 · P0-2 ERP SKU 对应确认
 - [x] Core：`saveErpSnapshot` 接受 scope 绑定的用户确认批次，按 scope 持久化；同次同步精确复核权威映射、冲突、证据缺失与 shared 分配；legacy/workspace 布局及失败保留旧数据回归
+
+### v1.1.0 · Operations MCP 只读查询
+- [x] Core：导出 13 项只读 operations MCP 查询与参数映射；统一过滤后分页，基于项目本地索引、已验证 GA4/GSC 快照和当前 scope ERP 快照；不触发 Job、待办扫描、远程请求或写入
