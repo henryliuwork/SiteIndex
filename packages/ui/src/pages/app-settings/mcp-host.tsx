@@ -99,9 +99,8 @@ export function McpHostSettings() {
     setBusy("create-key");
     try {
       const result = await host.createKey({ label, projectId: project.id, access });
-      const createdKey = { ...result.key, access };
       queryClient.setQueryData<McpHostStatus>(statusQueryKey, (current) => current
-        ? { ...current, keys: [...current.keys.filter((key) => key.id !== createdKey.id), createdKey] }
+        ? { ...current, keys: [...current.keys.filter((key) => key.id !== result.key.id), result.key] }
         : current);
       const text = JSON.stringify({
         mcpServers: { siteindex: { type: "http", url: endpoint, headers: { Authorization: `Bearer ${result.token}` } } },
@@ -196,7 +195,7 @@ export function McpHostSettings() {
             <Button disabled={!running || !projectId || !keyLabel.trim() || Boolean(busy) || projectsQuery.isLoading || projectsQuery.isError} onClick={() => void createKey()}>{busy === "create-key" ? "创建中…" : "创建密钥"}</Button>
             {!running && <small>启动服务后才能生成包含连接地址的客户端配置。</small>}
           </div>}
-          {access === "operations" && projects.length > 0 && <Notice tone="warn" title="运营只读包含敏感项目数据">会开放 13 项查询，包含 ERP、流量与待办等运营信息；仍只读且只限所选项目。旧密钥不会扩权，需撤销后重新创建。</Notice>}
+          {access === "operations" && projects.length > 0 && <Notice tone="warn" title="运营只读包含敏感项目数据">会开放 13 项查询，包含 ERP、流量与待办等运营信息；仍只读且只限所选项目。旧密钥权限不变，可另建运营密钥。</Notice>}
           {status.keys.length > 0 ? <div className="si-mcp-host-key-list">
             {status.keys.map((key) => {
               const project = projects.find((item) => item.id === key.projectId);
