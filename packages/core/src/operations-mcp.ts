@@ -562,12 +562,12 @@ export async function readOperationsMcpTool(
     const stock = choice(input, "stock", ["in_stock", "any"] as const, "in_stock")!;
     const readyOnly = optionalBoolean(input, "ready_only") ?? false;
     const [source, products] = await Promise.all([
-      service.edm.candidates(projectId, { category, tag, stock, parent_only: true }),
+      service.edm.candidates(projectId, { category, tag, stock, parent_only: true, include_excluded: true }),
       service.products.list(projectId, { page: 1, pageSize: 0 }),
     ]);
     if (!source.data) return { data: null, metadata: safeMetadata(source) };
     const needle = q ? lower(q) : null;
-    const rows = source.data.rows.filter((row) => (!readyOnly || row.edm_ready === true)
+    const rows = source.data.rows.filter((row) => (!readyOnly || row.edm_ready === true && !row.exclude_edm)
       && (!needle || lower([row.sku, row.representative_sku ?? "", row.title, row.category ?? "", ...row.tags].join(" ")).includes(needle)))
       .sort((left, right) => compareKeys(left.sku, right.sku))
       .map((row) => {
@@ -580,6 +580,7 @@ export async function readOperationsMcpTool(
           stock_checked_at: row.stock_checked_at ?? null, price: row.price, price_min: row.price_min ?? null,
           price_max: row.price_max ?? null, currency: row.currency, image_url: row.image_url,
           image_source: row.image_source, edm_ready: row.edm_ready ?? null,
+          discount_tier: row.discount_tier ?? null,
           readiness_issues: row.readiness_issues ? [...row.readiness_issues] : [],
           exclude_edm: row.exclude_edm, last_featured: row.last_featured,
         };

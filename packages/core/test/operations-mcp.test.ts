@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { pathsFor, type EdmCampaign, type ErpSnapshot, type InventoryEvent, type ProductDetails, type ProductView, type SeoIssue, type SeoLink, type SeoPage, type SkuRecord, type SkuStockView } from "@siteindex/shared";
+import { CSV_HEADERS, pathsFor, type EdmCampaign, type ErpSnapshot, type InventoryEvent, type ProductDetails, type ProductView, type SeoIssue, type SeoLink, type SeoPage, type SkuRecord, type SkuStockView } from "@siteindex/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { readOperationsMcpTool, type OperationsMcpContext } from "../src/operations-mcp";
 import { createCoreService } from "../src/service";
@@ -141,6 +141,17 @@ afterEach(async () => {
 describe("operations MCP read projections", () => {
   it.each(["legacy", "workspace"] as const)("uses the %s data root and filters before paging", async (layout) => {
     const fixture = await makeProject(layout);
+    const checkedAt = new Date().toISOString();
+    await writeFile(path.join(fixture.projectPath, fixture.paths.skuTags), [
+      CSV_HEADERS.skuTagsV2.join(","),
+      `DEMO-A,,,,,,,${checkedAt.slice(0, 10)},15`,
+      `DEMO-C,,,1,,,,${checkedAt.slice(0, 10)},`,
+      "",
+    ].join("\n"), "utf8");
+    await writeJsonl(fixture.projectPath, fixture.paths.inventoryLatest, [
+      { sku: "DEMO-A", stock_status: "in_stock", qty: 2, since: "2026-12-19", checked_at: checkedAt },
+      { sku: "DEMO-C", stock_status: "in_stock", qty: 1, since: "2026-12-19", checked_at: checkedAt },
+    ]);
     const service = api(fixture.projectPath);
     const context: OperationsMcpContext = { projectPath: fixture.projectPath, erpSnapshot: {
       scope: { brand: "Demo", shop: "Synthetic", country: "US" }, synced_at: collectedAt, from: "2026-11-21", to: "2026-12-20",
@@ -165,7 +176,14 @@ describe("operations MCP read projections", () => {
     const blogs = await readOperationsMcpTool(service, "fixture", "content_search", { q: "synthetic", url: `${BASE}/blog/demo-post` }, context);
     expect(blogs.data).toMatchObject({ total: 1, rows: [{ slug: "demo-post", has_article_schema: true }] });
     const edm = await readOperationsMcpTool(service, "fixture", "edm_candidates", { q: "DEMO-A", stock: "any", ready_only: false, page: 1, limit: 10 }, context);
-    expect(edm.data).toMatchObject({ total: 1, rows: [{ sku: "DEMO-A", handle: "demo-demo-a", representative_sku: "DEMO-A" }] });
+    expect(edm.data).toMatchObject({ total: 1, rows: [{ sku: "DEMO-A", handle: "demo-demo-a", representative_sku: "DEMO-A", discount_tier: 15 }] });
+    const allEdm = await readOperationsMcpTool(service, "fixture", "edm_candidates", { stock: "any", ready_only: false, page: 1, limit: 10 }, context);
+    expect(allEdm.data).toMatchObject({ rows: expect.arrayContaining([
+      expect.objectContaining({ sku: "DEMO-B", discount_tier: null }),
+      expect.objectContaining({ sku: "DEMO-C", discount_tier: null, edm_ready: true, exclude_edm: true }),
+    ]) });
+    const readyEdm = await readOperationsMcpTool(service, "fixture", "edm_candidates", { stock: "any", ready_only: true, page: 1, limit: 10 }, context);
+    expect(readyEdm.data).toMatchObject({ total: 1, rows: [expect.objectContaining({ sku: "DEMO-A", discount_tier: 15 })] });
     const overview = await readOperationsMcpTool(service, "fixture", "project_overview", {}, context);
     expect(overview.data).toMatchObject({ sync: { state: "ok" }, analytics: { ga4: { state: "ready", from: "2026-12-01" } } });
   });
