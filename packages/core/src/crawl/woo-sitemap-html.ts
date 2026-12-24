@@ -2,6 +2,7 @@ import { parseDocument } from "htmlparser2";
 import { XMLParser } from "fast-xml-parser";
 import type { SiteConfig, StockStatus } from "@siteindex/shared";
 import { compareKeys } from "../io/compare";
+import { sanitizeProductImageUrl } from "../products/image-url";
 import { FeedError, type FeedSnapshot, type SnapshotResult } from "./gmc-feed";
 
 type Row = Record<string, unknown>;
@@ -123,10 +124,13 @@ function pageProducts(html: string, url: string, site: WooSite): PageProduct[] {
     const current = price(offer.price ?? record(offer.priceSpecification).price ?? (products.length ? "" : domPrice));
     const category = categorySlug(string(product.category) || string(group.category) || categoryName || "");
     const image = list(product.image)[0] ?? list(group.image)[0];
-    const mainImage = imageUrl(galleryImage?.attribs?.["data-large_image"]
-      || galleryImage?.attribs?.["data-large-image"] || galleryImage?.attribs?.src
-      || (typeof image === "string" ? image : record(image).url)
-      || withClass("wp-post-image")[0]?.attribs?.src, new URL(site.base_url));
+    const postImage = withClass("wp-post-image")[0];
+    const base = new URL(site.base_url);
+    const mainImage = [galleryImage?.attribs?.["data-large_image"], galleryImage?.attribs?.["data-large-image"],
+      galleryImage?.attribs?.["data-src"], galleryImage?.attribs?.["data-lazy-src"], galleryImage?.attribs?.src,
+      typeof image === "string" ? image : (record(image).url ?? record(image).contentUrl),
+      postImage?.attribs?.["data-large_image"], postImage?.attribs?.["data-src"], postImage?.attribs?.["data-lazy-src"], postImage?.attribs?.src]
+      .map((candidate) => sanitizeProductImageUrl(imageUrl(candidate, base))).find((candidate): candidate is string => candidate !== null) ?? null;
     const parent = record(product.isVariantOf);
     const parentSku = string(group.sku) || string(group.productGroupID) || string(parent.sku);
     return {

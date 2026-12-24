@@ -141,7 +141,7 @@ import { launchChromium, type BrowserLauncher } from "../browser/automation";
 import { runDesign } from "../jobs/design";
 import { runIndexCheck } from "../jobs/index-check";
 import { runMediaJob, type WordPressCredential } from "../jobs/media";
-import { configuredDiscountTiers, latestLedgerRows, renderEdmSkuIndex, selectedTier, resolveEdmImages } from "../edm/sku-index";
+import { configuredDiscountTiers, edmImageSourcePreference, latestLedgerRows, normalizeImagePublicUrl, renderEdmSkuIndex, resolveEdmImages, selectedTier } from "../edm/sku-index";
 import {
   buildContextBriefMarkdown,
   buildReadmeAutoContent,
@@ -1224,6 +1224,18 @@ function aggregateTags(skus: readonly SkuRecord[], tagRows: readonly CsvRow[], h
   return { tags: [...tags].sort(codeUnitCompare), priority, exclude_edm: excludeEdm };
 }
 
+function applyProductManualImage(row: ProductView, mediaBySku: ReadonlyMap<string, CsvRow>, extraKeys: readonly string[] = []): ProductView {
+  const keys = [...new Set([...extraKeys, row.product_id, ...row.skus].filter(Boolean))];
+  const manualImage = keys.map((sku) => sanitizeProductImageUrl(mediaBySku.get(sku)?.image_url)).find((url): url is string => url !== null)
+    ?? sanitizeProductImageUrl(row.manual_image_url);
+  if (!manualImage) return row;
+  const feedImage = sanitizeProductImageUrl(row.feed_image_url);
+  const explicitPref = keys.map((sku) => edmImageSourcePreference(mediaBySku.get(sku))).find((pref): pref is "feed" | "manual" => pref !== null) ?? null;
+  const useManual = explicitPref === "manual" || !feedImage;
+  if (!useManual && row.manual_image_url === manualImage) return row;
+  return { ...row, manual_image_url: manualImage, ...(useManual ? { image_url: manualImage, image_source: "manual" as const } : {}) };
+}
+
 function imageRowForSku(
   sku: SkuRecord,
   latestBySku: ReadonlyMap<string, InventoryLatest>,
@@ -1236,8 +1248,8 @@ function imageRowForSku(
     title: sku.title,
     variant_title: sku.variant_title,
     stock_status: latestBySku.get(sku.sku)?.stock_status ?? "unknown",
-    feed_image_url: images.feed_image_url,
-    manual_image_url: images.manual_image_url,
+    feed_image_url: images.feed_image_url ?? images.feed_source_url,
+    manual_image_url: images.manual_image_url ?? images.manual_source_url,
     used: images.image_source,
     preferred_source: images.preferred_source,
   };
@@ -1267,8 +1279,8 @@ function parentImageRow(
     title: representative.title,
     variant_title: null,
     stock_status: stockStatus,
-    feed_image_url: images.feed_image_url,
-    manual_image_url: images.manual_image_url,
+    feed_image_url: images.feed_image_url ?? images.feed_source_url,
+    manual_image_url: images.manual_image_url ?? images.manual_source_url,
     used: images.image_source,
     preferred_source: images.preferred_source,
   };
@@ -2649,27 +2661,30 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
           throw error;
         }
       }
+      const mediaBySku = latestLedgerRows(snapshot.skuMedia.filter((row) => row.image_role === "main"), "sku");
+      const hydratedRows = sourceRows.map((row) => applyProductManualImage(row, mediaBySku));
       const skuSourceBySku = new Map<string, "feed" | "page">(
         snapshot.skus.map((sku) => [sku.sku, sku.source === "page" ? "page" : "feed"]),
       );
-      const rows = filterProducts(sourceRows, query.filters, skuSourceBySku);
+      const rows = filterProducts(hydratedRows, query.filters, skuSourceBySku);
       return paginate(rows, query, (row) => [row.handle, row.title, row.product_id, row.skus, row.category, row.categories, row.tags], "handle", (row) => row.handle);
     },
     get: async (id, handle): Promise<ProductFull> => {
       const snapshot = await load(resolve(id));
-      const product = snapshot.products.find((row) => row.handle === handle);
-      if (!product) throw siteError("UNKNOWN", "找不到指定产品", handle);
-      const seoPage = snapshot.seoPages.find((row) => row.url === product.url);
+      const found = snapshot.products.find((row) => row.handle === handle);
+      if (!found) throw siteError("UNKNOWN", "找不到指定产品", handle);
+      const seoPage = snapshot.seoPages.find((row) => row.url === found.url);
       const activeSkuRows = snapshot.skus.filter((row) => row.handle === handle && row.status === "active");
       const relatedSkuIds = new Set(activeSkuRows.map((row) => row.sku));
+      const relatedParents = new Set<string>();
       if (activeSkuRows.length > 0 && snapshot.config.sku_grouping?.enabled) {
         try {
           const allActiveSkus = snapshot.skus.filter((row) => row.status === "active");
           const grouping = groupSkuIds(allActiveSkus.map((row) => row.sku), snapshot.config.sku_grouping.rule);
-          const relatedParents = new Set(activeSkuRows.flatMap((row) => {
+          for (const row of activeSkuRows) {
             const parent = grouping.parentByChild.get(row.sku);
-            return parent ? [parent] : [];
-          }));
+            if (parent) relatedParents.add(parent);
+          }
           for (const group of grouping.groups) {
             if (relatedParents.has(group.parent) || relatedSkuIds.has(group.parent)) {
               if (allActiveSkus.some((row) => row.sku === group.parent)) relatedSkuIds.add(group.parent);
@@ -2681,6 +2696,8 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
           throw error;
         }
       }
+      const mediaBySku = latestLedgerRows(snapshot.skuMedia.filter((row) => row.image_role === "main"), "sku");
+      const product = applyProductManualImage(found, mediaBySku, relatedParents.size === 1 ? [...relatedParents] : []);
       const stockBySku = new Map(snapshot.skuStock.map((row) => [row.sku, row]));
       const variants: ProductVariantStock[] = [...relatedSkuIds].sort(compareKeys).flatMap((sku) => {
         const stock = stockBySku.get(sku);
@@ -3159,8 +3176,13 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       sourceRows = sourceRows.map((row) => {
         const ids = [row.sku, ...(parentOnly ? childrenByParent.get(row.sku) ?? [] : [])];
         const images = resolveEdmImages(ids, skuById, media, snapshot.productDetails, latestBySku);
-        return { ...row, feed_image_url: images.feed_image_url, manual_image_url: images.manual_image_url,
-          used: images.image_source, preferred_source: images.preferred_source };
+        return {
+          ...row,
+          feed_image_url: images.feed_image_url ?? images.feed_source_url,
+          manual_image_url: images.manual_image_url ?? images.manual_source_url,
+          used: images.image_source,
+          preferred_source: images.preferred_source,
+        };
       }).sort((a, b) => compareKeys(a.sku, b.sku));
       const galleries = new Map(snapshot.productDetails.map((detail) => [detail.handle, detail.gallery]));
       const tagsBySku = latestLedgerRows(snapshot.skuTags, "sku");
@@ -3168,7 +3190,9 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       const rows = sourceRows.map((row) => {
         const handle = skuById.get(row.sku)?.handle
           ?? childrenByParent.get(row.sku)?.map((child) => skuById.get(child)?.handle).find((value) => !!value);
-        const first = row.used === "feed" ? row.feed_image_url : row.used === "manual" ? row.manual_image_url : null;
+        const first = row.used === "feed" ? row.feed_image_url
+          : row.used === "manual" ? row.manual_image_url
+          : (row.manual_image_url ?? row.feed_image_url);
         const gallery = [...new Set([first, ...(handle ? galleries.get(handle) ?? [] : [])]
           .map(sanitizeProductImageUrl).filter((url): url is string => !!url))];
         return { ...row, discount_tier: selectedTier(tagsBySku.get(row.sku)?.discount_tier, tiers),
@@ -3194,11 +3218,16 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         if (targetSkus.length === 0) throw siteError("UNKNOWN", "找不到指定 SKU。", sku);
         let normalizedUrl: string | null = null;
         if (imageUrl !== null) {
-          try {
-            const parsed = new URL(imageUrl);
-            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("unsupported protocol");
-            normalizedUrl = parsed.href;
-          } catch { throw siteError("UNKNOWN", "图片地址必须是有效的 HTTP 或 HTTPS URL。", imageUrl); }
+          const checked = normalizeImagePublicUrl(imageUrl);
+          if (!checked.url) {
+            throw siteError(
+              "UNKNOWN",
+              checked.needsReview
+                ? "图片地址必须是有效的 HTTP/HTTPS URL，且不含认证信息、片段或未识别查询参数。"
+                : "图片地址不能为空或使用系统占位图。",
+            );
+          }
+          normalizedUrl = checked.url;
         }
         const updatedAt = localDate(snapshot.config.timezone);
         const targetSet = new Set(targetSkus);
@@ -3257,7 +3286,7 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         const currentLatest = new Map(snapshot.latest.map((row) => [row.sku, row]));
         const currentImages = resolveEdmImages(parentGroup ? [sku, ...parentGroup.children] : [sku], skuById,
           currentMedia, snapshot.productDetails, currentLatest);
-        if (source === "manual" && !currentImages.manual_image_url) {
+        if (source === "manual" && !(currentImages.manual_image_url ?? currentImages.manual_source_url)) {
           throw siteError("UNKNOWN", "请先为该 SKU 设置有效的手动图片地址。", sku);
         }
         const changed = currentRow?.image_source_preference !== source;

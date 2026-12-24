@@ -15,7 +15,7 @@ import { atomicWrite } from "../io/atomic-write";
 import { readCsv, writeCsv, type CsvRow } from "../io/csv";
 import { groupSkuIds } from "../inventory/sku-grouping";
 import { productSourceImage, sanitizeProductImageUrl } from "../products/image-url";
-import { normalizeEdmImageUrl } from "../edm/sku-index";
+import { latestLedgerRows, normalizeEdmImageSourceUrl, normalizeEdmImageUrl } from "../edm/sku-index";
 import { capWasmMemory } from "./wasm-memory";
 
 const MAX_SOURCE_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -992,7 +992,13 @@ export async function runMediaJob(options: MediaJobOptions): Promise<MediaJobOut
       continue;
     }
     const record = activeBySku.get(representativeSku);
-    const sourceUrl = sanitizeProductImageUrl(record?.image_url);
+    const latestMain = latestLedgerRows(ledger.filter((row) => row.image_role === "main"), "sku");
+    const requestedManualSource = normalizeEdmImageSourceUrl(latestMain.get(requestedSku)?.image_url);
+    const representativeManualSource = requestedSku === representativeSku
+      ? null
+      : normalizeEdmImageSourceUrl(latestMain.get(representativeSku)?.image_url);
+    const targetSku = requestedManualSource ? requestedSku : representativeSku;
+    const sourceUrl = requestedManualSource ?? representativeManualSource ?? sanitizeProductImageUrl(record?.image_url);
     if (!record || !sourceUrl) {
       results.push({ sku: requestedSku, status: "failed", reason: "没有可用的商品源图片。" });
       unknown.pop();
@@ -1003,7 +1009,7 @@ export async function runMediaJob(options: MediaJobOptions): Promise<MediaJobOut
       continue;
     }
     try {
-      const outcome = await processSku(requestedSku, representativeSku, record, sourceUrl, options,
+      const outcome = await processSku(requestedSku, targetSku, record, sourceUrl, options,
         wordpressBase, credential, fetchImpl, ledger, isFirstNetworkRequest);
       results.push(outcome.result);
       unknown.pop();
