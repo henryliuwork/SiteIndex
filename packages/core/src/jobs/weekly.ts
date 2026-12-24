@@ -745,8 +745,10 @@ function productDetails(rows: Parsed[], date: string, storeGalleries: ReadonlyMa
         || (classes.includes("product") && classes.includes("media"));
     }, OMIT)[0] ?? doc;
     const htmlImages = walk(galleryRoot, (node) => node.name === "img", OMIT).flatMap((node) => {
+      const rawSrc = attr(node, "src");
+      const src = rawSrc && !/^data:/iu.test(rawSrc) ? rawSrc : null;
       const source = attr(node, "data-zoom-image") ?? attr(node, "data-large_image") ?? attr(node, "data-large-image") ?? attr(node, "data-src")
-        ?? attr(node, "data-original") ?? attr(node, "src") ?? attr(node, "srcset")?.split(/\s|,/)[0] ?? null;
+        ?? attr(node, "data-lazy-src") ?? attr(node, "data-original") ?? src ?? attr(node, "srcset")?.split(/\s|,/)[0] ?? null;
       return source ? [source] : [];
     });
     const imageValues = [

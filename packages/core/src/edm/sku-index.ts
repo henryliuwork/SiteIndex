@@ -71,6 +71,19 @@ interface PublicUrlResult {
   needsReview: boolean;
 }
 
+const IMAGE_QUERY_RULES: ReadonlyArray<readonly [RegExp, RegExp]> = [
+  [/^(?:v|ver|version|mtime|t|cb)$/u, /^[0-9]{1,20}(?:\.[0-9]{1,10}){0,3}$/u],
+  [/^(?:w|width|h|height|max-w|max-h|min-w|min-h|dpr|q|quality|zoom|sharp|blur|pad)$/u, /^[0-9]{1,5}(?:\.[0-9]{1,2})?$/u],
+  [/^(?:fit|resize)$/u, /^(?:[0-9]{1,5}[,x][0-9]{1,5}|contain|cover|crop|scale-down|fill|inside|outside|bounds|max|min|clip|clamp)$/iu],
+  [/^crop$/u, /^(?:center|top|bottom|left|right|focalpoint|entropy|attention|faces|edges|[0-9]{1,5}(?:,[0-9]{1,5}){1,3})$/iu],
+  [/^ssl$/u, /^[01]$/u],
+  [/^auto$/u, /^(?:format|compress|enhance|true)(?:,(?:format|compress|enhance))*$/iu],
+  [/^strip$/u, /^(?:all|info|color|none)$/iu],
+  [/^(?:fm|format|ext)$/u, /^(?:jpg|jpeg|png|webp|avif|gif)$/iu],
+  [/^(?:bg|background)$/u, /^(?:white|black|transparent|[0-9a-f]{3}|[0-9a-f]{6})$/iu],
+  [/^x-oss-process$/u, /^image\/[a-z0-9,/_-]+$/iu],
+];
+
 function normalizePublicUrl(value: unknown, variantSkus: readonly string[] = []): PublicUrlResult {
   if (typeof value !== "string" || !value.trim()) return { url: null, needsReview: false };
   let url: URL;
@@ -99,11 +112,40 @@ export function normalizeEdmProductUrl(value: unknown, variantSkus: readonly str
   return normalizePublicUrl(value, variantSkus).url;
 }
 
+export function normalizeImagePublicUrl(value: unknown): PublicUrlResult {
+  if (typeof value !== "string" || !value.trim()) return { url: null, needsReview: false };
+  let url: URL;
+  try { url = new URL(value); } catch { return { url: null, needsReview: true }; }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.hash) {
+    return { url: null, needsReview: true };
+  }
+  if (!sanitizeProductImageUrl(url.href)) return { url: null, needsReview: false };
+  const safePairs: Array<[string, string]> = [];
+  for (const [rawKey, queryValue] of url.searchParams.entries()) {
+    const key = rawKey.normalize("NFKC").toLowerCase();
+    if (TRACKING_QUERY.test(key)) continue;
+    const matched = IMAGE_QUERY_RULES.find(([keyRule]) => keyRule.test(key));
+    if (!matched || !matched[1].test(queryValue)) return { url: null, needsReview: true };
+    safePairs.push([key, queryValue]);
+  }
+  url.search = "";
+  for (const [key, queryValue] of safePairs) url.searchParams.append(key, queryValue);
+  return { url: url.href, needsReview: false };
+}
+
 function supportedImageUrl(value: unknown): PublicUrlResult {
-  const normalized = normalizePublicUrl(value);
+  const normalized = normalizeImagePublicUrl(value);
   if (!normalized.url) return normalized;
-  if (!sanitizeProductImageUrl(normalized.url)) return { url: null, needsReview: false };
-  const extension = path.posix.extname(new URL(normalized.url).pathname).toLowerCase();
+  const parsed = new URL(normalized.url);
+  const formats = ["fm", "format", "ext"]
+    .flatMap((key) => parsed.searchParams.getAll(key))
+    .map((item) => item.toLowerCase());
+  if (formats.length > 0) {
+    return formats.every((item) => item === "jpg" || item === "jpeg" || item === "png")
+      ? normalized
+      : { url: null, needsReview: false };
+  }
+  const extension = path.posix.extname(parsed.pathname).toLowerCase();
   return extension === ".jpg" || extension === ".jpeg" || extension === ".png"
     ? normalized
     : { url: null, needsReview: false };
@@ -111,7 +153,7 @@ function supportedImageUrl(value: unknown): PublicUrlResult {
 
 /** Sanitizes a stored image source for read-only reporting, regardless of format; performs no network request. */
 export function normalizeEdmImageSourceUrl(value: unknown): string | null {
-  return normalizePublicUrl(value).url;
+  return normalizeImagePublicUrl(value).url;
 }
 
 /** Returns only an EDM-compatible, sanitized public image URL. This performs no network request. */
@@ -130,6 +172,8 @@ export function resolveEdmImages(ids: readonly string[], skus: ReadonlyMap<strin
   stock: ReadonlyMap<string, { stock_status: StockStatus }> = new Map()): {
     feed_image_url: string | null;
     manual_image_url: string | null;
+    feed_source_url: string | null;
+    manual_source_url: string | null;
     image_url: string | null;
     image_source: "feed" | "manual" | "none";
     preferred_source: EdmImageSource | null;
@@ -142,27 +186,43 @@ export function resolveEdmImages(ids: readonly string[], skus: ReadonlyMap<strin
     return [id, productSourceImage(sku?.image_url, galleries.get(sku?.handle ?? ""), normalizeEdmImageUrl)] as const;
   }));
   const manualBySku = new Map(ids.map((id) => [id, normalizeEdmImageUrl(media.get(id)?.image_url)]));
+  const feedSourceBySku = new Map(ids.map((id) => {
+    const sku = skus.get(id);
+    return [id, productSourceImage(sku?.image_url, galleries.get(sku?.handle ?? ""), normalizeEdmImageSourceUrl)] as const;
+  }));
+  const manualSourceBySku = new Map(ids.map((id) => [id, normalizeEdmImageSourceUrl(media.get(id)?.image_url)]));
   const feed = ids.map((id) => feedBySku.get(id) ?? null).find((url) => url !== null) ?? null;
-  const manual = ids.map((id) => manualBySku.get(id) ?? null).find((url) => url !== null) ?? null;
+  const ownManualSource = manualSourceBySku.get(ids[0]!) ?? null;
+  const manual = ownManualSource
+    ? (manualBySku.get(ids[0]!) ?? null)
+    : ids.map((id) => manualBySku.get(id) ?? null).find((url) => url !== null) ?? null;
+  const feedSource = ids.map((id) => feedSourceBySku.get(id) ?? null).find((url) => url !== null) ?? null;
+  const manualSource = ownManualSource
+    ?? ids.map((id) => manualSourceBySku.get(id) ?? null).find((url) => url !== null) ?? null;
   const preference = edmImageSourcePreference(media.get(ids[0]!));
-  const preferredUrl = preference === "feed"
-    ? feedBySku.get(ids[0]!) ?? (ids.length > 1 ? feed : null)
-    : preference === "manual" ? manualBySku.get(ids[0]!) ?? (ids.length > 1 ? manual : null) : null;
-  const selectedPreferred = preference && preferredUrl ? { url: preferredUrl, source: preference } : null;
-  const selectedLegacyManual = ids.flatMap((id) => {
-    const url = manualBySku.get(id);
-    return url ? [{ url, source: "manual" as const }] : [];
-  })[0];
-  const selectedLegacyFeed = ids.flatMap((id) => {
-    const url = feedBySku.get(id);
-    return url ? [{ url, source: "feed" as const }] : [];
-  })[0];
-  const selected: { url: string; source: "feed" | "manual" } | null = preference
-    ? selectedPreferred : selectedLegacyManual ?? selectedLegacyFeed ?? null;
+  const selectedLegacyManual = manual ? { url: manual, source: "manual" as const } : undefined;
+  const selectedLegacyFeed = feed ? { url: feed, source: "feed" as const } : undefined;
+  let selected: { url: string; source: "feed" | "manual" } | null;
+  if (preference === "manual") {
+    const preferredUrl = manualBySku.get(ids[0]!) ?? (!ownManualSource && ids.length > 1 ? manual : null);
+    selected = preferredUrl ? { url: preferredUrl, source: "manual" } : manualSource ? null : selectedLegacyFeed ?? null;
+  } else if (preference === "feed") {
+    const preferredUrl = feedBySku.get(ids[0]!) ?? (ids.length > 1 ? feed : null);
+    selected = preferredUrl ? { url: preferredUrl, source: "feed" } : feedSource ? null : selectedLegacyManual ?? null;
+  } else {
+    selected = selectedLegacyManual ?? selectedLegacyFeed ?? null;
+  }
   const feedImage = selected?.source === "feed" ? selected.url : feed;
   const manualImage = selected?.source === "manual" ? selected.url : manual;
-  return { feed_image_url: feedImage, manual_image_url: manualImage, image_url: selected?.url ?? null,
-    image_source: selected?.source ?? "none", preferred_source: preference };
+  return {
+    feed_image_url: feedImage,
+    manual_image_url: manualImage,
+    feed_source_url: feedImage ?? feedSource,
+    manual_source_url: manualImage ?? manualSource,
+    image_url: selected?.url ?? null,
+    image_source: selected?.source ?? "none",
+    preferred_source: preference,
+  };
 }
 
 function markdownCell(value: string | number | null | undefined): string {

@@ -460,6 +460,12 @@ export function toSnapshot(items: readonly FeedItem[], site: FeedSiteConfig, tod
     const highlights = extractFeedHighlights(item);
     const attributes = extractFeedAttributes(item);
     const customLabels = extractCustomLabels(item);
+    const additionalImages = Array.isArray(item.additional_image_link_all)
+      ? item.additional_image_link_all
+      : typeof item.additional_image_link === "string" ? [item.additional_image_link] : [];
+    const selectedImage = [typeof item.image_link === "string" ? item.image_link : null, ...additionalImages]
+      .map((candidate) => sanitizeProductImageUrl(candidate))
+      .find((candidate): candidate is string => candidate !== null);
     const row: FeedSnapshot = {
       sku,
       product_id: groupId || String(item.id ?? ""),
@@ -477,7 +483,7 @@ export function toSnapshot(items: readonly FeedItem[], site: FeedSiteConfig, tod
       price,
       compare_at_price: compareAt,
       currency: baseCurrency ?? saleCurrency ?? site.currency ?? "",
-      image_url: cleanUrl(sanitizeProductImageUrl(typeof item.image_link === "string" ? item.image_link : null) ?? undefined),
+      image_url: cleanUrl(selectedImage ?? undefined),
       stock_status: stock,
       qty,
     };
