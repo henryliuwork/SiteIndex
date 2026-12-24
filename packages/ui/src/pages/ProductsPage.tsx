@@ -62,7 +62,7 @@ function productColumns(onOpen: (row: ProductManagementRow) => void, onOpenUrl: 
     { id: "product", accessorFn: (row) => row.product.title, header: "产品名称", meta: { width: 270, grow: 2, minWidth: 220, sticky: "left", align: "start", text: "single" }, enableHiding: false, cell: ({ row }) => {
       const product = row.original.product;
       return <span className="si-product-main-cell">
-        <ProductThumbnail src={product.image_url} />
+        <ProductThumbnail src={product.manual_image_url ?? product.feed_image_url ?? product.image_url} />
         <span className="si-product-main-copy"><strong title={product.title}>{product.title}</strong></span>
       </span>;
     }, enableSorting: true },

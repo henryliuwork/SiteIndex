@@ -1059,4 +1059,16 @@ describe("产品页每日同步保护提示", () => {
     fireEvent.click(screen.getByRole("button", { name: "查看运行记录" }));
     expect(screen.getByTestId("current-location").textContent).toBe("/p/demo/runs?run=demo-guarded-daily");
   });
+
+  it("主表商品缩略图优先使用手动首图", async () => {
+    const manualProduct = makeProduct({
+      ...parent,
+      image_url: "https://images.example.test/demo/legacy.jpg",
+      feed_image_url: "https://images.example.test/demo/feed.jpg",
+      manual_image_url: "https://images.example.test/demo/manual.jpg",
+    });
+    await renderProductsPage({ products: [manualProduct] });
+    const table = await screen.findByRole("table");
+    expect(table.querySelector(".si-product-main-cell img")?.getAttribute("src")).toBe("https://images.example.test/demo/manual.jpg");
+  });
 });

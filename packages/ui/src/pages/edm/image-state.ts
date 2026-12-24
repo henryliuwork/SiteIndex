@@ -5,6 +5,44 @@ export function usedImageUrl(row: SkuImageRow): string | null {
   return row.used === "manual" ? row.manual_image_url : row.used === "feed" ? row.feed_image_url : null;
 }
 
+export function isEdmCompatibleImageUrl(url: string | null | undefined): boolean {
+  const trimmed = url?.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith("data:image/jpeg") || lower.startsWith("data:image/png")) return true;
+  try {
+    const parsed = new URL(trimmed, "https://siteindex.invalid");
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    for (const [key, value] of parsed.searchParams.entries()) {
+      const param = key.toLowerCase();
+      if (param === "format" || param === "fm" || param === "ext") {
+        const format = value.trim().toLowerCase().replace(/^\./, "");
+        return format === "jpg" || format === "jpeg" || format === "png";
+      }
+    }
+    return /\.(?:jpe?g|png)$/i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function isPendingConversionImageUrl(url: string | null | undefined): boolean {
+  return Boolean(url?.trim()) && !isEdmCompatibleImageUrl(url);
+}
+
+export function rowNeedsConversion(row: SkuImageRow): boolean {
+  return row.used === "none" && (isPendingConversionImageUrl(row.manual_image_url) || isPendingConversionImageUrl(row.feed_image_url));
+}
+
+export function previewImageUrl(row: SkuImageRow): string | null {
+  const active = usedImageUrl(row);
+  if (active) return active;
+  if (!rowNeedsConversion(row)) return null;
+  return row.preferred_source === "feed"
+    ? row.feed_image_url ?? row.manual_image_url
+    : row.manual_image_url ?? row.feed_image_url;
+}
+
 export function buildSelectedImageUrlCopy(rows: readonly SkuImageRow[], selectedSkus: readonly string[]): { urls: string[]; missingCount: number } {
   const bySku = new Map(rows.map((row) => [row.sku, row]));
   const selectedRows = selectedSkus.map((sku) => bySku.get(sku)).filter((row): row is SkuImageRow => Boolean(row));
