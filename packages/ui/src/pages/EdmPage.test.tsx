@@ -1839,4 +1839,33 @@ describe("EdmPage DataTable 列契约", () => {
     await waitFor(() => expect(screen.getByRole("region", { name: "edm.images 数据表" }).querySelector(".si-table tbody tr[data-row-id] .si-edm-sku")?.textContent).toBe("DEMO-MANUAL-Z"));
   });
 
+  it("自动抓取 webp 显示主表缩略图与待转换标记，手动保存 jpg 后立即切换展示手动首图", async () => {
+    enableTableRows();
+    let currentRow: SkuImageRow = {
+      ...mediaImageRow("DEMO-WEBP-001", "https://images.example.test/demo/feed.webp"),
+      used: "none",
+    };
+    const { mockApi, listImages, setManualImage } = await renderEdmPage(false, false);
+    listImages.mockImplementation(async () => ({ rows: [currentRow], total: 1 }));
+    setManualImage.mockImplementation(async (_id, _sku, url) => {
+      currentRow = { ...currentRow, manual_image_url: url, used: url ? "manual" : "none", preferred_source: url ? "manual" : null };
+      return currentRow;
+    });
+    const table = await screen.findByRole("region", { name: "edm.images 数据表" });
+    expect((await within(table).findByRole("img", { name: "DEMO-WEBP-001 首图" })).getAttribute("src")).toBe("https://images.example.test/demo/feed.webp");
+    expect(within(table).getByText("待转换", { selector: ".si-chip" })).toBeTruthy();
+
+    const input = within(table).getByRole("textbox", { name: "DEMO-WEBP-001 手动首图地址" });
+    fireEvent.change(input, { target: { value: "https://images.example.test/demo/manual.jpg" } });
+    fireEvent.click(input.closest(".si-input-with-action")!.querySelector("button")!);
+
+    await waitFor(() => expect(within(table).getByRole("img", { name: "DEMO-WEBP-001 首图" }).getAttribute("src")).toBe("https://images.example.test/demo/manual.jpg"));
+    expect(within(table).getByRole("combobox", { name: "DEMO-WEBP-001 Agent 使用图片来源" }).textContent).toContain("手动首图");
+    expect(within(table).queryByText("待转换")).toBeNull();
+    mockApi.shell.openExternal = vi.fn(async () => {});
+    fireEvent.click(within(table).getByText(currentRow.title));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("img", { name: "DEMO-WEBP-001 当前使用图片" }).getAttribute("src")).toBe("https://images.example.test/demo/manual.jpg");
+  });
+
 });

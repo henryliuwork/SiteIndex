@@ -280,15 +280,15 @@
   flex: none;
 }
 
-.si-edm-feed-cell {
+.si-edm-product-cell {
   display: grid;
   min-width: 0;
   grid-template-columns: 42px minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--gap-inline);
 }
 
-.si-edm-feed-cell code {
+.si-edm-feed-url {
   display: block;
   max-width: 330px;
   overflow: hidden;

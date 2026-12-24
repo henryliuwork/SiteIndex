@@ -17,7 +17,7 @@ import { beginEdmExportAttempt, getEdmExportSafetyState, keepEdmExportAttemptBlo
 import { getMediaRecoveryDisplay, getMediaRetryReviewSkus, mediaRecoveryErrorMessage, type MediaRecoveryDisplay, type MediaRecoveryRowStatus } from "./edm/media-recovery";
 import { EDM_MEDIA_HISTORY_LIMIT, selectEdmMediaDisplay } from "./edm/media-history";
 import { EdmWorkflowPrototype } from "./edm/workflow-prototype";
-import { buildSelectedImageUrlCopy, refreshEdmImageQueries, usedImageUrl } from "./edm/image-state";
+import { buildSelectedImageUrlCopy, isPendingConversionImageUrl, previewImageUrl, refreshEdmImageQueries, rowNeedsConversion } from "./edm/image-state";
 import { buildEdmAgentHandoff } from "./edm/agent-handoff";
 import { buildEdmPlanningInstruction, buildEdmReviewInstruction } from "./edm/task-instructions";
 
@@ -260,15 +260,17 @@ function ImageSourceCell({ projectId, row }: { projectId: string; row: SkuImageR
   const sourceApi = api.edm;
   const preferred = preferredImageSource(row);
   const availableOptions = [
-    ...(row.feed_image_url ? [{ value: "feed", label: "抓取首图" }] : []),
-    ...(row.manual_image_url ? [{ value: "manual", label: "手动首图" }] : []),
+    ...(row.feed_image_url ? [isPendingConversionImageUrl(row.feed_image_url)
+      ? { value: "feed", label: "抓取首图（待转换）", disabled: true }
+      : { value: "feed", label: "抓取首图" }] : []),
+    ...(row.manual_image_url ? [isPendingConversionImageUrl(row.manual_image_url)
+      ? { value: "manual", label: "手动首图（待转换）", disabled: true }
+      : { value: "manual", label: "手动首图" }] : []),
   ];
+  const enabledOptions = availableOptions.filter((option) => !option.disabled);
   const options = preferred && availableOptions.length > 0 && !availableOptions.some((option) => option.value === preferred)
     ? [{ value: preferred, label: `${preferred === "feed" ? "抓取首图" : "手动首图"}（当前缺图）`, disabled: true }, ...availableOptions]
     : availableOptions;
-  const hasAlternativeSource = preferred
-    ? availableOptions.some((option) => option.value !== preferred)
-    : availableOptions.length > 1;
   const mutation = useMutation({
     mutationFn: (source: "feed" | "manual") => {
       if (typeof sourceApi.setImageSource !== "function") throw new Error("当前桌面版暂不支持切换 Agent 使用的图片来源。");
@@ -281,13 +283,22 @@ function ImageSourceCell({ projectId, row }: { projectId: string; row: SkuImageR
     },
     onError: (cause) => toast.error(apiErrorMessage(cause, "图片来源切换失败。")),
   });
-  if (options.length === 0) return <Chip tone="danger">缺图</Chip>;
-  if (row.used === "none" && !preferred) return <Chip tone="danger">缺图</Chip>;
+  if (availableOptions.length === 0) return <Chip tone="danger">缺图</Chip>;
   if (typeof sourceApi.setImageSource !== "function") {
-    if (row.used === "none") return <Chip tone="danger">缺图</Chip>;
+    if (row.used === "none") return rowNeedsConversion(row) ? <Chip tone="warn">待转换</Chip> : <Chip tone="danger">缺图</Chip>;
     return <Chip tone={row.used === "manual" ? "info" : "ok"}>{row.used === "manual" ? "手动首图" : "抓取首图"}</Chip>;
   }
-  const value = preferred ?? (options[0]!.value as "feed" | "manual");
+  if (row.used === "none") {
+    if (rowNeedsConversion(row)) {
+      if (enabledOptions.length === 0) return <Chip tone="warn">待转换</Chip>;
+    } else if (!preferred || enabledOptions.length === 0) {
+      return <Chip tone="danger">缺图</Chip>;
+    }
+  }
+  const value = row.used === "none" && rowNeedsConversion(row)
+    ? (row.preferred_source ?? "manual")
+    : (preferred ?? (enabledOptions[0]?.value ?? options[0]!.value) as "feed" | "manual");
+  const hasAlternativeSource = options.some((option) => option.value !== value && !option.disabled);
   return <Select
     ariaLabel={`${row.sku} Agent 使用图片来源`}
     value={value}
@@ -315,10 +326,10 @@ function imageColumns(projectId: string, manualDraftsRef: { current: ManualImage
     { id: "sku", accessorKey: "sku", header: "SKU", meta: { width: 136, grow: 0, minWidth: 112, sticky: "left", text: "single" }, enableHiding: false, cell: ({ row }) => <CopyableCell value={row.original.sku} label="复制 SKU" toastMessage="已复制 SKU"><span className="si-edm-sku">{row.original.sku}</span></CopyableCell>, enableSorting: true },
     { id: "product", accessorKey: "title", header: "产品 / 变体", meta: { width: 290, grow: 2, minWidth: 210, text: "clamp2" }, enableHiding: false, cell: ({ row }) => {
       const variant = visibleVariantTitle(row.original.variant_title);
-      return <span className="si-edm-product"><span className="si-edm-product-title" title={row.original.title}>{row.original.title}</span>{variant && <small>{variant}</small>}</span>;
+      return <span className="si-edm-product-cell"><ImageThumbnail src={previewImageUrl(row.original)} label={row.original.sku + " 首图"} /><span className="si-edm-product"><span className="si-edm-product-title" title={row.original.title}>{row.original.title}</span>{variant && <small title={variant}>{variant}</small>}</span></span>;
     }, enableSorting: true },
     { id: "stock_status", accessorKey: "stock_status", header: "库存", meta: { width: 88, grow: 0, minWidth: 84, text: "single", defaultHidden: true }, cell: ({ row }) => <Chip tone={stockTone[row.original.stock_status]}>{stockLabels[row.original.stock_status]}</Chip>, enableSorting: true },
-    { id: "feed_image_url", accessorKey: "feed_image_url", header: "抓取到的首图 URL", meta: { width: 300, grow: 2, minWidth: 210, text: "single", defaultHidden: true }, cell: ({ row }) => <span className="si-edm-feed-cell"><ImageThumbnail src={row.original.feed_image_url} label={row.original.sku + " Feed 首图"} /><code title={row.original.feed_image_url ?? undefined}>{feedImageLabel(row.original.feed_image_url)}</code></span> },
+    { id: "feed_image_url", accessorKey: "feed_image_url", header: "抓取到的首图 URL", meta: { width: 300, grow: 2, minWidth: 210, text: "single", defaultHidden: true }, cell: ({ row }) => <code className="si-edm-feed-url" title={row.original.feed_image_url ?? undefined}>{feedImageLabel(row.original.feed_image_url)}</code> },
     { id: "manual_image_url", accessorKey: "manual_image_url", header: "手动输入的首图 URL", meta: { width: 300, grow: 2, minWidth: 260, text: "single" }, cell: ({ row }) => <ManualImageCell key={`${projectId}:${row.original.sku}`} projectId={projectId} row={row.original} draftsRef={manualDraftsRef} /> },
     { id: "used", accessorKey: "used", header: "Agent 使用", meta: { width: 140, grow: 0, minWidth: 124, text: "single" }, cell: ({ row }) => <ImageSourceCell projectId={projectId} row={row.original} />, enableSorting: true },
   ];
@@ -684,7 +695,7 @@ function EdmPageContent({
     catch (cause) { toast.error(apiErrorMessage(cause, "无法打开项目文件夹。")); }
   };
   const openSelectedImage = async () => {
-    const url = selected ? usedImageUrl(selected) : null;
+    const url = selected ? previewImageUrl(selected) : null;
     if (!url) return;
     try { await api.shell.openExternal(url); toast.success("已打开图片地址。"); }
     catch (cause) { toast.error(apiErrorMessage(cause, "无法打开图片地址。")); }
@@ -974,13 +985,13 @@ function EdmPageContent({
     </>}
     <DetailPanel open={Boolean(selected)} onClose={() => setSelected(null)} title={selected?.title ?? "SKU 图片详情"}>
       {selected && <div className="si-edm-detail">
-        <ImageThumbnail src={usedImageUrl(selected)} label={selected.sku + " 当前使用图片"} />
+        <ImageThumbnail src={previewImageUrl(selected)} label={selected.sku + " 当前使用图片"} />
         {selected.gallery_urls?.length ? <section className="si-edm-gallery full" aria-label="已抓取图片">
           <h3>已抓取图片</h3>
           <ul>{selected.gallery_urls.map((url, index) => <li key={`${url}-${index}`}>
             <ImageThumbnail src={url} label={`${selected.sku} 图片 ${index + 1}`} />
             <code title={url}>{feedImageLabel(url)}</code>
-            {selected.used === "manual" && selected.manual_image_url === url
+            {((selected.used === "manual") || (selected.preferred_source === "manual" && rowNeedsConversion(selected))) && selected.manual_image_url === url
               ? <Chip tone="info">当前手动首图</Chip>
               : <Button disabled={galleryImageMutation.isPending} onClick={() => galleryImageMutation.mutate({ projectId: id, sku: selected.sku, url })}>
                 {galleryImageMutation.isPending && galleryImageMutation.variables?.url === url ? "保存中…" : "设为手动首图"}
@@ -989,10 +1000,10 @@ function EdmPageContent({
         </section> : null}
         <div><span>SKU</span><code>{selected.sku}</code></div><div><span>变体</span>{selected.variant_title || "默认款"}</div>
         <div><span>库存状态</span><Chip tone={stockTone[selected.stock_status]}>{stockLabels[selected.stock_status]}</Chip></div>
-        <div><span>Agent 使用</span>{selected.used === "manual" ? "手动首图" : selected.used === "feed" ? "抓取首图" : "缺图"}</div>
+        <div><span>Agent 使用</span>{selected.used === "manual" ? "手动首图" : selected.used === "feed" ? "抓取首图" : rowNeedsConversion(selected) ? "待转换" : "缺图"}</div>
         <div className="full"><span>抓取到的首图 URL</span><code>{selected.feed_image_url || "未抓取"}</code></div>
         <div className="full"><span>手动输入的首图 URL</span><code>{selected.manual_image_url || "未设置"}</code></div>
-        {usedImageUrl(selected) && <Button size="small" onClick={() => void openSelectedImage()}><ExternalLink size={13} />打开图片</Button>}
+        {previewImageUrl(selected) && <Button size="small" onClick={() => void openSelectedImage()}><ExternalLink size={13} />打开图片</Button>}
       </div>}
     </DetailPanel>
     <SkuGroupingRuleDrawer
