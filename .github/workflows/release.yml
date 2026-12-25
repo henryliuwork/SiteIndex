@@ -5,11 +5,6 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
-    inputs:
-      mac:
-        description: "同时打包 macOS"
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -47,7 +42,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ (github.event_name == 'push' || inputs.mac) && fromJSON('[{"os":"windows-latest","target":"win"},{"os":"macos-latest","target":"mac"}]') || fromJSON('[{"os":"windows-latest","target":"win"}]') }}
+        include:
+          - os: windows-latest
+            target: win
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -69,10 +66,8 @@ jobs:
           name: siteindex-${{ matrix.target }}
           path: |
             release/SiteIndex-*.exe
-            release/SiteIndex-*.dmg
-            release/SiteIndex-*.zip
             release/SiteIndex-*.blockmap
-            release/latest*.yml
+            release/latest.yml
           if-no-files-found: error
           retention-days: 30
 
@@ -89,18 +84,18 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           assets="$(gh release view "$GITHUB_REF_NAME" --repo henryliuwork/SiteIndex --json assets --jq '.assets[].name')"
-          for expected in "SiteIndex-Setup-${version}.exe" "SiteIndex-${version}-universal.dmg" "SiteIndex-${version}-universal.zip" latest.yml latest-mac.yml; do
+          for expected in "SiteIndex-Setup-${version}.exe" latest.yml; do
             if ! printf '%s\n' "$assets" | grep -Fxq "$expected"; then
               echo "缺少 Release 资产：$expected" >&2
               exit 1
             fi
           done
-          if ! printf '%s\n' "$assets" | grep -Eq '\.blockmap$'; then
-            echo "缺少 Release .blockmap 资产" >&2
+          if ! printf '%s\n' "$assets" | grep -Eq '\.exe\.blockmap$'; then
+            echo "缺少 Release .exe.blockmap 资产" >&2
             exit 1
           fi
           if [ "$(gh release view "$GITHUB_REF_NAME" --repo henryliuwork/SiteIndex --json isDraft --jq '.isDraft')" != "true" ]; then
             echo "Release 必须保持草稿状态，等待验收后手动发布" >&2
             exit 1
           fi
-          echo "资产完整；Release 保持草稿，等待验收后手动发布。"
+          echo "Windows Release 资产完整；Release 保持草稿，等待验收后手动发布。"
