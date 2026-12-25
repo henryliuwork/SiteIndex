@@ -627,6 +627,18 @@ export async function inspectPage(page: BrowserPage): Promise<PageDesign> {
     const hasVisibleBorder = (style: CSSStyleDeclaration): boolean =>
       style.borderTopStyle !== "none" && Number.parseFloat(style.borderTopWidth) >= 1 && isColor(style.borderTopColor);
 
+    const hasReadableButtonText = (element: Element, style: CSSStyleDeclaration): boolean => {
+      if (Number.parseFloat(style.fontSize) < 11) return false;
+      if (element instanceof HTMLInputElement) {
+        return (element.value || "").trim().length >= 2;
+      }
+      const clone = element.cloneNode(true) as Element;
+      for (const hidden of Array.from(clone.querySelectorAll(".sr-only, .visually-hidden, .screen-reader-text, script, style, svg"))) {
+        hidden.remove();
+      }
+      return (clone.textContent || "").replace(/\s+/g, " ").trim().length >= 2;
+    };
+
     const queryVisibleButtons = (selector: string): Element[] =>
       Array.from(document.querySelectorAll(selector)).filter((el) => isVisibleElement(el, 36, 20));
 
@@ -719,6 +731,7 @@ export async function inspectPage(page: BrowserPage): Promise<PageDesign> {
         .find((el) => {
           if (usedButtonElements.has(el)) return false;
           const st = getComputedStyle(el);
+          if (!hasReadableButtonText(el, st)) return false;
           const bg = hasSolidButtonBg(st);
           if (!bg || isZeroPaddingButton(st)) return false;
           if (primaryBtnBgRgb && rgbDistance(bg, primaryBtnBgRgb) < 28) return false;
@@ -760,6 +773,7 @@ export async function inspectPage(page: BrowserPage): Promise<PageDesign> {
         .find((el) => {
           if (usedButtonElements.has(el)) return false;
           const st = getComputedStyle(el);
+          if (!hasReadableButtonText(el, st)) return false;
           return !hasSolidButtonBg(st) && hasVisibleBorder(st);
         });
       if (structuralOutlineEl) {
@@ -772,14 +786,22 @@ export async function inspectPage(page: BrowserPage): Promise<PageDesign> {
     // 9. 其余语义颜色角色精准评分
     // 9.1 primary
     const findDomPrimaryCandidate = (): DesignColorRoleValue | null => {
+      let buttonCandidate: DesignColorRoleValue | null = null;
       if (buttons.primary?.background && primaryBtnBgRgb && (!pageBgRgb || rgbDistance(primaryBtnBgRgb, pageBgRgb) >= 20)) {
-        const matchedThemeVar = resolvedVars.find((v) => v.rgb.key === primaryBtnBgRgb.key);
-        return {
+        const isPenalizedSubmit = bestPrimaryScore < 100;
+        const isHighTierPrimary = bestPrimaryScore >= 240;
+        const matchedThemeVar = !isPenalizedSubmit ? resolvedVars.find((v) => v.rgb.key === primaryBtnBgRgb.key) : undefined;
+        buttonCandidate = {
           value: matchedThemeVar ? matchedThemeVar.value : buttons.primary.background,
           source: matchedThemeVar ? matchedThemeVar.name : (bestPrimaryEl ? describeElement(bestPrimaryEl) : "button.primary"),
-          confidence: matchedThemeVar ? 0.9 : 0.89,
+          confidence: isPenalizedSubmit
+            ? 0.83
+            : isHighTierPrimary
+              ? (matchedThemeVar ? 0.93 : 0.91)
+              : (matchedThemeVar ? 0.9 : 0.88),
         };
       }
+      let selectorCandidate: DesignColorRoleValue | null = null;
       for (const el of Array.from(document.querySelectorAll(
         'button.primary, .bg-primary, [class*="btn--primary" i], [class*="btn-primary" i], [class*="button-primary" i], [data-variant="primary"]',
       ))) {
@@ -788,13 +810,17 @@ export async function inspectPage(page: BrowserPage): Promise<PageDesign> {
         const rgb = parseRgbFast(value);
         if (!rgb || (pageBgRgb && rgbDistance(rgb, pageBgRgb) < 20)) continue;
         const matchedThemeVar = resolvedVars.find((v) => v.rgb.key === rgb.key);
-        return {
+        selectorCandidate = {
           value: matchedThemeVar ? matchedThemeVar.value : value,
           source: matchedThemeVar ? matchedThemeVar.name : describeElement(el),
           confidence: matchedThemeVar ? 0.9 : 0.88,
         };
+        break;
       }
-      return null;
+      if (buttonCandidate && selectorCandidate) {
+        return buttonCandidate.confidence >= selectorCandidate.confidence ? buttonCandidate : selectorCandidate;
+      }
+      return buttonCandidate ?? selectorCandidate;
     };
 
     const domPrimaryCandidate = findDomPrimaryCandidate();

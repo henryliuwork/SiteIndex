@@ -503,4 +503,126 @@ describe("cross-platform design extraction optimizations", () => {
     },
     30_000,
   );
+
+  it.skipIf(!process.env.SITEINDEX_TEST_BROWSER)(
+    "deduplicates primary/secondary across pages, ignores icon-only carousel arrows for outline/secondary, and upgrades body-sized SEO h1",
+    async () => {
+      const projectPath = await makeTempProject();
+      const routes: Record<string, (baseUrl: string) => string> = {
+        "/": () => `<!doctype html>
+          <html lang="en">
+            <head>
+              <meta charset="utf-8">
+              <title>Store Home</title>
+              <style>
+                body { margin: 0; background: #ffffff; color: #222222; font: 400 16px/24px sans-serif; }
+                h1.seo-blurb { font-size: 16px; font-weight: 400; line-height: 24px; }
+                h2 { font-size: 30px; font-weight: 700; line-height: 38px; }
+                .slider-arrow {
+                  width: 40px; height: 40px; padding: 0px; font-size: 0px;
+                  background: transparent; border: 1px solid #cccccc; border-radius: 50%;
+                }
+                .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+                .hero-cta { background: #18604a; color: #ffffff; border: 0; padding: 12px 24px; border-radius: 6px; font-size: 15px; }
+                .subscribe-addon {
+                  width: 100px; height: 36px; padding: 0px; border: 0;
+                  border-radius: 0px 5px 5px 0px; background: #c98a1e; color: #ffffff; font-size: 12px;
+                }
+              </style>
+            </head>
+            <body>
+              <header><nav><a href="/collections/featured">Featured</a></nav></header>
+              <main style="padding: 24px;">
+                <button class="slider-arrow" type="button"><span class="sr-only">Next slide</span><svg width="16" height="16"></svg></button>
+                <h2>Handcrafted Timber</h2>
+                <button class="hero-cta" type="button">Explore</button>
+                <h1 class="seo-blurb">Welcome to our online timber workshop and outdoor goods store.</h1>
+              </main>
+              <footer>
+                <form action="/subscribe"><button class="subscribe-addon" type="submit">JOIN</button></form>
+              </footer>
+            </body>
+          </html>`,
+        "/collections/featured": () => `<!doctype html>
+          <html lang="en">
+            <head>
+              <meta charset="utf-8">
+              <title>Featured Collection</title>
+              <style>
+                body { margin: 0; background: #ffffff; color: #222222; font: 400 16px/24px sans-serif; }
+                h1 { font-size: 34px; font-weight: 700; line-height: 42px; }
+              </style>
+            </head>
+            <body>
+              <main style="padding: 24px;">
+                <h1>Featured Timber Collection</h1>
+                <a class="product-item-link" href="/products/oak-bench">Oak Bench</a>
+              </main>
+            </body>
+          </html>`,
+        "/products/oak-bench": () => `<!doctype html>
+          <html lang="en">
+            <head>
+              <meta charset="utf-8">
+              <title>Oak Bench</title>
+              <style>
+                body { margin: 0; background: #ffffff; color: #222222; font: 400 16px/24px sans-serif; }
+                h1 { font-size: 30px; font-weight: 700; line-height: 38px; }
+                .action.primary.tocart {
+                  background: #18604a; color: #ffffff; border: 0; padding: 14px 28px; border-radius: 6px; font-size: 16px; font-weight: 600;
+                }
+                .subscribe-addon {
+                  width: 100px; height: 36px; padding: 0px; border: 0;
+                  border-radius: 0px 5px 5px 0px; background: #c98a1e; color: #ffffff; font-size: 12px;
+                }
+              </style>
+            </head>
+            <body>
+              <main style="padding: 24px;">
+                <h1>Solid Oak Bench</h1>
+                <button class="action primary tocart" type="submit">Add to Cart</button>
+              </main>
+              <footer>
+                <form action="/subscribe"><button class="subscribe-addon" type="submit">JOIN</button></form>
+              </footer>
+            </body>
+          </html>`,
+      };
+
+      const server = await startHtmlServer((req, res, baseUrl) => {
+        const pathname = new URL(req.url ?? "/", baseUrl).pathname;
+        const render = routes[pathname];
+        if (!render) {
+          res.writeHead(404).end();
+          return;
+        }
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(render(baseUrl));
+      });
+
+      try {
+        const result = await runDesign({
+          projectPath,
+          config: { domain: "timber.example.test", base_url: server.baseUrl } as SiteConfig,
+          executablePath: process.env.SITEINDEX_TEST_BROWSER!,
+          launchBrowser: launchChromium,
+        });
+
+        // 1. 详情页真加购按钮 (0.91) 击败首页降权订阅按钮 (0.83) 成为主色；次色自动排除同 RGB 主色，落到次级品牌强调色且绝不重复
+        expect(result.tokens.color.roles?.primary?.value).toBe("rgb(24, 96, 74)");
+        expect(result.tokens.color.roles?.primary?.confidence).toBeGreaterThanOrEqual(0.91);
+        expect(result.tokens.color.roles?.secondary?.value).toBe("rgb(201, 138, 30)");
+        expect(result.tokens.color.primary).not.toBe(result.tokens.color.secondary);
+
+        // 2. 纯图标无文字轮播箭头 (font-size: 0px, border-radius: 50%) 不被误判为 outline 按钮
+        expect(result.tokens.buttons?.outline).toBeNull();
+
+        // 3. 首页 16px (<= body 16px) 的 SEO 描述 h1 自动升级为分类页真正的 34px h1
+        expect(result.tokens.typography.scale.h1?.size).toBe("34px");
+      } finally {
+        await server.close();
+      }
+    },
+    45_000,
+  );
 });

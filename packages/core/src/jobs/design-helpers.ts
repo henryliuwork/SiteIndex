@@ -81,6 +81,38 @@ export function normalizeComparableUrl(rawUrl: string): string {
   }
 }
 
+export function normalizeColorRgbKey(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return null;
+  const hexMatch = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(lower);
+  if (hexMatch?.[1]) {
+    const hex = hexMatch[1];
+    if (hex.length === 3 || hex.length === 4) {
+      if (hex.length === 4 && Number.parseInt(hex[3]! + hex[3]!, 16) === 0) return null;
+      const r = Number.parseInt(hex[0]! + hex[0]!, 16);
+      const g = Number.parseInt(hex[1]! + hex[1]!, 16);
+      const b = Number.parseInt(hex[2]! + hex[2]!, 16);
+      return `${r},${g},${b}`;
+    }
+    if (hex.length === 8 && Number.parseInt(hex.slice(6, 8), 16) === 0) return null;
+    const r = Number.parseInt(hex.slice(0, 2), 16);
+    const g = Number.parseInt(hex.slice(2, 4), 16);
+    const b = Number.parseInt(hex.slice(4, 6), 16);
+    return `${r},${g},${b}`;
+  }
+  const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*(?:,|\s)\s*(\d{1,3})\s*(?:,|\s)\s*(\d{1,3})(?:\s*(?:,|\/)\s*(\d*\.?\d+%?))?\s*\)$/i.exec(lower);
+  if (rgbMatch) {
+    const alphaRaw = rgbMatch[4];
+    if (alphaRaw !== undefined) {
+      const alpha = alphaRaw.endsWith("%") ? Number(alphaRaw.slice(0, -1)) / 100 : Number(alphaRaw);
+      if (!Number.isFinite(alpha) || alpha <= 0) return null;
+    }
+    return `${Number(rgbMatch[1])},${Number(rgbMatch[2])},${Number(rgbMatch[3])}`;
+  }
+  return lower;
+}
+
 export function responseStatusCode(response: unknown): number | null {
   if (!response || typeof response !== "object") return null;
   if ("status" in response) {

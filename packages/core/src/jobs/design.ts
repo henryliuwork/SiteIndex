@@ -21,6 +21,7 @@ import {
   THIRD_PARTY_CSS_VAR_RE,
   cleanFontFamilyStack,
   isWithinSite,
+  normalizeColorRgbKey,
   normalizeComparableUrl,
   responseStatusCode,
   type DesignTarget,
@@ -31,8 +32,17 @@ import { inspectPage } from "./design-inspect";
 const COLOR_ROLES: DesignColorRole[] = ["primary", "secondary", "text", "text_muted", "background", "surface", "border", "sale", "link"];
 const BUTTON_VARIANTS: DesignButtonVariant[] = ["primary", "secondary", "outline"];
 
-function chooseRole(samples: PageDesign[], role: DesignColorRole): DesignColorRoleValue | null {
-  const candidates = samples.flatMap((sample) => sample.roles?.[role] ? [sample.roles[role]!] : []);
+function chooseRole(
+  samples: PageDesign[],
+  role: DesignColorRole,
+  excludedRgbKeys?: ReadonlySet<string>,
+): DesignColorRoleValue | null {
+  const candidates = samples.flatMap((sample) => sample.roles?.[role] ? [sample.roles[role]!] : [])
+    .filter((candidate) => {
+      if (!excludedRgbKeys || excludedRgbKeys.size === 0) return true;
+      const rgbKey = normalizeColorRgbKey(candidate.value);
+      return !rgbKey || !excludedRgbKeys.has(rgbKey);
+    });
   return [...candidates].sort((left, right) => right.confidence - left.confidence
     || compareKeys(left.source, right.source) || compareKeys(left.value, right.value))[0] ?? null;
 }
@@ -140,6 +150,20 @@ function makeTokens(samples: PageDesign[], targets: DesignTarget[], extractedAt:
       }
     }
   }
+  if (scale.h1 && scale.body) {
+    const bodyPx = Number.parseFloat(scale.body.size);
+    if (Number.isFinite(bodyPx)) {
+      for (const sample of samples) {
+        const currentH1Px = Number.parseFloat(scale.h1.size);
+        if (!Number.isFinite(currentH1Px) || currentH1Px > bodyPx) break;
+        const candidateH1 = sample.scale.h1;
+        const candidatePx = candidateH1 ? Number.parseFloat(candidateH1.size) : Number.NaN;
+        if (candidateH1 && Number.isFinite(candidatePx) && candidatePx > currentH1Px) {
+          scale.h1 = candidateH1;
+        }
+      }
+    }
+  }
   if (buttons.primary && components.button && samples.some((sample) => sample.buttonPriorities?.primary !== undefined)) {
     components.button = {
       ...(buttons.primary.text_color ? { color: buttons.primary.text_color } : {}),
@@ -150,8 +174,21 @@ function makeTokens(samples: PageDesign[], targets: DesignTarget[], extractedAt:
   }
   const palette = [...counts].map(([value, count]) => ({ value, count }))
     .sort((a, b) => b.count - a.count || compareKeys(a.value, b.value)).slice(0, 12);
-  const colorRoles = Object.fromEntries(COLOR_ROLES.map((role) => [role,
-    chooseRole(samples, role) ?? wordpressRole(samples, role)])) as DesignColorRoles;
+  const resolvedPrimary = chooseRole(samples, "primary") ?? wordpressRole(samples, "primary");
+  const resolvedText = chooseRole(samples, "text") ?? wordpressRole(samples, "text");
+  const resolvedBackground = chooseRole(samples, "background") ?? wordpressRole(samples, "background");
+  const secondaryExcludedKeys = new Set(
+    [resolvedPrimary?.value, resolvedText?.value, resolvedBackground?.value]
+      .map((val) => normalizeColorRgbKey(val))
+      .filter((key): key is string => Boolean(key)),
+  );
+  const colorRoles = Object.fromEntries(COLOR_ROLES.map((role) => {
+    if (role === "primary") return [role, resolvedPrimary];
+    if (role === "text") return [role, resolvedText];
+    if (role === "background") return [role, resolvedBackground];
+    if (role === "secondary") return [role, chooseRole(samples, "secondary", secondaryExcludedKeys) ?? wordpressRole(samples, "secondary")];
+    return [role, chooseRole(samples, role) ?? wordpressRole(samples, role)];
+  })) as DesignColorRoles;
   const roleColor = (role: DesignColorRole) => colorRoles[role]?.value ?? null;
   const primary = roleColor("primary");
   const secondary = roleColor("secondary");
