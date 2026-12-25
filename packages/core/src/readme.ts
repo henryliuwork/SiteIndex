@@ -190,14 +190,14 @@ function taskRouting(paths: ProjectPaths, layout: ProjectLayout = "legacy", skil
   const root = skillsDir ?? (layout === "workspace" ? SITEINDEX_SKILLS_DIR : paths.skillsDir);
   const skill = (name: string) => `\`${root}/${name}/SKILL.md\``;
   const rows = [
-    ["全局认知（5分钟必读）", skill("siteindex-data"), `\`README.md\`、\`${paths.contextBrief}\``, "进入项目先读此简报，掌握全站分类、政策、现有工作区文档与待办"],
+    ["全局认知（5分钟必读）", skill("siteindex-data"), `\`README.md\`、\`${paths.contextBrief}\``, "进入项目先读此简报，掌握全站分类、政策、现有工作区文档与待办（含 README 用户维护区块编辑边界）"],
     ["写 EDM（策划/制作/发送）", `${skill("siteindex-edm-plan")} · ${skill("siteindex-edm-build")} · ${skill("siteindex-edm-mc-send")}（旧：${skill("edm-builder")}）`, `\`${paths.productsView}\`、\`${paths.edmCampaigns}\`、\`${paths.designBrand}\``, `${layout === "workspace" ? "`04-edm/emails/` + campaign 台账" : "用户指定的目录"}；按 campaign_id 区分 draft/scheduled/sent，只有截至基准日的 sent 进入冷却`],
-    ["录入图片 / 打标签", skill("sku-media-enrich"), `\`${paths.skus}\`、\`${paths.productDetails}\``, `\`${paths.skuMedia}\`、\`${paths.skuTags}\``],
-    ["库存汇报", skill("stock-report"), `\`${paths.dailyReportsDir}/\`、\`${paths.inventoryLatest}\``, layout === "workspace" ? "`02-products/stock/` 或 `_outputs/`" : "回复或用户指定的目录"],
-    ["写博客 / SEO 优化", skill("blog-writer"), `\`${paths.blogIndex}\`、\`${paths.productsView}\`、\`${paths.seoPages}\``, layout === "workspace" ? "`03-seo/blog/` 或 `_outputs/` + 关键词台账" : "用户指定的目录"],
-    ["外链搜集", skill("link-prospect"), `\`${paths.outreach}\``, `LinkFlow + \`${paths.outreach}\``],
+    ["录入图片 / 打标签", skill("sku-media-enrich"), `\`${paths.skus}\`、\`${paths.productDetails}\``, `\`${paths.skuMedia}\`、\`${paths.skuTags}\`（含手动首图、待转换排查、标签与折扣档位）`],
+    ["库存汇报", skill("stock-report"), `\`${paths.dailyReportsDir}/\`、\`${paths.inventoryLatest}\`、\`${paths.skuStockView}\``, layout === "workspace" ? "`02-products/stock/` 或 `_outputs/`" : "回复或用户指定的目录"],
+    ["全站 SEO 诊断 / 落地页优化", skill("seo-audit"), `\`${paths.seoIssues}\`、\`${paths.seoPages}\`、\`${paths.categories}\`、\`${paths.productDetails}\``, layout === "workspace" ? "`03-seo/audit/` 或 `_outputs/` + 关键词台账" : "用户指定的目录 + 关键词台账"],
+    ["写博客 / 内容更新", skill("blog-writer"), `\`${paths.blogIndex}\`、\`${paths.keywords}\`、\`${paths.productsView}\`、\`${paths.seoPages}\``, layout === "workspace" ? "`03-seo/blog/` 或 `_outputs/` + 关键词台账" : "用户指定的目录 + 关键词台账"],
+    ["外链与联盟合作", skill("link-prospect"), `\`${paths.outreach}\``, `\`${paths.outreach}\`（可选对接 LinkFlow）`],
     ["页面 / 视觉设计", skill("page-design"), `\`${paths.designTokens}\`、\`${paths.designBrand}\``, layout === "workspace" ? "`06-site-updates/` 或 `_outputs/`" : "用户指定的目录"],
-    ["补充项目说明", skill("project-readme"), "README 用户区块", "README 用户区块"],
   ];
   const defaultOutputLabel = String.fromCharCode(96) + "_outputs/" + String.fromCharCode(96);
   const configuredOutputLabel = String.fromCharCode(96) + outputsDir + "/" + String.fromCharCode(96);

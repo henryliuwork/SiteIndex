@@ -178,6 +178,11 @@ describe("README automatic blocks", () => {
     expect(blocks["index-summary"]).toContain("新到货 1 · 新缺货 1 · 调价 1 · 上新 1");
     expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/edm-builder/SKILL.md`);
     expect(blocks["task-routing"]).toContain("按 campaign_id 区分 draft/scheduled/sent");
+    expect(blocks["task-routing"]).toContain("（含 README 用户维护区块编辑边界）");
+    expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/seo-audit/SKILL.md`);
+    expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/sku-media-enrich/SKILL.md`);
+    expect(blocks["task-routing"]).not.toContain("project-readme/SKILL.md");
+    expect(blocks["task-routing"]).not.toContain("siteindex-edm-manual-image/SKILL.md");
     expect(blocks["data-guide"]).toContain(`| \`${PATHS.keywords}\` |`);
     expect(blocks["data-guide"]).toContain("仅截至基准日已 sent 的 handles 计入冷却");
     expect(blocks["data-guide"]).toContain(`| \`${PATHS.erpSnapshot}\` |`);
