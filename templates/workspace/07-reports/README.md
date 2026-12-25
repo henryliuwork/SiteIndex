@@ -23,7 +23,7 @@ Skill：简报、待办派工和同对象复核用 siteindex-data；库存趋势
 
 ### 每周内容与 EDM
 
-从本周有证据且未暂缓的待办中选择内容和 EDM 工作。内容交给 `blog-writer`，读取原文并保留同一 URL 的复核步骤；EDM 交给 `siteindex-edm-plan` / `siteindex-edm-build`，只依据已批准日历、真实商品和有效 `sent` 记录。只生成本地审核稿，不发送、不排期、不发布；缺少批准信息或来源时列为待补充。
+从本周有证据且未暂缓的待办中选择 SEO、内容和 EDM 工作。全站技术与分类/商品落地页 SEO 项交给 `seo-audit`，博客文章更新或新草稿交给 `blog-writer`，读取页面事实或原文并保留同一 URL 的复核步骤；EDM 交给 `siteindex-edm-plan` / `siteindex-edm-build`，只依据已批准日历、真实商品和有效 `sent` 记录。只生成本地审核稿，不发送、不排期、不发布；缺少批准信息或来源时列为待补充。
 
 ### 周五复盘
 

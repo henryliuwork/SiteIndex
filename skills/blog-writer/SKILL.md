@@ -1,7 +1,7 @@
 ---
 name: blog-writer
-version: 1.4.0
-description: 按项目 SEO 与内容证据筛选已有文章，生成可审核的本地更新稿并复核同一 URL。
+version: 1.5.0
+description: 按 SEO 与内容证据筛选已有博客生成更新审阅稿并同 URL 复核，或基于计划关键词与项目真实商品/政策事实起草新博客草稿。
 reads:
   - README.md
   - _site-index/workspace.json
@@ -9,6 +9,7 @@ reads:
   - DATA_ROOT/site.json
   - DATA_ROOT/site/tech.json
   - DATA_ROOT/catalog/categories.json
+  - DATA_ROOT/catalog/product_details.jsonl
   - DATA_ROOT/content/keywords.jsonl
   - DATA_ROOT/content/blog_index.jsonl
   - DATA_ROOT/seo/pages.jsonl
@@ -24,7 +25,9 @@ writes:
 
 # blog-writer
 
-遵循 `siteindex-data` 的路径、排序和不编造规则。任务指令若已给出文章 URL 或来源快照范围，以该 URL 和范围为准；不要换目标或扩展日期窗。
+遵循 `siteindex-data` 的路径、排序和不编造规则。任务指令若已给出文章 URL、计划关键词或来源快照范围，以该对象和范围为准；不要换目标或扩展日期窗。
+
+- **与 `seo-audit` 的职责边界**：本 Skill 专注博客文章（模式一：已有博客翻新审阅稿与同 URL 复核；模式二：按计划关键词起草新博客审阅稿）。非博客的首页、分类页（`collection`）、商品落地页（`product`）On-Page SEO、孤岛页内链及全站技术与收录诊断交给 `seo-audit`。
 
 ## 读取什么
 
@@ -32,12 +35,18 @@ writes:
 - 从 `DATA_ROOT/seo/issues.jsonl`、`pages.jsonl`、`links.jsonl`、`content/blog_index.jsonl` 和 `content/keywords.jsonl` 读取已有问题、关键词、内链与文章 URL。需要判断产品库存是否影响文章时，再读 `inventory/latest.jsonl`；不得把 unknown 映射成缺货。
 - 如果存在并有效，参考 `DATA_ROOT/analytics/gsc.json` 的 clicks、impressions、ctr、position，以及 `DATA_ROOT/analytics/ga4.json` 的 sessions、active_users、key_events。按快照自己的站点、`from/to/updated_at` 和逐 URL 数据标来源；一个来源缺失或无效不阻断另一个来源或本地 SEO 证据。
 
-## 如何筛选判断
+## 如何筛选判断（模式一：已有博客更新改稿）
 
 - 每周按证据列出 3–5 个已有 URL 的更新机会；证据不足时少于 3 个，不为凑数增加选题。说明每项问题、关键词/内链或现有分析指标及来源。没有 GSC/GA4 时可依据项目现有 SEO 与内容数据继续，但明确缺少的来源，不编造指标。
 - 优先处理有明确 SEO 问题、内容缺口或现存内链机会的文章。对照标题、slug、关键词映射，避免重复主题和关键词蚕食。已复制的单页简报指定了 URL 时，对该 URL 做分析，不另换文章。
 - 为一篇最合适的已有文章起草更新：先读取该 URL 的原文；结合现存问题、关键词、内链和简报中的分析来源/日期窗，说明为何选它。缺少原文或关键信息时列明缺项，不凭标题补内容。
 - 改稿只使用来源支持的事实与链接，不虚构搜索量、排名、价格、库存、产品效果、流量或转化。GA4/GSC 的 `null` 是未知，不改写成 0；点击/会话变化不单独证明因果。
+
+## 模式二：按计划关键词起草新博客审阅稿
+
+- **选题与防蚕食查重**：从用户当次指定选题或 `DATA_ROOT/content/keywords.jsonl` 中 `status="planned"` 的关键词出发，先对照 `DATA_ROOT/content/blog_index.jsonl` 与 `DATA_ROOT/seo/pages.jsonl` 的标题、`slug`、`primary_keyword` 及现有 `DATA_ROOT/content/keywords.jsonl` 的 `target_url` 做意图查重；若已存在同一搜索意图的页面，优先建议转为模式一的已有文章翻新，避免重复新建导致关键词蚕食。
+- **真实在售商品与政策事实引用**：文章中提及或推荐的商品，只从 `DATA_ROOT/views/products.jsonl` 与 `DATA_ROOT/catalog/product_details.jsonl` 中选取 `DATA_ROOT/inventory/latest.jsonl` 当前在售（`in_stock`）的真实商品（`unknown` 不当作在售，也不映射成缺货），严格依据 `short_description`、`highlights`、`specs`、`faqs` 的真实字段撰写，绝不编造参数、价格、评价或功效；涉及全站免邮门槛、配送、退换货或保修说明时，只引用 `DATA_ROOT/site/tech.json` 或 `DATA_ROOT/context-brief.md`；文中所有站内链接只指向 `DATA_ROOT/seo/pages.jsonl`、`DATA_ROOT/catalog/categories.json`、`DATA_ROOT/views/products.jsonl`、`DATA_ROOT/content/blog_index.jsonl` 中真实存在的同站 URL。
+- **新稿结构与台账登记**：输出包含建议 `slug`、SEO Title / Meta Description、H1/H2 大纲、FAQ 问答（可选附 `Article` / `FAQPage` JSON-LD Schema 建议）、双向内链清单（新文链出的分类/商品/文章 URL + 建议反向链入新文的既有老文章 URL 与锚文本）及完整正文的独立 `-draft.md` 审阅稿。保存位置优先级与下文一致（用户当次指定 → `README.md` 约定 → `workspace.paths.outputs` → `workspace.paths.seo.blog`），遇到同名冲突停止，不自动发布；仅在用户明确确认登记后，才用 `siteindex ledger upsert <project> keywords --rows <file|-> --json` 更新关键词的 `drafting` 或 `live` 状态。
 
 ## 写什么与写到哪里
 

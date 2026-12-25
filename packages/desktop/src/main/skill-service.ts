@@ -72,6 +72,20 @@ const RETIRED_SKILLS: Record<string, Omit<SkillInfoState, "retired" | "has_updat
     reads: [],
     writes: [],
   },
+  "siteindex-edm-manual-image": {
+    name: "siteindex-edm-manual-image",
+    version: "1.1.0",
+    description: "此手动首图 Skill 已合并至 sku-media-enrich（v2.0+）；已安装的旧副本保留，由用户自行管理。",
+    reads: [],
+    writes: [],
+  },
+  "project-readme": {
+    name: "project-readme",
+    version: "1.1.0",
+    description: "此 README 编辑边界 Skill 已退役并内聚至 siteindex-data（v1.8+）；已安装的旧副本保留，由用户自行管理。",
+    reads: [],
+    writes: [],
+  },
 };
 
 // 从正式 semver tags（含 v0.13.0）的内置 Skill 文件离线生成；只用于识别旧项目缺 hash 的官方副本。

@@ -251,20 +251,28 @@ describe("desktop skill service", () => {
       [],
     );
     const skills = await service.list();
-    expect(skills).toHaveLength(11);
+    expect(skills).toHaveLength(10);
     expect(skills.every((skill) => skill.reads.length > 0)).toBe(true);
     for (const [name, version] of [
-      ["siteindex-data", "1.7.0"],
-      ["siteindex-edm-plan", "1.3.0"],
-      ["siteindex-edm-build", "1.4.0"],
-      ["siteindex-edm-mc-send", "1.1.2"],
-      ["siteindex-edm-manual-image", "1.1.0"],
-      ["sku-media-enrich", "1.3.0"],
-      ["blog-writer", "1.4.0"],
-      ["stock-report", "1.3.0"],
+      ["siteindex-data", "1.8.0"],
+      ["seo-audit", "1.0.0"],
+      ["blog-writer", "1.5.0"],
+      ["siteindex-edm-plan", "1.4.0"],
+      ["siteindex-edm-build", "1.5.0"],
+      ["siteindex-edm-mc-send", "1.1.3"],
+      ["sku-media-enrich", "2.0.0"],
+      ["stock-report", "1.4.0"],
+      ["page-design", "1.2.0"],
+      ["link-prospect", "1.2.0"],
     ]) {
       expect(skills.find((skill) => skill.name === name)?.version).toBe(version);
     }
+    const seoAudit = await service.get("seo-audit");
+    expect(seoAudit.info.reads).toContain("DATA_ROOT/seo/issues.jsonl");
+    expect(seoAudit.info.writes).toEqual(["DATA_ROOT/content/keywords.jsonl"]);
+    expect(seoAudit.body).toContain("DATA_ROOT/seo/issues.jsonl");
+    expect(seoAudit.body).toContain("workspace.paths.seo.audit");
+    expect(seoAudit.body).toContain("仅远程 MCP 的只读诊断");
     const edmPlan = await service.get("siteindex-edm-plan");
     expect(edmPlan.body).toContain("status=sent");
     expect(edmPlan.body).toContain("send_date");
@@ -273,10 +281,16 @@ describe("desktop skill service", () => {
     expect(edmPlan.body).toContain("按批准计划中可确认的邮件类型分开比较");
     expect(edmPlan.body).toContain("只读复盘不改台账");
     expect(edmPlan.body).toContain("绝不把 `sent` 或 `scheduled` 降为 `draft`");
+    expect(edmPlan.body).toContain("edm-campaign-safety");
+    expect(edmPlan.body).toContain("edm-media-gaps");
     const edmBuild = await service.get("siteindex-edm-build");
     expect(edmBuild.body).toContain("按批准的 `campaign_id` 幂等更新");
+    expect(edmBuild.info.reads).toContain("DATA_ROOT/design/tokens.json");
+    expect(edmBuild.body).toContain("discount_tier");
+    expect(edmBuild.body).not.toContain("fall-bird-feeding-guide");
+    expect(edmBuild.body).not.toContain("Lora 标题");
     const mcSend = await service.get("siteindex-edm-mc-send");
-    expect(mcSend.info.version).toBe("1.1.2");
+    expect(mcSend.info.version).toBe("1.1.3");
     expect(mcSend.body).toContain("只在确认不存在同活动草稿后");
     expect(mcSend.body).toContain("Maton");
     expect(mcSend.body).toContain("Composio");
@@ -287,6 +301,7 @@ describe("desktop skill service", () => {
     expect(mcSend.body).toContain("未验证的 `*-draft.html` 不可推送");
     expect(mcSend.body).toContain("placeholder.png");
     expect(mcSend.body).toContain("mcusercontent.com");
+    expect(mcSend.body).toContain("sku-media-enrich");
     expect(mcSend.body).toContain("平台 `paused` 与本地 `scheduled` 记录的差异");
     expect(mcSend.body).toContain("siteindex ledger upsert <project> edm_campaigns");
     expect(mcSend.body).toContain("才写 `sent`");
@@ -294,6 +309,7 @@ describe("desktop skill service", () => {
     expect([...reliability.matchAll(/^\d+\.\s/gm)]).toHaveLength(27);
     const blogWriter = await service.get("blog-writer");
     expect(blogWriter.body).toContain("3–5 个已有 URL");
+    expect(blogWriter.body).toContain("模式二：按计划关键词起草新博客审阅稿");
     expect(blogWriter.body).toContain("workspace.paths.outputs");
     expect(blogWriter.body).toContain("仅远程 MCP 的内容机会分析");
     expect(blogWriter.body).toContain("不抓取网页、不访问本地项目文件");
@@ -306,11 +322,12 @@ describe("desktop skill service", () => {
     expect(remoteEdmPlan.body).toContain("仅远程 MCP 的只读选品");
     const edmBuildBoundary = await service.get("siteindex-edm-build");
     expect(edmBuildBoundary.body).toContain("仅远程 MCP 的边界");
-    expect(skills.find((skill) => skill.name === "siteindex-edm-manual-image")?.version).toBe("1.1.0");
-    expect(skills.find((skill) => skill.name === "sku-media-enrich")?.version).toBe("1.3.0");
+    expect(skills.find((skill) => skill.name === "sku-media-enrich")?.version).toBe("2.0.0");
     expect(skills.find((skill) => skill.name === "stock-report")?.writes).toEqual([]);
     const stockReport = await service.get("stock-report");
-    expect(stockReport.info.version).toBe("1.3.0");
+    expect(stockReport.info.version).toBe("1.4.0");
+    expect(stockReport.info.reads).toContain("DATA_ROOT/views/sku_stock.jsonl");
+    expect(stockReport.body).toContain("siteindex changes <project> --since <runId> --json");
     expect(stockReport.body).toContain("四类运营建议");
     expect(stockReport.body).toContain("网站 `stock_status`、数量及核验时间和 ERP `stock_status` 分开呈现");
     expect(stockReport.body).toContain("不得把 GSC `position` 当作店铺分类位置或排序依据");
@@ -318,10 +335,22 @@ describe("desktop skill service", () => {
     expect(stockReport.body).toContain("mapping_confirmation");
     expect(stockReport.body).toContain("DATA_ROOT/erp/confirmed-mappings.json");
     expect(stockReport.body).toContain("同类、同一时间窗的可比销量与可售证据");
-    expect(skills.some((skill) => skill.name === "edm-builder")).toBe(false);
-    await expect(service.get("edm-builder")).rejects.toMatchObject({ code: "CONFIG_INVALID" });
+    const pageDesign = await service.get("page-design");
+    expect(pageDesign.info.version).toBe("1.2.0");
+    expect(pageDesign.info.writes).toEqual([]);
+    expect(pageDesign.body).toContain("color.roles");
+    expect(pageDesign.body).toContain("1440px");
+    expect(pageDesign.body).toContain("390px");
+    const linkProspect = await service.get("link-prospect");
+    expect(linkProspect.info.version).toBe("1.2.0");
+    expect(linkProspect.body).toContain("siteindex ledger upsert <project> outreach");
+    for (const retiredName of ["edm-builder", "siteindex-edm-manual-image", "project-readme"]) {
+      expect(skills.some((skill) => skill.name === retiredName)).toBe(false);
+      await expect(service.get(retiredName)).rejects.toMatchObject({ code: "CONFIG_INVALID" });
+    }
     const data = await service.get("siteindex-data");
-    expect(data.info.version).toBe("1.7.0");
+    expect(data.info.version).toBe("1.8.0");
+    expect(data.body).toContain("README 用户维护区块编辑边界");
     expect(data.body).toContain("UTF-8 无 BOM、LF 换行");
     expect(data.body).toContain("siteindex todo brief <project> --period daily --json");
     expect(data.body).toContain("siteindex todo brief <project> --period weekly --json");
@@ -342,26 +371,26 @@ describe("desktop skill service", () => {
     }
   });
 
-  it("routes manual images through the CLI while the older skill only writes tags", async () => {
+  it("consolidates manual image CLI safety and discount tier tags into sku-media-enrich v2.0.0", async () => {
     const service = skillService(
       path.resolve(process.cwd(), "skills"),
       await temporaryDirectory("siteindex-manual-image-home-"),
       [],
     );
-    const image = await service.get("siteindex-edm-manual-image");
-    const tags = await service.get("sku-media-enrich");
+    const enrich = await service.get("sku-media-enrich");
 
-    expect(image.info.reads).toContain("DATA_ROOT/catalog/skus.jsonl");
-    expect(image.info.writes).toContain("DATA_ROOT/ledgers/sku_media.csv");
-    expect(image.body).toContain("siteindex edm set-image <项目路径> --sku <sku> --url");
-    expect(image.body).toContain("CLI 默认扩展到整组时，不得用它代替逐 SKU 操作。");
-    expect(image.body).toContain("siteindex views <项目路径>");
-    expect(image.body).toContain("多个商品");
-    expect(image.body).toContain("签名或到期参数");
-    expect(tags.info.writes).toEqual(["DATA_ROOT/ledgers/sku_tags.csv"]);
-    expect(tags.info.reads).not.toContain("DATA_ROOT/ledgers/sku_media.csv");
-    expect(tags.body).toContain("siteindex-edm-manual-image");
-    expect(tags.body).toContain("不得在本 Skill 中直接写入 `sku_media.csv`");
+    expect(enrich.info.version).toBe("2.0.0");
+    expect(enrich.info.reads).toContain("DATA_ROOT/catalog/skus.jsonl");
+    expect(enrich.info.reads).toContain("DATA_ROOT/ledgers/sku_tags.csv");
+    expect(enrich.info.reads).toContain("DATA_ROOT/ledgers/sku_media.csv");
+    expect(enrich.info.writes).toEqual(["DATA_ROOT/ledgers/sku_tags.csv", "DATA_ROOT/ledgers/sku_media.csv"]);
+    expect(enrich.body).toContain("discount_tier");
+    expect(enrich.body).toContain("edm-media-gaps");
+    expect(enrich.body).toContain("siteindex edm set-image <项目路径> --sku <sku> --url");
+    expect(enrich.body).toContain("--only-child");
+    expect(enrich.body).toContain("siteindex views <项目路径>");
+    expect(enrich.body).toContain("多个商品");
+    expect(enrich.body).toContain("签名");
   });
 
   it("installs a project skill, updates its manifest, and reports stale versions", async () => {
@@ -526,26 +555,36 @@ describe("desktop skill service", () => {
     );
   });
 
-  it("shows installed edm-builder copies as retired without deleting or reinstalling them", async () => {
+  it("shows installed retired skill copies as retired without deleting or reinstalling them", async () => {
     const root = await temporaryDirectory("siteindex-skill-retired-");
     const sourceDirectory = path.join(root, "bundled");
     const homeDirectory = path.join(root, "home");
-    const installedPath = path.join(homeDirectory, ".agents", "skills", "edm-builder", "SKILL.md");
+    const retiredNames = ["edm-builder", "siteindex-edm-manual-image", "project-readme"] as const;
     await writeSkill(sourceDirectory, "siteindex-edm-plan", "1.0.0");
-    await writeSkill(path.join(homeDirectory, ".agents", "skills"), "edm-builder", "1.1.0", "\n# Local copy\n");
+    const originals = new Map<string, string>();
+    for (const name of retiredNames) {
+      await writeSkill(path.join(homeDirectory, ".agents", "skills"), name, "1.1.0", `\n# Local copy of ${name}\n`);
+      const installedPath = path.join(homeDirectory, ".agents", "skills", name, "SKILL.md");
+      originals.set(name, await readFile(installedPath, "utf8"));
+    }
     const service = skillService(sourceDirectory, homeDirectory, []);
-    const original = await readFile(installedPath, "utf8");
 
-    await expect(service.list()).resolves.toContainEqual(expect.objectContaining({ name: "edm-builder", retired: true }));
-    await expect(service.get("edm-builder")).resolves.toMatchObject({
-      info: { name: "edm-builder", retired: true },
-      body: expect.stringContaining("已退役"),
-    });
-    await expect(service.targets("edm-builder")).resolves.toContainEqual(
-      expect.objectContaining({ target_id: "agents-dir", retired: true }),
-    );
-    await expect(service.install("edm-builder", "agents-dir")).rejects.toMatchObject({ code: "CONFIG_INVALID" });
+    const listed = await service.list();
+    for (const name of retiredNames) {
+      expect(listed).toContainEqual(expect.objectContaining({ name, retired: true }));
+      await expect(service.get(name)).resolves.toMatchObject({
+        info: { name, retired: true },
+        body: expect.stringContaining("已退役"),
+      });
+      await expect(service.targets(name)).resolves.toContainEqual(
+        expect.objectContaining({ target_id: "agents-dir", retired: true }),
+      );
+      await expect(service.install(name, "agents-dir")).rejects.toMatchObject({ code: "CONFIG_INVALID" });
+    }
     await service.syncAllProjects();
-    await expect(readFile(installedPath, "utf8")).resolves.toBe(original);
+    for (const name of retiredNames) {
+      const installedPath = path.join(homeDirectory, ".agents", "skills", name, "SKILL.md");
+      await expect(readFile(installedPath, "utf8")).resolves.toBe(originals.get(name));
+    }
   });
 });

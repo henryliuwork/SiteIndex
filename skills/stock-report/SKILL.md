@@ -1,6 +1,6 @@
 ---
 name: stock-report
-version: 1.3.0
+version: 1.4.0
 description: 根据库存、变化事件与运行记录回答库存问题并生成日报、周报或趋势分析；只读。
 reads:
   - DATA_ROOT/logs/runs.jsonl
@@ -11,6 +11,7 @@ reads:
   - DATA_ROOT/inventory/latest.jsonl
   - DATA_ROOT/catalog/skus.jsonl
   - DATA_ROOT/views/products.jsonl
+  - DATA_ROOT/views/sku_stock.jsonl
   - DATA_ROOT/erp/snapshot.json
   - DATA_ROOT/ledgers/edm_campaigns.jsonl
 writes: []
@@ -23,9 +24,9 @@ writes: []
 ## 读哪些数据
 
 - 某日情况：DATA_ROOT/reports/daily/YYYY-MM-DD.md。
-- 时间段变化：DATA_ROOT/inventory/events/YYYY-MM.jsonl，按 date 过滤。
+- 时间段变化：DATA_ROOT/inventory/events/YYYY-MM.jsonl，按 date 过滤；或调用 `siteindex changes <project> --since <runId> --json` 快速对比两次同步之间的新增、下架、调价与库存变化明细。
 - 分类库存趋势：DATA_ROOT/inventory/daily_summary.csv。
-- 当前 SKU 状态和持续天数：DATA_ROOT/inventory/latest.jsonl 与 DATA_ROOT/catalog/skus.jsonl。
+- 当前 SKU 状态、持续天数、在线率与价格轨迹：DATA_ROOT/inventory/latest.jsonl、DATA_ROOT/catalog/skus.jsonl 与 DATA_ROOT/views/sku_stock.jsonl（含 `days_in_status`、`online_rate_7d`、`online_rate_30d`、`history_30d`、`changes_30d`、`price_history`）。
 - 产品级库存与标签：DATA_ROOT/views/products.jsonl。
 - 推品后当前库存：DATA_ROOT/ledgers/edm_campaigns.jsonl 与当前产品视图。
 - 数据新鲜度：DATA_ROOT/logs/runs.jsonl；校验异常：DATA_ROOT/logs/validation.json。
@@ -34,7 +35,7 @@ writes: []
 
 - 先读最近 daily run。若不是今天或 status=failed，说明日期和 errors，使用最近成功数据；partial 必须标注可能不完整。
 - 日报总结有货率、变化、重点分类，再列到货/缺货，并按当前有货率下降或长期缺货情况提出行动项。
-- 周报统计 7 天内库存、价格、新品和下架事件；比较各分类周初与周末有货率；列出反复波动 SKU 与缺货时间最长的项目。
+- 周报统计 7 天内库存、价格、新品和下架事件；比较各分类周初与周末有货率；利用 `DATA_ROOT/views/sku_stock.jsonl` 的 `days_in_status`、`online_rate_7d`、`online_rate_30d`、`history_30d`、`changes_30d` 与 `price_history` 直接识别长期断货、反复断货波动以及近期调价联动的 SKU。
 - 明确区分 SKU（变体）和产品口径；unknown 单独列出，不计作缺货。阈值判断只用数据中可核实的日期与数值。
 
 ## 四类运营建议

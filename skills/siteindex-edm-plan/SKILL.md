@@ -1,6 +1,6 @@
 ---
 name: siteindex-edm-plan
-version: 1.3.0
+version: 1.4.0
 description: 按项目已批准的 EDM 日历、实际商品数据和活动历史制定可审核计划。
 reads:
   - _site-index/workspace.json
@@ -10,6 +10,8 @@ reads:
   - DATA_ROOT/site.json
   - DATA_ROOT/views/products.jsonl
   - DATA_ROOT/inventory/latest.jsonl
+  - DATA_ROOT/ledgers/sku_tags.csv
+  - DATA_ROOT/ledgers/sku_media.csv
   - DATA_ROOT/ledgers/edm_campaigns.jsonl
   - DATA_ROOT/erp/snapshot.json
 writes:
@@ -26,7 +28,7 @@ writes:
 
 - 先读 `_site-index/workspace.json`，所有项目文件都按逻辑键解析，不硬编码目录。
 - 按 `workspace.paths.edm.planner` 读取用户已批准的日历/活动条目，按 `workspace.paths.edm.strategy` 读取适用策略；模板路径来自 `workspace.paths.edm.templates`。
-- 商品候选与 handle 使用 `DATA_ROOT/views/products.jsonl`；用 `DATA_ROOT/inventory/latest.jsonl` 核对底层库存状态和 `checked_at`。SKU 标签、选品备注与首图来源从其 DATA_ROOT 台账或视图读取。
+- 商品候选与 handle 使用 `DATA_ROOT/views/products.jsonl`（可结合 `is_new`、`restocked_at`、`price_dropped_at`、`on_sale`、`highlights`、`rating`、`review_count` 筛选上新、补货、降价或高口碑卖点商品）；用 `DATA_ROOT/inventory/latest.jsonl` 核对底层库存状态和 `checked_at`。SKU 标签、选品备注与折扣档位从 `DATA_ROOT/ledgers/sku_tags.csv`（`priority`、`email_blurb`、`discount_tier`、`exclude_edm`）读取，首图来源从 `DATA_ROOT/ledgers/sku_media.csv` 与商品视图读取。
 - 历史活动读取 `DATA_ROOT/ledgers/edm_campaigns.jsonl`。`DATA_ROOT/erp/snapshot.json` 是可选来源，只能在项目范围一致且 SKU 唯一匹配时使用；未匹配、多重匹配或共享映射的 ERP 销量不得分配给单个网站 SKU。
 - 先看当前商品有效正价和库存核验时间。无有效正价、库存未知或过期的商品标记为待补全，不当作可直接制作/发送候选。保留原始库存状态与核验时间。
 
@@ -37,6 +39,7 @@ writes:
 3. `draft` 与 `scheduled` 不计入过去推广或冷却；未来日期的记录也不计入。需要时把仍处于 `scheduled` 的条目作为未来计划单独注明，不伪装成已发送或已验证结果。日期缺失的记录保留并标记日期未知，不推断。
 4. 在合格商品中推荐主选与备选；每项说明库存/核验时间、价格范围或缺失、相关性及冷却检查结果。列出被排除的 SKU 与具体理由（如缺货、未知/过期、无正价、冷却中、无可靠 handle），不为凑数补选商品。
 5. 将推荐商品映射到 `views/products.jsonl` 的真实 `handle`。仅唯一、可验证的映射才能写入活动记录；没有可靠映射时放入审阅清单，不猜 handle。
+6. 选定候选 SKU 后，优先运行 `siteindex query <project> edm-campaign-safety --date <YYYY-MM-DD> --sku <sku> --json` 与 `siteindex query <project> edm-media-gaps --stock in_stock --json`（或调用 stdio MCP `edm_campaign_safety` / `edm_media_gaps`）做活动安全与图片格式前置核验：若候选商品缺图，或源图为 `.webp` 等非直接邮件兼容格式（`待转换`），须在计划配套审阅清单中显式标注「推送平台前需先通过 SiteIndex 图片准备（WordPress 转换）或由 `sku-media-enrich` 设置 JPG/PNG 手动首图」。
 
 ## 输出与台账
 
