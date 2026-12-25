@@ -1,4 +1,3 @@
-/// <reference lib="dom" />
 import { cp, mkdir, mkdtemp, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -9,8 +8,6 @@ import {
   type DesignColorRoles,
   type DesignColorRoleValue,
   type DesignTokens,
-  type DesignTypographyScaleKey,
-  type DesignTypographyScaleValue,
   type ProductView,
   type SiteConfig,
 } from "@siteindex/shared";
@@ -19,33 +16,33 @@ import { compareKeys } from "../io/compare";
 import { backupJobOutputs } from "../io/job-backup";
 import { readJsonl, type JsonRecord } from "../io/jsonl";
 import { resolveProjectLayoutOrLegacy } from "../io/project-layout";
-import type { BrowserLauncher, BrowserPage, BrowserSession } from "../browser/automation";
-
-interface DesignTarget {
-  kind: "home" | "category" | "product";
-  url: string;
-}
-
-interface PageDesign {
-  variables: Record<string, string>;
-  colors: { value: string; count: number }[];
-  roles: DesignColorRoles;
-  fonts: { heading: string | null; body: string | null; mono: string | null };
-  scale: Partial<Record<DesignTypographyScaleKey, DesignTypographyScaleValue>>;
-  spacing: { value: string; count: number }[];
-  radius: { value: string; count: number }[];
-  shadow: { value: string; count: number }[];
-  buttons: DesignButtons;
-  components: Record<string, Record<string, string | number>>;
-  logo: string | null;
-  favicon: string | null;
-}
+import type { BrowserLauncher, BrowserSession } from "../browser/automation";
+import {
+  THIRD_PARTY_CSS_VAR_RE,
+  cleanFontFamilyStack,
+  isWithinSite,
+  normalizeColorRgbKey,
+  normalizeComparableUrl,
+  responseStatusCode,
+  type DesignTarget,
+  type PageDesign,
+} from "./design-helpers";
+import { inspectPage } from "./design-inspect";
 
 const COLOR_ROLES: DesignColorRole[] = ["primary", "secondary", "text", "text_muted", "background", "surface", "border", "sale", "link"];
 const BUTTON_VARIANTS: DesignButtonVariant[] = ["primary", "secondary", "outline"];
 
-function chooseRole(samples: PageDesign[], role: DesignColorRole): DesignColorRoleValue | null {
-  const candidates = samples.flatMap((sample) => sample.roles[role] ? [sample.roles[role]!] : []);
+function chooseRole(
+  samples: PageDesign[],
+  role: DesignColorRole,
+  excludedRgbKeys?: ReadonlySet<string>,
+): DesignColorRoleValue | null {
+  const candidates = samples.flatMap((sample) => sample.roles?.[role] ? [sample.roles[role]!] : [])
+    .filter((candidate) => {
+      if (!excludedRgbKeys || excludedRgbKeys.size === 0) return true;
+      const rgbKey = normalizeColorRgbKey(candidate.value);
+      return !rgbKey || !excludedRgbKeys.has(rgbKey);
+    });
   return [...candidates].sort((left, right) => right.confidence - left.confidence
     || compareKeys(left.source, right.source) || compareKeys(left.value, right.value))[0] ?? null;
 }
@@ -80,15 +77,6 @@ function siteError(code: "BROWSER_UNAVAILABLE" | "FEED_FETCH_FAILED", message: s
   return { code, message, ...(detail ? { detail } : {}) };
 }
 
-function isWithinSite(candidate: string, baseUrl: string): boolean {
-  try {
-    const parsed = new URL(candidate);
-    return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.origin === new URL(baseUrl).origin;
-  } catch {
-    return false;
-  }
-}
-
 async function readCategories(projectPath: string, relativePath: string): Promise<{ url?: string }[]> {
   try {
     const data: unknown = JSON.parse(await readFile(path.join(projectPath, relativePath), "utf8"));
@@ -108,7 +96,13 @@ async function readRows<T extends JsonRecord>(projectPath: string, relativePath:
   }
 }
 
-async function designTargets(projectPath: string, config: SiteConfig): Promise<DesignTarget[]> {
+interface InitialDesignTargets {
+  homeUrl: string;
+  categoryUrl?: string;
+  productUrl?: string;
+}
+
+async function designTargets(projectPath: string, config: SiteConfig): Promise<InitialDesignTargets> {
   const baseUrl = config.base_url;
   if (typeof baseUrl !== "string" || !isWithinSite(baseUrl, baseUrl)) {
     throw siteError("FEED_FETCH_FAILED", "site.json 中没有可用于设计采集的 base_url。");
@@ -116,210 +110,15 @@ async function designTargets(projectPath: string, config: SiteConfig): Promise<D
   const paths = pathsFor(await resolveProjectLayoutOrLegacy(projectPath));
   const pages = await readRows<{ url?: string; page_type?: string }>(projectPath, paths.seoPages);
   const products = await readRows<ProductView & JsonRecord>(projectPath, paths.productsView);
+  const skus = products.length === 0 ? await readRows<{ url?: string } & JsonRecord>(projectPath, paths.skus) : [];
   const categories = await readCategories(projectPath, paths.categories);
-  const home = baseUrl;
   const categoryUrl = categories.find((row) => typeof row.url === "string" && isWithinSite(row.url, baseUrl))?.url
-    ?? pages.find((row) => row.page_type === "collection" && typeof row.url === "string" && isWithinSite(row.url, baseUrl))?.url;
+    ?? pages.find((row) => (row.page_type === "collection" || row.page_type === "category")
+      && typeof row.url === "string" && isWithinSite(row.url, baseUrl))?.url;
   const productUrl = products.find((row) => typeof row.url === "string" && isWithinSite(row.url, baseUrl))?.url
+    ?? skus.find((row) => typeof row.url === "string" && isWithinSite(row.url, baseUrl))?.url
     ?? pages.find((row) => row.page_type === "product" && typeof row.url === "string" && isWithinSite(row.url, baseUrl))?.url;
-  const targets: DesignTarget[] = [{ kind: "home", url: home }];
-  if (categoryUrl) targets.push({ kind: "category", url: categoryUrl });
-  if (productUrl) targets.push({ kind: "product", url: productUrl });
-  return targets;
-}
-
-async function inspectPage(page: BrowserPage): Promise<PageDesign> {
-  return page.evaluate(() => {
-    const root = getComputedStyle(document.documentElement);
-    const variables: Record<string, string> = {};
-    for (let index = 0; index < root.length; index += 1) {
-      const name = root.item(index);
-      if (name.startsWith("--")) {
-        const value = root.getPropertyValue(name).trim();
-        if (value) variables[name] = value;
-      }
-    }
-
-    const colorCounts = new Map<string, number>();
-    const spacingCounts = new Map<string, number>();
-    const radiusCounts = new Map<string, number>();
-    const shadowCounts = new Map<string, number>();
-    const elements = Array.from(document.querySelectorAll("body *")).slice(0, 3000);
-    const increment = (counts: Map<string, number>, value: string) => counts.set(value, (counts.get(value) ?? 0) + 1);
-    const normalizeLength = (value: string): string => value.trim().replace(/(-?\d*\.?\d+)px/g, (_match, raw: string) => {
-      const rounded = Math.round(Number(raw) * 100) / 100;
-      return `${Object.is(rounded, -0) ? 0 : rounded}px`;
-    }).replace(/\s+/g, " ");
-    const normalizeShadow = (value: string): string => normalizeLength(value).replace(/\s*,\s*/g, ", ");
-    const isColor = (value: string): boolean => {
-      const normalized = value.trim().toLowerCase();
-      return Boolean(normalized && !["transparent", "rgba(0, 0, 0, 0)", "inherit", "initial", "unset", "revert", "currentcolor"].includes(normalized)
-        && CSS.supports("color", normalized));
-    };
-    const roles: PageDesign["roles"] = {
-      primary: null, secondary: null, text: null, text_muted: null, background: null,
-      surface: null, border: null, sale: null, link: null,
-    };
-    const roleVariables: Record<DesignColorRole, RegExp> = {
-      primary: /(?:^|[-_])(?:primary|brand-primary|brand|accent)(?:$|[-_])/i,
-      secondary: /(?:^|[-_])secondary(?:$|[-_])/i,
-      text: /(?:^|[-_])(?:text|foreground|contrast)(?:$|[-_])/i,
-      text_muted: /(?:^|[-_])(?:text-muted|muted|subtle)(?:$|[-_])/i,
-      background: /(?:^|[-_])(?:background|bg|base)(?:$|[-_])/i,
-      surface: /(?:^|[-_])(?:surface|card)(?:$|[-_])/i,
-      border: /(?:^|[-_])border(?:$|[-_])/i,
-      sale: /(?:^|[-_])(?:sale|discount|price-sale)(?:$|[-_])/i,
-      link: /(?:^|[-_])(?:link|anchor)(?:$|[-_])/i,
-    };
-    const colorRoleKeys: DesignColorRole[] = ["primary", "secondary", "text", "text_muted", "background", "surface", "border", "sale", "link"];
-    for (const role of colorRoleKeys) {
-      const pattern = roleVariables[role];
-      const match = Object.entries(variables).filter(([name, value]) => pattern.test(name)
-        && !(role === "text" && /(?:^|[-_])text[-_](?:muted|subtle)(?:$|[-_])/i.test(name))
-        && isColor(value))
-        .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)[0];
-      if (match) roles[role] = { value: match[1], source: match[0], confidence: 0.98 };
-    }
-    const elementColor = (selector: string, property: "color" | "backgroundColor", confidence: number) => {
-      for (const element of Array.from(document.querySelectorAll(selector))) {
-        const value = getComputedStyle(element)[property];
-        if (!isColor(value)) continue;
-        const tag = element.tagName.toLowerCase();
-        const id = element.id ? `#${element.id}` : "";
-        const className = typeof element.className === "string" && element.className.trim() ? `.${element.className.trim().split(/\s+/).slice(0, 2).join(".")}` : "";
-        return { value, source: `${tag}${id}${className}`, confidence };
-      }
-      return null;
-    };
-    if (!roles.text) roles.text = elementColor("body", "color", 0.92);
-    if (!roles.background) roles.background = elementColor("body, html", "backgroundColor", 0.92);
-    if (!roles.text_muted) roles.text_muted = elementColor("[class*=muted i], [class*=subtle i]", "color", 0.82);
-    if (!roles.surface) roles.surface = elementColor("article, [class*=surface i], [class*=card i], [data-surface]", "backgroundColor", 0.86);
-    if (!roles.border) {
-      const borderElement = elements.find((element) => {
-        const style = getComputedStyle(element);
-        return Number.parseFloat(style.borderTopWidth) > 0 && isColor(style.borderTopColor);
-      });
-      if (borderElement) {
-        const style = getComputedStyle(borderElement);
-        const tag = borderElement.tagName.toLowerCase();
-        const id = borderElement.id ? `#${borderElement.id}` : "";
-        const className = typeof borderElement.className === "string" && borderElement.className.trim() ? `.${borderElement.className.trim().split(/\s+/).slice(0, 2).join(".")}` : "";
-        roles.border = { value: style.borderTopColor, source: `${tag}${id}${className}`, confidence: 0.82 };
-      }
-    }
-    if (!roles.sale) roles.sale = elementColor("[class*=sale i], [class*=discount i], [data-role*=sale i]", "color", 0.86);
-    if (!roles.link) roles.link = elementColor("a", "color", 0.88);
-    if (!roles.primary) roles.primary = elementColor("button.primary, [class*=primary i], [data-variant=primary]", "backgroundColor", 0.88);
-    if (!roles.secondary) roles.secondary = elementColor("button.secondary, [class*=secondary i], [data-variant=secondary]", "backgroundColor", 0.84);
-
-    for (const element of elements) {
-      const style = getComputedStyle(element);
-      for (const value of [style.color, style.backgroundColor, style.borderTopColor]) if (isColor(value)) increment(colorCounts, value);
-      for (const value of [style.marginTop, style.marginRight, style.marginBottom, style.marginLeft, style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft]) {
-        const normalized = normalizeLength(value);
-        if (normalized && normalized !== "0px" && normalized !== "0") increment(spacingCounts, normalized);
-      }
-      if (style.borderRadius && style.borderRadius !== "0px") increment(radiusCounts, normalizeLength(style.borderRadius));
-      if (style.boxShadow && style.boxShadow !== "none") increment(shadowCounts, normalizeShadow(style.boxShadow));
-    }
-
-    const scale: PageDesign["scale"] = {};
-    const selectors: ["h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "body" | "small" | "caption", string][] = [
-      ["h1", "h1"], ["h2", "h2"], ["h3", "h3"], ["h4", "h4"], ["h5", "h5"], ["h6", "h6"],
-      ["body", "body"], ["small", "small"], ["caption", "caption, figcaption, [class*=caption i]"],
-    ];
-    for (const [key, selector] of selectors) {
-      const element = document.querySelector(selector);
-      if (!element) continue;
-      const style = getComputedStyle(element);
-      scale[key] = { size: style.fontSize, weight: Number.parseInt(style.fontWeight, 10) || 400, line_height: style.lineHeight, letter_spacing: style.letterSpacing };
-    }
-
-    const heading = document.querySelector("h1, h2, h3, h4, h5, h6");
-    const bodyFont = getComputedStyle(document.body).fontFamily || null;
-    const headingFont = heading ? getComputedStyle(heading).fontFamily || null : bodyFont;
-    const monoElement = document.querySelector("code, pre, kbd, samp, [class*=mono i]");
-    const monoFont = monoElement ? getComputedStyle(monoElement).fontFamily || null : null;
-    const hoverBackground = (element: Element): string | null => {
-      let matched: string | null = null;
-      const inspectRules = (rules: CSSRuleList) => {
-        for (const rule of Array.from(rules)) {
-          if ("selectorText" in rule && "style" in rule) {
-            const styleRule = rule as CSSStyleRule;
-            const baseSelectors = styleRule.selectorText.split(",").map((selector) => selector.trim()).filter((selector) => selector.includes(":hover"));
-            if (!baseSelectors.some((selector) => {
-              try { return element.matches(selector.replace(/:hover/g, "").trim()); }
-              catch { return false; }
-            })) continue;
-            const declared = styleRule.style.getPropertyValue("background-color") || styleRule.style.getPropertyValue("background");
-            if (declared) matched = declared;
-          } else if ("cssRules" in rule) {
-            try { inspectRules((rule as CSSGroupingRule).cssRules); }
-            catch { /* 跨域或无权读取的样式表保持未知 */ }
-          }
-        }
-      };
-      for (const sheet of Array.from(document.styleSheets)) {
-        try { inspectRules(sheet.cssRules); }
-        catch { /* 跨域样式表保持未知 */ }
-      }
-      if (!matched) return null;
-      const probe = document.createElement("span");
-      probe.style.color = matched;
-      document.documentElement.append(probe);
-      const computed = getComputedStyle(probe).color;
-      probe.remove();
-      return isColor(computed) ? computed : null;
-    };
-    const buttons: PageDesign["buttons"] = { primary: null, secondary: null, outline: null };
-    const buttonSelectors: Record<DesignButtonVariant, string> = {
-      primary: "button.primary, [role=button].primary, [data-variant=primary], button[type=submit], input[type=submit], .wp-element-button, .single_add_to_cart_button",
-      secondary: "button.secondary, [role=button].secondary, [data-variant=secondary]",
-      outline: "button.outline, [role=button].outline, [data-variant=outline], .wp-block-button.is-style-outline .wp-block-button__link",
-    };
-    const buttonVariantKeys: DesignButtonVariant[] = ["primary", "secondary", "outline"];
-    for (const variant of buttonVariantKeys) {
-      const selector = buttonSelectors[variant];
-      const button = document.querySelector(selector);
-      if (!button) continue;
-      const style = getComputedStyle(button);
-      const border = style.borderTopStyle === "none" || style.borderTopWidth === "0px" || !isColor(style.borderTopColor)
-        ? null
-        : `${style.borderTopWidth} ${style.borderTopStyle} ${style.borderTopColor}`;
-      buttons[variant] = {
-        background: isColor(style.backgroundColor) ? style.backgroundColor : null,
-        text_color: isColor(style.color) ? style.color : null,
-        border,
-        border_radius: style.borderRadius || null,
-        padding: style.padding || null,
-        font_size: style.fontSize || null,
-        font_weight: Number.parseInt(style.fontWeight, 10) || null,
-        hover_background: hoverBackground(button),
-      };
-    }
-    const firstButton = document.querySelector("button, [role=button], input[type=submit]");
-    const buttonStyle = firstButton ? getComputedStyle(firstButton) : null;
-    const logo = document.querySelector<HTMLImageElement>("header img[alt*=logo i], header img, [class*=logo i] img")?.src ?? null;
-    const favicon = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')?.href ?? null;
-    const components: Record<string, Record<string, string | number>> = {};
-    if (buttonStyle) components.button = { color: buttonStyle.color, background: buttonStyle.backgroundColor, radius: buttonStyle.borderRadius, padding: buttonStyle.padding };
-    const frequencies = (counts: Map<string, number>) => [...counts].map(([value, count]) => ({ value, count }));
-    return {
-      variables,
-      colors: [...colorCounts].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0)).slice(0, 20),
-      roles,
-      fonts: { heading: headingFont, body: bodyFont, mono: monoFont },
-      scale,
-      spacing: frequencies(spacingCounts),
-      radius: frequencies(radiusCounts),
-      shadow: frequencies(shadowCounts),
-      buttons,
-      components,
-      logo,
-      favicon,
-    };
-  });
+  return { homeUrl: baseUrl, categoryUrl, productUrl };
 }
 
 function makeTokens(samples: PageDesign[], targets: DesignTarget[], extractedAt: string): DesignTokens {
@@ -328,26 +127,75 @@ function makeTokens(samples: PageDesign[], targets: DesignTarget[], extractedAt:
   const scale: DesignTokens["typography"]["scale"] = {};
   const components: DesignTokens["components"] = {};
   const buttons: DesignButtons = { primary: null, secondary: null, outline: null };
+  const bestButtonPriority: Record<DesignButtonVariant, number> = { primary: -1, secondary: -1, outline: -1 };
+
   for (const sample of samples) {
-    Object.assign(variables, sample.variables);
+    for (const [varName, varValue] of Object.entries(sample.variables)) {
+      if (!THIRD_PARTY_CSS_VAR_RE.test(varName)) {
+        variables[varName] = varValue;
+      }
+    }
     for (const color of sample.colors) counts.set(color.value, (counts.get(color.value) ?? 0) + color.count);
-    Object.assign(scale, sample.scale);
+    for (const [key, value] of Object.entries(sample.scale)) {
+      if (value && !scale[key]) scale[key] = value;
+    }
     Object.assign(components, sample.components);
     for (const variant of BUTTON_VARIANTS) {
-      const candidate = sample.buttons[variant];
-      if (candidate && !buttons[variant]) buttons[variant] = candidate;
+      const candidate = sample.buttons?.[variant] ?? null;
+      if (!candidate) continue;
+      const priority = sample.buttonPriorities?.[variant] ?? 100;
+      if (!buttons[variant] || priority > bestButtonPriority[variant]) {
+        buttons[variant] = candidate;
+        bestButtonPriority[variant] = priority;
+      }
     }
+  }
+  if (scale.h1 && scale.body) {
+    const bodyPx = Number.parseFloat(scale.body.size);
+    if (Number.isFinite(bodyPx)) {
+      for (const sample of samples) {
+        const currentH1Px = Number.parseFloat(scale.h1.size);
+        if (!Number.isFinite(currentH1Px) || currentH1Px > bodyPx) break;
+        const candidateH1 = sample.scale.h1;
+        const candidatePx = candidateH1 ? Number.parseFloat(candidateH1.size) : Number.NaN;
+        if (candidateH1 && Number.isFinite(candidatePx) && candidatePx > currentH1Px) {
+          scale.h1 = candidateH1;
+        }
+      }
+    }
+  }
+  if (buttons.primary && components.button && samples.some((sample) => sample.buttonPriorities?.primary !== undefined)) {
+    components.button = {
+      ...(buttons.primary.text_color ? { color: buttons.primary.text_color } : {}),
+      ...(buttons.primary.background ? { background: buttons.primary.background } : {}),
+      ...(buttons.primary.border_radius ? { radius: buttons.primary.border_radius } : {}),
+      ...(buttons.primary.padding ? { padding: buttons.primary.padding } : {}),
+    };
   }
   const palette = [...counts].map(([value, count]) => ({ value, count }))
     .sort((a, b) => b.count - a.count || compareKeys(a.value, b.value)).slice(0, 12);
-  const colorRoles = Object.fromEntries(COLOR_ROLES.map((role) => [role,
-    chooseRole(samples, role) ?? wordpressRole(samples, role)])) as DesignColorRoles;
+  const resolvedPrimary = chooseRole(samples, "primary") ?? wordpressRole(samples, "primary");
+  const resolvedText = chooseRole(samples, "text") ?? wordpressRole(samples, "text");
+  const resolvedBackground = chooseRole(samples, "background") ?? wordpressRole(samples, "background");
+  const secondaryExcludedKeys = new Set(
+    [resolvedPrimary?.value, resolvedText?.value, resolvedBackground?.value]
+      .map((val) => normalizeColorRgbKey(val))
+      .filter((key): key is string => Boolean(key)),
+  );
+  const colorRoles = Object.fromEntries(COLOR_ROLES.map((role) => {
+    if (role === "primary") return [role, resolvedPrimary];
+    if (role === "text") return [role, resolvedText];
+    if (role === "background") return [role, resolvedBackground];
+    if (role === "secondary") return [role, chooseRole(samples, "secondary", secondaryExcludedKeys) ?? wordpressRole(samples, "secondary")];
+    return [role, chooseRole(samples, role) ?? wordpressRole(samples, role)];
+  })) as DesignColorRoles;
   const roleColor = (role: DesignColorRole) => colorRoles[role]?.value ?? null;
   const primary = roleColor("primary");
   const secondary = roleColor("secondary");
   const logo = samples.find((sample) => sample.logo)?.logo ?? null;
   const favicon = samples.find((sample) => sample.favicon)?.favicon ?? null;
-  const fontValue = (key: "heading" | "body" | "mono") => samples.map((sample) => sample.fonts[key]).find((value): value is string => Boolean(value));
+  const fontValue = (key: "heading" | "body" | "mono") =>
+    samples.map((sample) => cleanFontFamilyStack(sample.fonts?.[key])).find((value): value is string => Boolean(value));
   const fontFamilies: DesignTokens["typography"]["font_families"] = {};
   const headingFont = fontValue("heading");
   const bodyFont = fontValue("body");
@@ -467,7 +315,8 @@ function brandMarkdown(name: string, tokens: DesignTokens, config?: SiteConfig, 
 }
 
 export async function runDesign(options: DesignJobOptions): Promise<{ targets: number; screenshots: number; tokens: DesignTokens }> {
-  const targets = await designTargets(options.projectPath, options.config);
+  const initial = await designTargets(options.projectPath, options.config);
+  const baseUrl = initial.homeUrl;
   const paths = pathsFor(await resolveProjectLayoutOrLegacy(options.projectPath));
   if (!options.executablePath.trim()) throw siteError("BROWSER_UNAVAILABLE", "请由调用方提供 Chrome 或 Edge 的 executablePath。");
   const designDir = path.dirname(path.join(options.projectPath, paths.designTokens));
@@ -492,31 +341,128 @@ export async function runDesign(options: DesignJobOptions): Promise<{ targets: n
     }
 
     const samples: PageDesign[] = [];
+    const sampledTargets: DesignTarget[] = [];
+    const visitedComparable = new Set<string>();
+    const categoryCandidates: string[] = initial.categoryUrl ? [initial.categoryUrl] : [];
+    const productCandidates: string[] = initial.productUrl ? [initial.productUrl] : [];
     let screenshotCount = 0;
-    try {
-      for (const target of targets) {
-        const page = await browser.newPage();
+
+    const appendDiscovered = (queue: string[], discovered: string[] | undefined, deprioritizeGiftCards = false) => {
+      if (!Array.isArray(discovered)) return;
+      const existing = new Set(queue.map(normalizeComparableUrl));
+      for (const candidate of discovered) {
+        if (typeof candidate !== "string" || !isWithinSite(candidate, baseUrl)) continue;
+        const comparable = normalizeComparableUrl(candidate);
+        if (visitedComparable.has(comparable) || existing.has(comparable)) continue;
+        existing.add(comparable);
+        queue.push(candidate);
+      }
+      if (deprioritizeGiftCards && queue.length > 1) {
+        const pinnedFirst = initial.productUrl ? queue[0] : null;
+        const rest = pinnedFirst ? queue.slice(1) : queue.slice();
+        const isGift = (u: string) => /gift-?card/i.test(u);
+        rest.sort((left, right) => Number(isGift(left)) - Number(isGift(right)));
+        queue.splice(0, queue.length, ...(pinnedFirst ? [pinnedFirst, ...rest] : rest));
+      }
+    };
+
+    const sampleSingleCandidate = async (kind: DesignTarget["kind"], url: string): Promise<PageDesign> => {
+      const page = await browser.newPage();
+      try {
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        let response: unknown;
         try {
-          try {
-            await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 45_000 });
-          } catch (error) {
-            throw siteError("FEED_FETCH_FAILED", `无法打开${target.kind === "home" ? "首页" : target.kind === "category" ? "分类页" : "产品页"}。`, error instanceof Error ? error.message : String(error));
+          response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45_000 });
+        } catch (error) {
+          throw siteError(
+            "FEED_FETCH_FAILED",
+            `无法打开${kind === "home" ? "首页" : kind === "category" ? "分类页" : "产品页"}。`,
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+        const status = responseStatusCode(response);
+        if (status !== null && status >= 400) {
+          throw siteError(
+            "FEED_FETCH_FAILED",
+            `无法打开${kind === "home" ? "首页" : kind === "category" ? "分类页" : "产品页"}。`,
+            `HTTP ${status}`,
+          );
+        }
+        const inspected = await inspectPage(page);
+        if (kind !== "home" && inspected.isNotFoundPage) {
+          throw siteError(
+            "FEED_FETCH_FAILED",
+            `无法打开${kind === "category" ? "分类页" : "产品页"}。`,
+            "目标页面返回 404 错误内容",
+          );
+        }
+        await page.screenshot({ path: path.join(screenshotsDir, `${kind}-1440.png`), fullPage: true });
+        screenshotCount += 1;
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.screenshot({ path: path.join(screenshotsDir, `${kind}-390.png`), fullPage: true });
+        screenshotCount += 1;
+        return inspected;
+      } finally {
+        await page.close();
+      }
+    };
+
+    try {
+      // 1. 首页采样（失败保持抛出 FEED_FETCH_FAILED）
+      visitedComparable.add(normalizeComparableUrl(initial.homeUrl));
+      const homeSample = await sampleSingleCandidate("home", initial.homeUrl);
+      samples.push(homeSample);
+      sampledTargets.push({ kind: "home", url: initial.homeUrl });
+      appendDiscovered(categoryCandidates, homeSample.discoveredLinks?.categories);
+      appendDiscovered(productCandidates, homeSample.discoveredLinks?.products, true);
+
+      // 2. 分类页采样（支持动态发现与最多 1 个备选回退，局部失败不中断整次任务）
+      let categoryAttempts = 0;
+      for (const candidateUrl of categoryCandidates) {
+        const comparable = normalizeComparableUrl(candidateUrl);
+        if (visitedComparable.has(comparable)) continue;
+        visitedComparable.add(comparable);
+        categoryAttempts += 1;
+        try {
+          const categorySample = await sampleSingleCandidate("category", candidateUrl);
+          samples.push(categorySample);
+          sampledTargets.push({ kind: "category", url: candidateUrl });
+          appendDiscovered(productCandidates, categorySample.discoveredLinks?.products, true);
+          break;
+        } catch (error) {
+          if (typeof error === "object" && error !== null && "code" in error && error.code === "FEED_FETCH_FAILED") {
+            if (categoryAttempts >= 2) break;
+            continue;
           }
-          samples.push(await inspectPage(page));
-          for (const width of [1440, 390]) {
-            await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
-            await page.screenshot({ path: path.join(screenshotsDir, `${target.kind}-${width}.png`), fullPage: true });
-            screenshotCount += 1;
+          throw error;
+        }
+      }
+
+      // 3. 产品页采样（支持从首页/分类页动态发现与最多 1 个备选回退，局部失败不中断整次任务）
+      let productAttempts = 0;
+      for (const candidateUrl of productCandidates) {
+        const comparable = normalizeComparableUrl(candidateUrl);
+        if (visitedComparable.has(comparable)) continue;
+        visitedComparable.add(comparable);
+        productAttempts += 1;
+        try {
+          const productSample = await sampleSingleCandidate("product", candidateUrl);
+          samples.push(productSample);
+          sampledTargets.push({ kind: "product", url: candidateUrl });
+          break;
+        } catch (error) {
+          if (typeof error === "object" && error !== null && "code" in error && error.code === "FEED_FETCH_FAILED") {
+            if (productAttempts >= 2) break;
+            continue;
           }
-        } finally {
-          await page.close();
+          throw error;
         }
       }
     } finally {
       await browser.close();
     }
 
-    const tokens = makeTokens(samples, targets, options.extractedAt ?? new Date().toISOString());
+    const tokens = makeTokens(samples, sampledTargets, options.extractedAt ?? new Date().toISOString());
     const brandName = typeof options.config.brand?.name === "string" && options.config.brand.name ? options.config.brand.name : options.config.domain;
     await backupJobOutputs(options.projectPath, "design", [paths.designTokens, paths.designBrand]);
     await atomicWrite(path.join(stagedDir, path.basename(paths.designTokens)), `${JSON.stringify(tokens, null, 2)}\n`);
@@ -535,7 +481,7 @@ export async function runDesign(options: DesignJobOptions): Promise<{ targets: n
       if (previous) await rename(previousDir, designDir);
       throw error;
     }
-    return { targets: targets.length, screenshots: screenshotCount, tokens };
+    return { targets: sampledTargets.length, screenshots: screenshotCount, tokens };
   } finally {
     // Retain recovery materials if restoring the previous directory itself failed.
     if (!await stat(previousDir).then(() => true, () => false)
