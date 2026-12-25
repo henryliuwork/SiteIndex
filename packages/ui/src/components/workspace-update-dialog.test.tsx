@@ -66,8 +66,8 @@ describe("WorkspaceUpdateDialog", () => {
     const mockApi = createMockApi();
     const getTargets = mockApi.skills.targets.bind(mockApi.skills);
     vi.spyOn(mockApi.skills, "targets").mockImplementation(async (name) => {
-      if (name === "project-readme") {
-        return [{ target_id: "project:demo", name: "other project", dir: "C:/synthetic/other/.siteindex-skills/project-readme", status: "latest" }];
+      if (name === "seo-audit") {
+        return [{ target_id: "project:demo", name: "other project", dir: "C:/synthetic/other/.siteindex-skills/seo-audit", status: "latest" }];
       }
       const targets = await getTargets(name);
       return targets.map((target) => name === "stock-report" && target.target_id === "project:demo2"
@@ -78,14 +78,14 @@ describe("WorkspaceUpdateDialog", () => {
     const dialog = await screen.findByRole("dialog", { name: "更新项目工作区" });
     const blogWriter = await within(dialog).findByText("blog-writer");
     const blogWriterRow = blogWriter.closest("li");
-    expect(blogWriterRow?.textContent).toContain("内置版本 1.1.0");
+    expect(blogWriterRow?.textContent).toContain("内置版本 1.5.0");
     expect(blogWriterRow?.textContent).toContain("最新");
     expect(blogWriterRow?.textContent).not.toContain("旧版");
     const stockReport = within(dialog).getByText("stock-report").closest("li");
     expect(stockReport?.textContent).toContain("本地版本较新（不覆盖）");
-    const projectReadme = within(dialog).getByText("project-readme").closest("li");
-    expect(projectReadme?.textContent).toContain("未返回本项目状态");
-    expect(projectReadme?.textContent).not.toContain("未安装");
+    const seoAudit = within(dialog).getByText("seo-audit").closest("li");
+    expect(seoAudit?.textContent).toContain("未返回本项目状态");
+    expect(seoAudit?.textContent).not.toContain("未安装");
     expect(await within(dialog).findByText("可补充的缺失内容 · 2")).toBeTruthy();
   });
 

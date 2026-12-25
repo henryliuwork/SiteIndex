@@ -32,32 +32,37 @@ describe("SkillsPage skill catalog", () => {
       expect(targets.mock.calls.length).toBeGreaterThan(before[2]!);
     });
   });
-  it("lists the manual image Skill and keeps media writes out of sku-media-enrich", async () => {
+  it("lists seo-audit and the unified sku-media-enrich v2.0.0 Skill", async () => {
     const mockApi = createMockApi();
     setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={queryClient}><ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
 
-    const imageRadio = await screen.findByRole("radio", { name: /siteindex-edm-manual-image/ });
-    expect(imageRadio.closest(".si-skill-choice")?.textContent).toContain("1.0.0");
-    fireEvent.click(imageRadio);
-    expect(await screen.findByText(/通过 siteindex edm set-image 写入/)).toBeTruthy();
-    expect(await mockApi.skills.get("siteindex-edm-manual-image")).toMatchObject({
-      info: { version: "1.0.0", writes: ["index/ledgers/sku_media.csv", "index/views/products.jsonl"] },
+    const seoRadio = await screen.findByRole("radio", { name: /seo-audit/ });
+    expect(seoRadio.closest(".si-skill-choice")?.textContent).toContain("1.0.0");
+    fireEvent.click(seoRadio);
+    expect(await screen.findByText(/诊断全站技术问题及分类\/商品落地页 SEO/)).toBeTruthy();
+    expect(await mockApi.skills.get("seo-audit")).toMatchObject({
+      info: { version: "1.0.0", writes: ["index/content/keywords.jsonl"] },
     });
 
     const tagRadio = screen.getByRole("radio", { name: /sku-media-enrich/ });
-    expect(tagRadio.closest(".si-skill-choice")?.textContent).toContain("1.2.0");
+    expect(tagRadio.closest(".si-skill-choice")?.textContent).toContain("2.0.0");
     fireEvent.click(tagRadio);
-    expect(await screen.findByText(/本 Skill 不直接写入 sku_media.csv/)).toBeTruthy();
-    expect((await mockApi.skills.get("sku-media-enrich")).info.writes).toEqual(["index/ledgers/sku_tags.csv"]);
+    expect(await screen.findByText(/通过 siteindex edm set-image 写入手动首图/)).toBeTruthy();
+    expect(screen.getByText(/--only-child/)).toBeTruthy();
+    expect(screen.getByText(/siteindex views/)).toBeTruthy();
+    expect((await mockApi.skills.get("sku-media-enrich")).info.writes).toEqual([
+      "index/ledgers/sku_tags.csv",
+      "index/ledgers/sku_media.csv",
+    ]);
   });
 
   it("keeps the 11-item Skill list independently scrollable and identifies MC Send in full", async () => {
     const mockApi = createMockApi();
     const currentSkills = await mockApi.skills.list();
-    const detail = await mockApi.skills.get("siteindex-edm-manual-image");
-    const targets = await mockApi.skills.targets("siteindex-edm-manual-image");
+    const detail = await mockApi.skills.get("sku-media-enrich");
+    const targets = await mockApi.skills.targets("sku-media-enrich");
     const extraNames = ["example-skill-09", "example-skill-10", "siteindex-edm-mc-send"];
     const fixture = [...currentSkills, ...extraNames.map((name) => ({
       name,
