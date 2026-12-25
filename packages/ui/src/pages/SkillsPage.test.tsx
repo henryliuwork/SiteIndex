@@ -152,4 +152,24 @@ describe("SkillsPage skill catalog", () => {
       local_newer: true,
     });
   });
+
+  it("orders the right column as install targets first, scrollable skill body second, and data read/write info last", async () => {
+    const mockApi = createMockApi();
+    setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={queryClient}><ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
+
+    fireEvent.click(await screen.findByRole("radio", { name: /stock-report/ }));
+    const targetsCard = await screen.findByLabelText("Skill 安装位置");
+    const detailCard = await screen.findByLabelText("stock-report 详情");
+    const skillBody = within(detailCard).getByLabelText("技能说明正文");
+    const ioGrid = within(detailCard).getByLabelText("数据读写范围");
+
+    expect(Boolean(targetsCard.compareDocumentPosition(detailCard) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(targetsCard.compareDocumentPosition(skillBody) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(skillBody.compareDocumentPosition(ioGrid) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(within(targetsCard).getByRole("button", { name: "复制安装说明" })).toBeTruthy();
+    expect(within(targetsCard).getAllByRole("button", { name: "管理平台目录" })).toHaveLength(1);
+    expect(within(detailCard).getByRole("button", { name: "复制全文" })).toBeTruthy();
+  });
 });

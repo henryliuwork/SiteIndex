@@ -1076,6 +1076,7 @@ async function main(): Promise<void> {
           if (route.path === "/skills") {
             await page.locator(".si-skill-choice").filter({ hasText: "stock-report" }).click();
             await page.locator(".si-skill-target > .si-button").first().waitFor({ state: "visible", timeout: 10_000 });
+            await page.locator(".si-skill-detail .si-skill-body").waitFor({ state: "visible", timeout: 10_000 });
           }
           // Section-page gates measure the first screen, before legacy table-visibility scrolling.
           const firstScreenSectionPage = SECTION_PAGE_NAMES.some((name) => name === route.name)
@@ -1119,12 +1120,51 @@ async function main(): Promise<void> {
             }
           }
           if (route.path === "/skills") {
-            const nestedScroll = await page.locator(".si-skill-body").evaluate((element) => {
-              const overflow = getComputedStyle(element).overflowY;
-              return (overflow === "auto" || overflow === "scroll") && element.scrollHeight > element.clientHeight + 1;
+            const skillsLayout = await page.evaluate(() => {
+              const targets = document.querySelector<HTMLElement>(".si-skills-targets");
+              const detail = document.querySelector<HTMLElement>(".si-skill-detail");
+              const body = document.querySelector<HTMLElement>(".si-skill-body");
+              const ioGrid = document.querySelector<HTMLElement>(".si-skill-io-grid");
+              const choiceList = document.querySelector<HTMLElement>(".si-skill-choice-list");
+              const listCard = document.querySelector<HTMLElement>(".si-skills-list");
+              const bodyStyle = body ? getComputedStyle(body) : null;
+              const choiceStyle = choiceList ? getComputedStyle(choiceList) : null;
+              const listStyle = listCard ? getComputedStyle(listCard) : null;
+              return {
+                targetsTop: targets ? targets.getBoundingClientRect().top : null,
+                detailTop: detail ? detail.getBoundingClientRect().top : null,
+                bodyTop: body ? body.getBoundingClientRect().top : null,
+                ioTop: ioGrid ? ioGrid.getBoundingClientRect().top : null,
+                bodyOverflowY: bodyStyle?.overflowY ?? null,
+                bodyClientHeight: body?.clientHeight ?? null,
+                choiceOverflowY: choiceStyle?.overflowY ?? null,
+                listPosition: listStyle?.position ?? null,
+              };
             });
-            if (nestedScroll || frame.contentScroll || frame.documentScroll) {
-              failures.push({ rule: "skills-single-scroll", message: "Skill 页只能由 PageFrame 内容区纵向滚动。" });
+            if (frame.contentScroll || frame.documentScroll) {
+              failures.push({ rule: "skills-outer-scroll", message: "Skill 页外层壳体（content/document）不得出现纵向滚动。" });
+            }
+            if (
+              skillsLayout.targetsTop === null
+              || skillsLayout.detailTop === null
+              || skillsLayout.bodyTop === null
+              || skillsLayout.ioTop === null
+              || !(skillsLayout.targetsTop < skillsLayout.detailTop && skillsLayout.bodyTop < skillsLayout.ioTop)
+            ) {
+              failures.push({ rule: "skills-section-order", message: "Skill 页右侧顺序必须为：安装位置 → 技能说明 → 数据读写范围。" });
+            }
+            if (
+              (skillsLayout.bodyOverflowY !== "auto" && skillsLayout.bodyOverflowY !== "scroll")
+              || skillsLayout.bodyClientHeight === null
+              || skillsLayout.bodyClientHeight > 400
+            ) {
+              failures.push({ rule: "skills-body-scroll", message: `Skill 说明区须限制最大高度并支持内部纵向滚动，实际 overflowY=${skillsLayout.bodyOverflowY ?? "missing"}，clientHeight=${skillsLayout.bodyClientHeight ?? "missing"}。` });
+            }
+            if (
+              (skillsLayout.choiceOverflowY !== "auto" && skillsLayout.choiceOverflowY !== "scroll")
+              || (viewport.width > 820 && skillsLayout.listPosition !== "sticky")
+            ) {
+              failures.push({ rule: "skills-list-sticky-scroll", message: `Skill 左侧列表须吸顶且支持独立纵向滚动，实际 position=${skillsLayout.listPosition ?? "missing"}，overflowY=${skillsLayout.choiceOverflowY ?? "missing"}。` });
             }
           }
           timeWarnings = inspection.timeWarnings;
