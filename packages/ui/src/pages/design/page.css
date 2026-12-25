@@ -26,8 +26,16 @@
 
 .si-design-card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: var(--gap-inline);
+}
+
+.si-design-card-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--gap-inline);
 }
 
@@ -145,6 +153,70 @@
 .si-design-role-meta code {
   color: var(--color-muted);
   font-size: var(--fs-caption);
+}
+
+.si-design-palette-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.si-design-palette-item {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.si-design-palette-swatch {
+  position: relative;
+  display: grid;
+  width: 100%;
+  height: 48px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-line-soft);
+  background: var(--color-subtle);
+}
+
+.si-design-palette-swatch.is-copyable {
+  cursor: pointer;
+}
+
+.si-design-palette-body {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-inline);
+  padding: var(--space-2) var(--space-3);
+}
+
+.si-design-palette-meta {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.si-design-palette-hex {
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-sub-title);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-body);
+}
+
+.si-design-palette-count {
+  color: var(--color-muted);
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-caption);
 }
 
 .si-design-copy-color {
@@ -281,13 +353,6 @@
   gap: var(--space-2);
 }
 
-.si-design-variable-list > div {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-  gap: var(--space-2);
-}
-
 .si-design-button-properties dt,
 .si-design-button-properties dd,
 .si-design-variable-list dt,
@@ -311,7 +376,7 @@
 .si-design-variable-row {
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) auto;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-3);
@@ -324,39 +389,121 @@
   gap: var(--space-3);
 }
 
-.si-design-css-variables summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  color: var(--color-ink);
-  font-size: var(--fs-sub-title);
-  font-weight: var(--fw-sub-title);
-  line-height: var(--lh-sub-title);
-  cursor: pointer;
-}
-
 .si-design-variable-list {
   grid-template-columns: minmax(0, 1fr);
-  max-height: 280px;
-  overflow: auto;
+  gap: var(--space-2);
 }
 
-.si-design-variable-list > div {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  padding-block: var(--space-1);
-  border-top: 1px solid var(--color-line-soft);
+.si-design-asset-section {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+}
+
+.si-design-subheading {
+  margin: 0;
+  color: var(--color-ink-2);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-sub-title);
+  line-height: var(--lh-body);
+}
+
+.si-design-snippet-list {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+}
+
+.si-design-snippet-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-group);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-line-soft);
+  border-radius: var(--radius-control);
+  background: var(--color-subtle);
+}
+
+.si-design-snippet-main {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: var(--space-1);
+}
+
+.si-design-snippet-label {
+  color: var(--color-muted);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.si-design-snippet-code,
+.si-design-snippet-empty {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-ink-2);
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-caption);
+}
+
+.si-design-snippet-empty {
+  color: var(--color-muted);
 }
 
 .si-design-screenshot-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 
-.si-design-screenshot-grid .si-button {
+.si-design-screenshot-item {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-group);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
+.si-design-screenshot-item:hover {
+  border-color: var(--color-line-strong);
+  background: var(--color-subtle);
+}
+
+.si-design-screenshot-info {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: var(--space-1);
+}
+
+.si-design-screenshot-title {
   min-width: 0;
   overflow: hidden;
+  color: var(--color-ink);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-sub-title);
+  line-height: var(--lh-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.si-design-screenshot-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -368,17 +515,20 @@
 }
 
 @media (max-width: 760px) {
-  .si-design-role-grid {
+  .si-design-role-grid,
+  .si-design-palette-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .si-design-button-properties {
+  .si-design-button-properties,
+  .si-design-screenshot-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 520px) {
-  .si-design-role-grid {
+  .si-design-role-grid,
+  .si-design-palette-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 

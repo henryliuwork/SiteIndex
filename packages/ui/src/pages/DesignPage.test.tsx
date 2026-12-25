@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { DesignTokens, SiteIndexApi } from "@siteindex/shared";
 import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { DesignPage } from "./DesignPage";
+import { parseDesignColor } from "./design/color-format";
 import { ToastProvider } from "../components";
 
 const tokensFixture: DesignTokens = {
@@ -69,12 +70,13 @@ function createDesignApi(
     tokens: "index/design/tokens.json",
     brand: "index/design/brand.md",
   },
+  screenshots: { name: string; path: string }[] = [],
 ) {
   const copyText = vi.fn(async () => undefined);
   const openPath = vi.fn(async (_path: string) => undefined);
   const api = {
     projects: { get: vi.fn(async () => ({ summary: { id: "demo", name: "演示项目", domain: "demo.example.test", platform: "other", path: "C:/demo" } })) },
-    design: { get: vi.fn(async () => ({ tokens, screenshots: [], ...(artifactPaths ? { artifact_paths: artifactPaths } : {}) })) },
+    design: { get: vi.fn(async () => ({ tokens, screenshots, ...(artifactPaths ? { artifact_paths: artifactPaths } : {}) })) },
     jobs: { onProgress: vi.fn(() => () => undefined), onFinished: vi.fn(() => () => undefined), run: vi.fn(async () => ({ runId: "run-1" })) },
     shell: { copyText, openPath },
   } as unknown as SiteIndexApi;
@@ -292,5 +294,120 @@ describe("DesignPage Token v2", () => {
     fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "打开 tokens.json" }));
     expect(await screen.findByText("无法访问该文件")).toBeTruthy();
+  });
+
+  it("解析全格式 CSS 颜色并在 rgba/rgb 角色中转换为大写 HEX 与复制", async () => {
+    expect(parseDesignColor("#abc")).toEqual({ hex: "#AABBCC", rgb: "rgb(170, 187, 204)" });
+    expect(parseDesignColor("#abcd")).toEqual({ hex: "#AABBCC", rgb: "rgb(170, 187, 204)" });
+    expect(parseDesignColor("#abc0")).toBeNull();
+    expect(parseDesignColor("#2f5d3a80")).toEqual({ hex: "#2F5D3A", rgb: "rgb(47, 93, 58)" });
+    expect(parseDesignColor("#2f5d3a00")).toBeNull();
+    expect(parseDesignColor("rgb(47, 93, 58)")).toEqual({ hex: "#2F5D3A", rgb: "rgb(47, 93, 58)" });
+    expect(parseDesignColor("rgba(178, 106, 53, 0.85)")).toEqual({ hex: "#B26A35", rgb: "rgb(178, 106, 53)" });
+    expect(parseDesignColor("rgb(43 100 128 / 80%)")).toEqual({ hex: "#2B6480", rgb: "rgb(43, 100, 128)" });
+    expect(parseDesignColor("rgba(0, 0, 0, 0)")).toBeNull();
+    expect(parseDesignColor("rgb(0 0 0 / 0%)")).toBeNull();
+    expect(parseDesignColor("transparent")).toBeNull();
+    expect(parseDesignColor("var(--brand)")).toBeNull();
+    expect(parseDesignColor("rgb(260, 0, 0)")).toBeNull();
+
+    const tokens = structuredClone(tokensFixture);
+    tokens.color.roles!.primary!.value = "rgba(47, 93, 58, 0.9)";
+    tokens.color.roles!.secondary = { value: "rgb(178 106 53 / 75%)", source: "button.secondary", confidence: 0.84 };
+    tokens.color.roles!.surface = { value: "rgba(0, 0, 0, 0)", source: "div", confidence: 0.5 };
+    const { api, copyText } = createDesignApi(tokens);
+    await renderDesignPage(api);
+
+    const primary = (await screen.findByText("主色")).closest(".si-design-role");
+    const secondary = screen.getByText("辅助色").closest(".si-design-role");
+    const surface = screen.getByText("内容表面").closest(".si-design-role");
+    expect(primary?.textContent).toContain("HEX #2F5D3A");
+    expect(primary?.textContent).toContain("RGB rgb(47, 93, 58)");
+    expect(secondary?.textContent).toContain("HEX #B26A35");
+    expect(surface?.textContent).toContain("原值：rgba(0, 0, 0, 0)");
+    expect(surface?.querySelectorAll("button")).toHaveLength(0);
+
+    fireEvent.click(within(primary as HTMLElement).getByRole("button", { name: /复制 HEX/ }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("#2F5D3A"));
+  });
+
+  it("展示高频调色板并支持超过 24 项 CSS 变量折叠与展开", async () => {
+    const tokens = structuredClone(tokensFixture);
+    tokens.color.palette = [
+      { value: "rgb(47, 93, 58)", count: 24 },
+      { value: "rgba(178, 106, 53, 0.95)", count: 15 },
+      { value: "rgba(0, 0, 0, 0)", count: 50 },
+    ];
+    tokens.css_variables = Object.fromEntries(
+      Array.from({ length: 30 }, (_, index) => [`--var-${String(index + 1).padStart(2, "0")}`, `#${String(index + 10).padStart(6, "0")}`]),
+    );
+    const { api, copyText } = createDesignApi(tokens);
+    await renderDesignPage(api);
+
+    expect(await screen.findByRole("heading", { name: "高频调色板" })).toBeTruthy();
+    expect(screen.getByText("2 色")).toBeTruthy();
+    expect(screen.getByText("24 次")).toBeTruthy();
+    expect(screen.getByText("15 次")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "复制调色板色值 #B26A35" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("#B26A35"));
+
+    expect(screen.getByText("30 项")).toBeTruthy();
+    expect(document.querySelectorAll(".si-design-variable-row")).toHaveLength(24);
+    expect(screen.queryByText("--var-30")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "展开全部 30 项" }));
+    expect(document.querySelectorAll(".si-design-variable-row")).toHaveLength(30);
+    expect(screen.getByText("--var-30")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "收起" }));
+    expect(document.querySelectorAll(".si-design-variable-row")).toHaveLength(24);
+  });
+
+  it("展示邮件安全样式速查、采样页面与品牌资产以及标准截图中文标签", async () => {
+    const tokens = structuredClone(tokensFixture);
+    tokens.source_pages = [
+      "https://shop.example.test/",
+      "https://shop.example.test/collections/featured",
+      "https://shop.example.test/products/demo-item",
+    ];
+    tokens.assets = {
+      logo: "https://shop.example.test/logo.svg",
+      favicon: null,
+    };
+    tokens.email_safe = {
+      font_stack: "Inter, Arial, sans-serif",
+      button_color: "rgb(47, 93, 58)",
+    };
+    const screenshots = [
+      { name: "home-1440.png", path: "C:/demo/index/design/screenshots/home-1440.png" },
+      { name: "product-390.png", path: "C:/demo/index/design/screenshots/product-390.png" },
+      { name: "custom-banner.png", path: "C:/demo/index/design/screenshots/custom-banner.png" },
+    ];
+    const { api, copyText, openPath } = createDesignApi(tokens, undefined, screenshots);
+    await renderDesignPage(api);
+
+    fireEvent.click(await screen.findByRole("button", { name: "字体与按钮" }));
+    expect(screen.getByRole("heading", { name: "邮件安全样式速查" })).toBeTruthy();
+    expect(screen.getByText("Inter, Arial, sans-serif")).toBeTruthy();
+    const expectedInlineCss = "background-color: #2F5D3A; color: #FFFFFF; border-radius: 4px; padding: 12px 24px; text-decoration: none; display: inline-block; font-weight: 600;";
+    expect(screen.getByText(expectedInlineCss)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /复制内联样式/ }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(expectedInlineCss));
+
+    fireEvent.click(screen.getByRole("button", { name: "页面截图" }));
+    expect(screen.getByRole("heading", { name: "采样页面与品牌资产" })).toBeTruthy();
+    expect(screen.getByText("https://shop.example.test/logo.svg")).toBeTruthy();
+    expect(screen.getByText("Favicon").parentElement?.textContent).toContain("未识别");
+    fireEvent.click(screen.getByRole("button", { name: "复制采样页面 https://shop.example.test/products/demo-item" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("https://shop.example.test/products/demo-item"));
+
+    expect(screen.getByText("首页 · 桌面端 1440px")).toBeTruthy();
+    expect(screen.getByText("home-1440.png")).toBeTruthy();
+    expect(screen.getByText("产品页 · 移动端 390px")).toBeTruthy();
+    expect(screen.getByText("product-390.png")).toBeTruthy();
+    expect(screen.getByText("custom-banner.png")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "打开截图 首页 · 桌面端 1440px" }));
+    await waitFor(() => expect(openPath).toHaveBeenCalledWith("C:/demo/index/design/screenshots/home-1440.png"));
   });
 });

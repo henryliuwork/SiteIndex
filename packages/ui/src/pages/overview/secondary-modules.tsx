@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { BlogPost, ContentSummary, DesignTokens, PageResult, RunLog } from "@siteindex/shared";
 import { ApiErrorNotice, formatDateTime } from "../../components";
+import { parseDesignColor } from "../design/color-format";
 import { Metric, Module, type ModuleQuery } from "./core-modules";
 
 function calendarDay(date: Date): string {
@@ -59,7 +60,7 @@ export function DesignModule({ id, query, onCopy }: {
       : query.isError ? <ApiErrorNotice label="网站配色加载失败。" error={query.error} onRetry={() => void query.refetch()} />
         : !colors || roles.every(({ value }) => !value) ? <p className="si-overview-module-empty">尚无设计规范，请提取站点设计规范。</p>
           : <div className="si-overview-colors">{roles.map(({ label, value }) => {
-            const hex = value && /^#[\da-f]{3}(?:[\da-f]{3})?$/i.test(value) ? value.toUpperCase() : null;
+            const hex = parseDesignColor(value)?.hex ?? null;
             return <div className="si-overview-color" key={label}><span>{label}</span>
               {hex ? <button type="button" onClick={() => onCopy(hex)} aria-label={`复制${label} ${hex}`}>
                 <span className="si-overview-swatch" style={{ backgroundColor: hex }} aria-hidden="true" /><code>{hex}</code>

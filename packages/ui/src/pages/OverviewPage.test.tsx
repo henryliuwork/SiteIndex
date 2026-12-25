@@ -212,6 +212,33 @@ describe("OverviewPage 布局和操作", () => {
     expect(mockApi.jobs.history).toHaveBeenCalledWith("demo", 500);
   });
 
+  it("网站主色将 Core 提取的 rgb/rgba 色值转换为大写 HEX 并支持一键复制", async () => {
+    const mockApi = createMockApi();
+    const designData = await mockApi.design.get("demo");
+    mockApi.design.get = vi.fn(async () => ({
+      ...designData,
+      tokens: designData.tokens ? {
+        ...designData.tokens,
+        color: {
+          ...designData.tokens.color,
+          primary: "rgb(47, 93, 58)",
+          secondary: "rgba(178, 106, 53, 0.9)",
+          text: "rgb(34 34 34 / 100%)",
+        },
+      } : null,
+    }));
+    mockApi.shell.copyText = vi.fn(async () => undefined);
+    await renderOverview(mockApi);
+
+    const module = await screen.findByRole("region", { name: "网站主色" });
+    const copyPrimary = await within(module).findByRole("button", { name: "复制主色 #2F5D3A" });
+    expect(within(module).getByRole("button", { name: "复制辅助色 #B26A35" })).toBeTruthy();
+    expect(within(module).getByRole("button", { name: "复制正文色 #222222" })).toBeTruthy();
+
+    fireEvent.click(copyPrimary);
+    await waitFor(() => expect(mockApi.shell.copyText).toHaveBeenCalledWith("#2F5D3A"));
+  });
+
   it("最近五条任务可展开查看，首屏只显示最新任务时间", async () => {
     const mockApi = createMockApi();
     mockApi.jobs.history = vi.fn(async () => Array.from({ length: 5 }, (_, index) => ({
