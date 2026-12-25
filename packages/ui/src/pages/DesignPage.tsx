@@ -6,6 +6,7 @@ import { PATHS, pathsFor, type DesignButtonVariant, type DesignColorRole, type D
 import { api, apiErrorMessage } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Chip, EmptyState, Notice, PageFrame, ProjectHeader, ProjectTabPanel, Segmented, formatDateTime, useToast } from "../components";
+import { parseDesignColor } from "./design/color-format";
 
 const colorRoles: { key: DesignColorRole; label: string }[] = [
   { key: "primary", label: "主色" }, { key: "secondary", label: "辅助色" },
@@ -32,6 +33,21 @@ const buttonVariants: { key: DesignButtonVariant; label: string; sample: string 
   { key: "outline", label: "描边按钮", sample: "查看详情" },
 ];
 
+const COLLAPSED_VARIABLE_LIMIT = 24;
+
+const SCREENSHOT_LABELS: Record<string, string> = {
+  "home-1440.png": "首页 · 桌面端 1440px",
+  "home-390.png": "首页 · 移动端 390px",
+  "category-1440.png": "分类页 · 桌面端 1440px",
+  "category-390.png": "分类页 · 移动端 390px",
+  "product-1440.png": "产品页 · 桌面端 1440px",
+  "product-390.png": "产品页 · 移动端 390px",
+};
+
+function describeScreenshotName(name: string): string {
+  return SCREENSHOT_LABELS[name.trim().toLowerCase()] ?? name;
+}
+
 type DesignArtifact = "tokens" | "brand";
 type DesignTab = "colors-vars" | "type-buttons" | "screenshots";
 
@@ -53,19 +69,6 @@ function projectArtifactPath(projectRoot: string, relativePath: string): string 
 const displayValue = (value: string | number | null | undefined): string =>
   value === null || value === undefined || value === "" ? "未识别" : String(value);
 
-function colorFormats(value: string): { hex: string; rgb: string } | null {
-  const hexMatch = /^#([\da-f]{3}|[\da-f]{6})$/i.exec(value.trim());
-  const rgbMatch = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i.exec(value.trim());
-  const rawHex = hexMatch?.[1];
-  if (!rawHex && !rgbMatch) return null;
-  const expandedHex = rawHex?.length === 3 ? [...rawHex].map((digit) => digit + digit).join("") : rawHex;
-  const channels = expandedHex
-    ? [0, 2, 4].map((offset) => parseInt(expandedHex.slice(offset, offset + 2), 16))
-    : rgbMatch!.slice(1).map(Number);
-  if (channels.some((channel) => channel > 255)) return null;
-  return { hex: `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("").toUpperCase()}`, rgb: `rgb(${channels.join(", ")})` };
-}
-
 function ColorRolesCard({ tokens, onCopy, copied }: { tokens: DesignTokens | null; onCopy: (value: string) => void; copied: string }) {
   const roles = tokens?.color.roles;
   return (
@@ -74,7 +77,7 @@ function ColorRolesCard({ tokens, onCopy, copied }: { tokens: DesignTokens | nul
       {roles ? <div className="si-design-role-grid">
         {colorRoles.map(({ key, label }) => {
           const role = roles[key];
-          const formats = role ? colorFormats(role.value) : null;
+          const formats = role ? parseDesignColor(role.value) : null;
           return <article className="si-design-role" key={key}>
             <div
               className={`si-design-role-swatch${formats ? " is-copyable" : ""}`}
@@ -114,6 +117,54 @@ function ColorRolesCard({ tokens, onCopy, copied }: { tokens: DesignTokens | nul
   );
 }
 
+function PaletteCard({ tokens, onCopy, copied }: { tokens: DesignTokens | null; onCopy: (value: string) => void; copied: string }) {
+  const palette = tokens?.color.palette;
+  if (!palette || palette.length === 0) return null;
+  const validPalette = palette.flatMap((item) => {
+    const formats = parseDesignColor(item.value);
+    return formats ? [{ hex: formats.hex, count: item.count }] : [];
+  });
+  if (validPalette.length === 0) return null;
+  return (
+    <section className="si-design-card si-design-palette">
+      <div className="si-design-card-header">
+        <h2>高频调色板</h2>
+        <Chip tone="neutral">{validPalette.length} 色</Chip>
+      </div>
+      <div className="si-design-palette-grid">
+        {validPalette.map((item, index) => (
+          <article className="si-design-palette-item" key={`${item.hex}-${index}`}>
+            <div
+              className="si-design-palette-swatch is-copyable"
+              style={{ backgroundColor: item.hex }}
+              onClick={() => onCopy(item.hex)}
+              title={`点击复制 ${item.hex}`}
+              aria-hidden="true"
+            >
+              {copied === item.hex && <span className="si-design-swatch-copied">已复制</span>}
+            </div>
+            <div className="si-design-palette-body">
+              <div className="si-design-palette-meta">
+                <strong className="si-design-palette-hex">{item.hex}</strong>
+                <span className="si-design-palette-count">{item.count} 次</span>
+              </div>
+              <Button
+                variant="ghost"
+                size="small"
+                className="si-design-copy-color"
+                onClick={() => onCopy(item.hex)}
+                aria-label={`复制调色板色值 ${item.hex}`}
+              >
+                {copied === item.hex ? "已复制" : "复制"}<Copy size={12} aria-hidden="true" />
+              </Button>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function TypographyCard({ tokens }: { tokens: DesignTokens | null }) {
   const scale = tokens?.typography.scale ?? {};
   const fonts = tokens?.typography.font_families;
@@ -137,7 +188,7 @@ function TypographyCard({ tokens }: { tokens: DesignTokens | null }) {
           return <article className="si-design-type-row" key={key}>
             <span className="si-design-type-name">{label}</span>
             {style ? <>
-              <span className="si-design-type-sample" style={{
+              <span className="si-design-type-sample" title={sample} style={{
                 fontFamily: fontFamily || undefined,
                 fontSize: style.size,
                 fontWeight: style.weight,
@@ -199,16 +250,73 @@ function ButtonsCard({ tokens }: { tokens: DesignTokens | null }) {
   );
 }
 
+function EmailSafeCard({ tokens, onCopy, copied }: { tokens: DesignTokens | null; onCopy: (value: string) => void; copied: string }) {
+  if (!tokens) return null;
+  const hasUsableEmailStyle = Boolean(
+    tokens.email_safe?.font_stack
+    || tokens.typography.font_families.body
+    || tokens.email_safe?.button_color
+    || tokens.buttons?.primary?.background
+    || tokens.color.primary,
+  );
+  if (!hasUsableEmailStyle) return null;
+
+  const fontStack = tokens.email_safe?.font_stack ?? tokens.typography.font_families.body ?? "Arial, Helvetica, sans-serif";
+  const rawBtnBg = tokens.email_safe?.button_color ?? tokens.buttons?.primary?.background ?? tokens.color.primary ?? "#222222";
+  const rawBtnText = tokens.buttons?.primary?.text_color ?? "#ffffff";
+  const btnBg = parseDesignColor(rawBtnBg)?.hex ?? rawBtnBg;
+  const btnText = parseDesignColor(rawBtnText)?.hex ?? rawBtnText;
+  const btnRadius = tokens.buttons?.primary?.border_radius ?? tokens.radius[0] ?? "4px";
+  const btnPadding = tokens.buttons?.primary?.padding ?? "12px 24px";
+  const ctaInlineCss = `background-color: ${btnBg}; color: ${btnText}; border-radius: ${btnRadius}; padding: ${btnPadding}; text-decoration: none; display: inline-block; font-weight: 600;`;
+
+  return (
+    <section className="si-design-card si-design-email-safe">
+      <h2>邮件安全样式速查</h2>
+      <div className="si-design-snippet-list">
+        <div className="si-design-snippet-row">
+          <div className="si-design-snippet-main">
+            <span className="si-design-snippet-label">邮件字体栈</span>
+            <code className="si-design-snippet-code">{fontStack}</code>
+          </div>
+          <Button variant="ghost" size="small" className="si-design-copy-color" onClick={() => onCopy(fontStack)}>
+            {copied === fontStack ? "已复制字体栈" : "复制字体栈"}<Copy size={12} aria-hidden="true" />
+          </Button>
+        </div>
+        <div className="si-design-snippet-row">
+          <div className="si-design-snippet-main">
+            <span className="si-design-snippet-label">主 CTA 按钮内联 CSS</span>
+            <code className="si-design-snippet-code">{ctaInlineCss}</code>
+          </div>
+          <Button variant="ghost" size="small" className="si-design-copy-color" onClick={() => onCopy(ctaInlineCss)}>
+            {copied === ctaInlineCss ? "已复制内联样式" : "复制内联样式"}<Copy size={12} aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function CssVariablesCard({ tokens, onCopy }: { tokens: DesignTokens | null; onCopy: (value: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
   const variables = Object.entries(tokens?.css_variables ?? {}).sort(([left], [right]) => left.localeCompare(right));
+  const canToggle = variables.length > COLLAPSED_VARIABLE_LIMIT;
+  const visibleVariables = canToggle && !expanded ? variables.slice(0, COLLAPSED_VARIABLE_LIMIT) : variables;
   return (
     <section className="si-design-card si-design-css-variables">
       <div className="si-design-card-header">
         <h2>原始 CSS 变量</h2>
-        <Chip tone="neutral">{variables.length} 项</Chip>
+        <div className="si-design-card-actions">
+          <Chip tone="neutral">{variables.length} 项</Chip>
+          {canToggle && (
+            <Button variant="ghost" size="small" onClick={() => setExpanded((current) => !current)}>
+              {expanded ? "收起" : `展开全部 ${variables.length} 项`}
+            </Button>
+          )}
+        </div>
       </div>
       {variables.length ? <dl className="si-design-variable-list">
-        {variables.map(([name, value]) => <div key={name} className="si-design-variable-row">
+        {visibleVariables.map(([name, value]) => <div key={name} className="si-design-variable-row">
           <dt><code>{name}</code></dt>
           <dd><code>{value}</code></dd>
           <Button variant="ghost" size="small" onClick={() => onCopy(`${name}: ${value};`)} aria-label={`复制变量 ${name}`}><Copy size={12} aria-hidden="true" /></Button>
@@ -218,12 +326,106 @@ function CssVariablesCard({ tokens, onCopy }: { tokens: DesignTokens | null; onC
   );
 }
 
+function SourceAssetsCard({ tokens, onCopy, copied }: { tokens: DesignTokens | null; onCopy: (value: string) => void; copied: string }) {
+  if (!tokens) return null;
+  const sourcePages = tokens.source_pages ?? [];
+  const logo = tokens.assets?.logo?.trim() || null;
+  const favicon = tokens.assets?.favicon?.trim() || null;
+  if (sourcePages.length === 0 && !logo && !favicon) return null;
+
+  const assetItems: { label: string; value: string | null }[] = [
+    { label: "Logo", value: logo },
+    { label: "Favicon", value: favicon },
+  ];
+
+  return (
+    <section className="si-design-card si-design-source-assets">
+      <div className="si-design-card-header">
+        <h2>采样页面与品牌资产</h2>
+        <Chip tone="neutral">{sourcePages.length} 页</Chip>
+      </div>
+      <div className="si-design-asset-section">
+        <h3 className="si-design-subheading">品牌资产</h3>
+        <div className="si-design-snippet-list">
+          {assetItems.map(({ label, value }) => (
+            <div className="si-design-snippet-row" key={label}>
+              <div className="si-design-snippet-main">
+                <span className="si-design-snippet-label">{label}</span>
+                {value
+                  ? <code className="si-design-snippet-code">{value}</code>
+                  : <span className="si-design-snippet-empty">未识别</span>}
+              </div>
+              {value && (
+                <Button
+                  variant="ghost"
+                  size="small"
+                  className="si-design-copy-color"
+                  onClick={() => onCopy(value)}
+                  aria-label={`复制 ${label} 地址`}
+                >
+                  {copied === value ? "已复制" : "复制"}<Copy size={12} aria-hidden="true" />
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+      {sourcePages.length > 0 && (
+        <div className="si-design-asset-section">
+          <h3 className="si-design-subheading">采样页面 URL</h3>
+          <div className="si-design-snippet-list">
+            {sourcePages.map((url) => (
+              <div className="si-design-snippet-row" key={url}>
+                <div className="si-design-snippet-main">
+                  <code className="si-design-snippet-code">{url}</code>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="small"
+                  className="si-design-copy-color"
+                  onClick={() => onCopy(url)}
+                  aria-label={`复制采样页面 ${url}`}
+                >
+                  {copied === url ? "已复制" : "复制 URL"}<Copy size={12} aria-hidden="true" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ScreenshotsCard({ screenshots, onOpen }: { screenshots: { name: string; path: string }[]; onOpen: (path: string) => void }) {
   return (
     <section className="si-design-card si-design-screenshots">
       <h2>页面截图 · {screenshots.length}</h2>
       {screenshots.length ? <div className="si-design-screenshot-grid">
-        {screenshots.map((screen) => <Button variant="secondary" size="small" key={screen.path} onClick={() => onOpen(screen.path)} title={`打开 ${screen.path}`}>{screen.name}</Button>)}
+        {screenshots.map((screen) => {
+          const label = describeScreenshotName(screen.name);
+          const hasDistinctSubtitle = label !== screen.name;
+          return (
+            <article className="si-design-screenshot-item" key={screen.path} onClick={() => onOpen(screen.path)}>
+              <div className="si-design-screenshot-info">
+                <strong className="si-design-screenshot-title" title={label}>{label}</strong>
+                {hasDistinctSubtitle && <span className="si-design-screenshot-name" title={screen.name}>{screen.name}</span>}
+              </div>
+              <Button
+                variant="secondary"
+                size="small"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpen(screen.path);
+                }}
+                title={`打开 ${screen.path}`}
+                aria-label={`打开截图 ${label}`}
+              >
+                打开原图
+              </Button>
+            </article>
+          );
+        })}
       </div> : <EmptyState title="暂无页面截图">提取完成后会显示网站截图。</EmptyState>}
     </section>
   );
@@ -328,13 +530,18 @@ export function DesignPage() {
             : <div className="si-design-panel">
               {activeTab === "colors-vars" && <>
                 <ColorRolesCard tokens={tokens} onCopy={(value) => void copyColor(value)} copied={copiedColor} />
+                <PaletteCard tokens={tokens} onCopy={(value) => void copyColor(value)} copied={copiedColor} />
                 <CssVariablesCard tokens={tokens} onCopy={(value) => void copyColor(value)} />
               </>}
               {activeTab === "type-buttons" && <>
                 <TypographyCard tokens={tokens} />
                 <ButtonsCard tokens={tokens} />
+                <EmailSafeCard tokens={tokens} onCopy={(value) => void copyColor(value)} copied={copiedColor} />
               </>}
-              {activeTab === "screenshots" && <ScreenshotsCard screenshots={screenshots} onOpen={(path) => void openScreenshot(path)} />}
+              {activeTab === "screenshots" && <>
+                <SourceAssetsCard tokens={tokens} onCopy={(value) => void copyColor(value)} copied={copiedColor} />
+                <ScreenshotsCard screenshots={screenshots} onOpen={(path) => void openScreenshot(path)} />
+              </>}
             </div>}
       </ProjectTabPanel>
     </div>
