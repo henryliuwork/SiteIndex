@@ -20,7 +20,10 @@ describe("项目任务指令", () => {
 
   it("内容机会只用有证据的项目记录和快照日期，不凑数、不发布", () => {
     const instruction = buildContentOpportunityInstruction(project);
+    expect(instruction).toContain("seo-audit");
     expect(instruction).toContain("blog-writer");
+    expect(instruction).toContain("workspace.paths.seo.audit");
+    expect(instruction).toContain("workspace.paths.seo.blog");
     expect(instruction).toContain("DATA_ROOT");
     expect(instruction).toContain("优先列出 3–5 项");
     expect(instruction).toContain("from、to、updated_at");
@@ -34,6 +37,10 @@ describe("项目任务指令", () => {
 
   it("未指定 URL 时仅处理已记录的 pending_review 条目", () => {
     const instruction = buildContentReviewInstruction(project);
+    expect(instruction).toContain("seo-audit");
+    expect(instruction).toContain("blog-writer");
+    expect(instruction).toContain("workspace.paths.seo.audit");
+    expect(instruction).toContain("workspace.paths.seo.blog");
     expect(instruction).toContain("siteindex todo list demo --status pending_review");
     expect(instruction).toContain("不得全站扫描");
     expect(instruction).toContain("只筛选与 SEO / 内容更新复核相关且带原文 URL 的条目");
@@ -43,6 +50,8 @@ describe("项目任务指令", () => {
   it("指定 URL 时只复核该 URL 并保留单页简报入口", () => {
     const url = "https://demo-store.example.test/blog/synthetic-guide";
     const instruction = buildContentReviewInstruction(project, url);
+    expect(instruction).toContain("seo-audit");
+    expect(instruction).toContain("workspace.paths.seo.audit");
     expect(instruction).toContain(`本次唯一目标 URL：${url}`);
     expect(instruction).toContain("复制内容更新简报");
     expect(instruction).not.toContain("siteindex todo list");
