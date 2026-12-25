@@ -21,6 +21,19 @@ const userBlockTitles: Record<keyof ReadmeData["user_blocks"], string> = {
   rules: "工作规则与偏好",
 };
 
+export function buildReadmeEditInstruction(projectPath: string): string {
+  const normalizedPath = projectPath.trim().replace(/[\\/]+$/, "");
+  const locationLine = normalizedPath ? `项目路径：${normalizedPath}` : `目标文件：当前项目根目录 ${PATHS.readme}`;
+  return [
+    "# 编辑项目 README 用户维护区块",
+    locationLine,
+    `1. 先阅读项目 ${PATHS.readme}，并遵循 siteindex-data 的 README 用户维护区块编辑边界。`,
+    "2. 仅按用户明确要求补充或修改「项目概况」「当前重点」「工作规则与偏好」三个用户维护区块。",
+    "3. 写入前先展示修改前后对比并等待用户确认。",
+    `4. 严禁修改 <!-- siteindex:auto:... --> 自动生成区块、${PATHS.agentsMd}、${PATHS.claudeMd} 或数据目录文件。`,
+  ].join("\n");
+}
+
 function latestUpdate(data: ReadmeData | undefined): string {
   const value = data?.auto_blocks.find((block) => block.id === "index-summary")?.updated_at;
   if (!value) return "网站数据速览自动区块：暂无更新时间";
@@ -107,10 +120,9 @@ export function ReadmeEditorPanel({ projectId, projectPath, embedded = false }: 
   };
   const onCopy = async () => {
     try {
-      const { body } = await api.skills.get("project-readme");
-      await api.shell.copyText(body);
-      toast.success("project-readme 指令已复制。");
-    } catch (cause) { toast.error(apiErrorMessage(cause, "复制 project-readme 指令失败。")); }
+      await api.shell.copyText(buildReadmeEditInstruction(projectPath));
+      toast.success("README 编辑指令已复制。");
+    } catch (cause) { toast.error(apiErrorMessage(cause, "复制 README 编辑指令失败。")); }
   };
   const reload = async () => {
     if (dirty && !window.confirm("重新载入将放弃未保存的 README 修改，继续吗？")) return;
@@ -175,16 +187,15 @@ export function ReadmePage() {
   };
   const onCopy = async () => {
     try {
-      const { body } = await api.skills.get("project-readme");
-      await api.shell.copyText(body);
-      toast.success("project-readme 指令已复制。");
-    } catch (cause) { toast.error(apiErrorMessage(cause, "复制 project-readme 指令失败。")); }
+      await api.shell.copyText(buildReadmeEditInstruction(project?.path ?? ""));
+      toast.success("README 编辑指令已复制。");
+    } catch (cause) { toast.error(apiErrorMessage(cause, "复制 README 编辑指令失败。")); }
   };
   const stateHeader = <div className="si-project-header si-project-header-single">README</div>;
   if (projectQuery.isLoading) return <PageFrame kind="project" scroll="content" header={stateHeader}><div className="si-page-loading" role="status">正在加载项目信息…</div></PageFrame>;
   if (projectQuery.isError || !project) return <PageFrame kind="project" scroll="content" header={stateHeader}><ApiErrorNotice page label="项目 README 页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} /></PageFrame>;
 
-  return <PageFrame kind="project" scroll="content" header={<ProjectHeader project={project} activeTab="settings" hasTabPanel actions={<><Button onClick={() => void onOpen()}>在编辑器中打开</Button><Button onClick={() => void onCopy()}>复制 project-readme 指令</Button><Button variant="primary" disabled={refreshing} onClick={() => void refresh()}>{refreshing ? "刷新中…" : "刷新 README"}</Button></>} />}><div className="si-page si-readme-page">
+  return <PageFrame kind="project" scroll="content" header={<ProjectHeader project={project} activeTab="settings" hasTabPanel actions={<><Button onClick={() => void onOpen()}>在编辑器中打开</Button><Button onClick={() => void onCopy()}>复制 README 编辑指令</Button><Button variant="primary" disabled={refreshing} onClick={() => void refresh()}>{refreshing ? "刷新中…" : "刷新 README"}</Button></>} />}><div className="si-page si-readme-page">
     <ProjectTabPanel projectId={project.id} tab="settings">
       <ReadmeEditorPanel projectId={project.id} projectPath={project.path} />
     </ProjectTabPanel>

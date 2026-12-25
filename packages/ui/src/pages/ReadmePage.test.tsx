@@ -95,6 +95,26 @@ describe("README concurrency and formal refresh", () => {
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
     expect(legacy).not.toHaveBeenCalled();
   });
+
+  it("copies an inline README edit instruction with project path and user-block boundaries without calling skills.get", async () => {
+    const { mock } = await setup();
+    const getSkill = vi.spyOn(mock.skills, "get");
+    const copyText = vi.spyOn(mock.shell, "copyText");
+    const project = await mock.projects.get("demo");
+
+    fireEvent.click(screen.getByRole("button", { name: "复制 README 编辑指令" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledOnce());
+    const copied = copyText.mock.calls[0]?.[0] ?? "";
+    expect(copied).toContain(project.summary.path);
+    expect(copied).toContain("README.md");
+    expect(copied).toContain("siteindex-data");
+    expect(copied).toContain("项目概况");
+    expect(copied).toContain("当前重点");
+    expect(copied).toContain("工作规则与偏好");
+    expect(copied).toContain("<!-- siteindex:auto:... -->");
+    expect(getSkill).not.toHaveBeenCalled();
+    expect(await screen.findByText("README 编辑指令已复制。")).toBeTruthy();
+  });
 });
 
 describe("ReadmePage missing user sections", () => {
