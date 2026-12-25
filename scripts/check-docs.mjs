@@ -186,7 +186,7 @@ for (const file of ["templates/project/AGENTS.md", "templates/workspace/AGENTS.m
 for (const file of docsFiles.filter((entry) => /^templates\/workspace\/0\d-/.test(entry))) {
   const text = read(file);
   for (const heading of ["任务：", "Skill：", "读取：", "产出："]) assertContains(file, text, heading, "板块 README 应说明任务、Skill、读取和产出");
-  for (const [, name] of text.matchAll(/\b(siteindex-[a-z0-9-]+|blog-writer|link-prospect|page-design|project-readme|sku-media-enrich|stock-report)\b/g)) {
+  for (const [, name] of text.matchAll(/\b(siteindex-[a-z0-9-]+|blog-writer|link-prospect|page-design|project-readme|seo-audit|sku-media-enrich|stock-report)\b/g)) {
     if (!skillNames.includes(name)) failures.push(`[${file}] Skill 路由不存在：${name}`);
   }
 }

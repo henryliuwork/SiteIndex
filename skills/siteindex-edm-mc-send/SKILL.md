@@ -1,6 +1,6 @@
 ---
 name: siteindex-edm-mc-send
-version: 1.1.2
+version: 1.1.3
 description: 经人工审核和本次授权后，通过 Maton 或 Composio 创建 Mailchimp 草稿并回读；排期、取消或恢复均须再次确认，实际发送由用户手动完成。
 reads:
   - _site-index/workspace.json
@@ -65,7 +65,7 @@ writes:
 - 从已批准日历读取目标活动的唯一 `campaign_id`、邮件类型、主题、受众、发送日期/时区、内容大纲和 CTA。缺项或冲突时先问，不补造。
 - 核对 ready 文件与所选模板、批准计划和当前项目数据。文件头注释可能属于旧活动；核对其中主题、日期、时限、优惠和链接是否仍适用。
 - 完整 HTML 原样作为平台内容。已验证片段只在用户明确提供且符合选定模板时作为输入；未验证片段退回 `siteindex-edm-build`，不在本 Skill 重做内容或布局。
-- 推送前检查所有产品图片：`.webp`、包含 `/media/` 的项目站点图片、其他站点的产品图片和 `placeholder.png` 均先阻断。只向用户列对应 SKU 与缺图原因，不输出原图片 URL 或项目域名；请用户通过 Mailchimp File Manager 上传/替换为平台托管图片（如 `mcusercontent.com`）后再继续。不要自行从其他项目换图。
+- 推送前检查所有产品图片：`.webp`、包含 `/media/` 的项目站点图片、其他站点的产品图片和 `placeholder.png` 均先阻断。只向用户列对应 SKU 与缺图原因，不输出原图片 URL 或项目域名；请用户通过 Mailchimp File Manager 上传/替换为平台托管图片（如 `mcusercontent.com`），或在 SiteIndex「EDM」页运行图片准备转换、或通过 `sku-media-enrich`（`siteindex edm set-image <project> --sku <sku> --url <url> [--only-child]`）设置合规的 JPG/PNG 手动首图并重新生成 `-ready.html` 后再继续。不要自行从其他项目换图。
 - Subject 建议 10–70 字符，通常 35–50；preview text 建议 40–150 字符，与主题互补。只从批准计划、HTML 和项目数据提炼，不编造优惠、价格、库存、运费、认证或时效。
 
 ### 2. 按 campaign_id 去重
@@ -200,5 +200,6 @@ Composio 用 `Set campaign content` 传 `campaign_id` 和 HTML 字段；由工�
 
 ## 变更记录
 
+- **1.1.3**：图片阻断提示处补充在 SiteIndex「EDM」页运行图片准备转换或通过 `sku-media-enrich`（`siteindex edm set-image`）设置 JPG/PNG 手动首图并重新生成 `-ready.html` 的修复路径。
 - **1.1.2**：支持 Maton / Composio 双通道、settings 全量读改回读、排期二次确认、取消/恢复状态回读和 27 条可靠性经验；保留 SiteIndex `campaign_id`、workspace 映射、台账 upsert 与本地文件保护。
 - **1.1.0**：引入 SiteIndex workspace 路径、`edm_campaigns` 台账和本地副本保护。

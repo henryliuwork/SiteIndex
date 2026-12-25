@@ -1,6 +1,6 @@
 ---
 name: siteindex-edm-build
-version: 1.4.0
+version: 1.5.0
 description: 根据用户交接的选品资料、逐 SKU 图片来源与模板制作 EDM 草稿。所有路径从 workspace.json 的逻辑键读取。
 reads:
   - _site-index/workspace.json
@@ -10,6 +10,10 @@ reads:
   - edm.strategy
   - edm.emails
   - workspace.paths.outputs
+  - DATA_ROOT/design/brand.md
+  - DATA_ROOT/design/tokens.json
+  - DATA_ROOT/views/products.jsonl
+  - DATA_ROOT/ledgers/sku_tags.csv
 writes:
   - DATA_ROOT/ledgers/edm_campaigns.jsonl
   - edm.emails
@@ -35,7 +39,7 @@ writes:
 3. 使用“复制本期选品给 Agent”交接时，内容只包含用户勾选的 SKU，并直接用于填充，包括商品名称、链接、实际图片 URL 与来源、价格与币种、库存状态和最后核验时间；每个 SKU 的显式图片来源选择是最终结果，不替换 URL、不按旧的主题筛选规则重新选品，也不要求逐项确认。“复制图片 URL”只复制逐行 URL，供用户直接粘贴，不作为完整选品交接。没有显式来源选择时沿用项目数据给出的实际图片。其他产品事实只从映射的数据或用户材料读取，不得编造。
 4. 仅在模板选择确有歧义，或必填内容在用户材料、模板和已配置数据中都缺失/冲突时，提出针对缺项的简短问题；不要求用户重复已给材料，不为完整资料强制补写 `edm.profile`。
 5. 草稿和配套审阅清单优先写入用户当次指定或 README 约定的待审位置；否则使用 `workspace.paths.outputs`（若映射为审阅收件箱），再否则写入 `workspace.paths.edm.emails`。HTML 以 `-draft.html` 结尾。只在无冲突时写入，不覆盖模板或已有草稿、不创建平行目录。按批准的 `campaign_id` 幂等更新 `DATA_ROOT/ledgers/edm_campaigns.jsonl`，只写 DATA_SPEC 声明字段；可验证的 `handles` 从商品视图读取。SKU、模板来源、证据与审批清单放在同一待审草稿旁的清单中，不增加台账字段。若同一 campaign_id 已有 sent 或 scheduled 行，不得将其状态改为 draft；仅新活动的本地草稿可登记为 draft。只产出本地草稿，不自动改成 ready、不排期、不发送。
-6. 成稿前按批准活动检查主题、subject 与 preview text；逐项核对商品 URL、图片 URL、CTA 与模板链接均来自批准计划、用户交接或项目数据。缺失或冲突时列入审阅清单，不猜测或换链。
+6. 成稿前按批准活动检查主题、subject 与 preview text；逐项核对商品 URL、图片 URL、CTA 与模板链接均来自批准计划、用户交接或项目数据。支持读取 `DATA_ROOT/ledgers/sku_tags.csv` 的 `discount_tier`：当已批准活动明确声明按折扣档位计算折后价时核对档位与算式一致，无批准折扣规则时不凭 `discount_tier` 自行打折。当所选商品图片为 `.webp` 等标记为「待转换」的源图时，允许在本地 `-draft.html` 中保留预览，同时必须在配套审阅清单中明确标注「图片待转换（推送 Mailchimp 前须经 WordPress 转换或由 `sku-media-enrich` 替换为 JPG/PNG 首图）」。缺失或冲突时列入审阅清单，不猜测或换链。
 7. WordPress 上传是单独的可选操作，只在用户明确要求时使用；REST 配置或应用程序密码缺失时标为“未启用”，不得阻止普通复制、选品交接或草稿生成，也不得主动索要凭据。
 
 ## 旧模式准备步骤（用户交接优先级满足时跳过）
@@ -55,7 +59,7 @@ C 与 D 经常同时出现（新 campaign 拼接后往往要修 teaser 与间距
 模板是长期资产，改一次影响之后所有邮件。文件放 `{templates_dir}`：`header-v4.1.html`、`footer-v4.1.html`、`{type}-body-v4.1.html`（`edu-body-v4.1`、`promo-body-v4.1`、`welcome-body-v4.1`、`abandoned-cart-body-v4.1`、`winback-body-v4.1` …）。
 模板是长期资产，改动可能影响后续邮件。只从 workspace.paths.edm.templates 指向的位置读取模板；文件名与结构以项目现存文件为准，不假设固定版本或类型清单。需要升级时新增版本，不覆盖、移动或删除旧文件；同名冲突时停止并报告相对路径。
 ## A1. 先看再动
-列出现有模板给用户确认状态；存在且用户只想用 → 直接退出。缺 → 问是"用户提供文件"还是"按品牌配置生成"。
+列出现有模板给用户确认状态；模板原有配色、容器与字体一律以项目 `workspace.paths.edm.templates` 现存模板为准；存在且用户只想用 → 直接退出。缺 → 问是"用户提供文件"还是"按品牌配置生成"：仅当用户明确要求按品牌新建模板骨架时，从当前项目的 `DATA_ROOT/design/brand.md`（`email_safe`）与 `DATA_ROOT/design/tokens.json` 读取真实的 `primary` / `secondary` / `background` / `surface` / `sale` 语义色值、按钮圆角与内边距以及邮件安全字体栈，适配 Shopify、Magento、WooCommerce 任意品牌，绝不套用其他站点的固定配色或字体。
 ## A2. 边界定义（拼接靠这三段，必须严格）
 - Header 片段按所选模板的现有约定保留，不擅自补壳或重复 DOCTYPE。
 - `{type}-body-v4.1.html` = 邮件主体：body 内的 `<style>`（字体 @import、基础 reset、媒体查询、CTA class）+ 主体各 `<tr>` 区块；**不含外层 `<html><body>`**
@@ -64,9 +68,9 @@ C 与 D 经常同时出现（新 campaign 拼接后往往要修 teaser 与间距
 > 只有所选模板由片段组成时才按其声明的顺序拼装；完整 HTML 直接保留。校验退订、浏览器查看等标记时仅按该项目模板和目标平台的明确要求，不为不含这些标记的模板擅自补壳。
 > 仅当项目实际选用的模板明确规定相关 footer、退订或 archive 标记时，才按该模板原样保留并检查；不要把其他项目模板的版本、标记、链接数量或区块要求套用到当前项目。
 **结构约束**：保持所选模板现有容器、颜色、字体、尺寸和响应式样式；不要新增外层容器或自行填入品牌色值。
-## A3. 骨架区块（V4.x：板块结构沿用 V3.2，只换样式）
-- promotional body：Hero（深绿全出血 + 圆角 kicker + 黄 pill）→ Issue Bar（**奶油底**深绿字）→ 优惠码区（**白色票券卡**：左侧虚线码块、右侧优惠文案，落在与产品网格同色的浅绿底带上；`__CODE_TAIL__` 为可选小字，无内容时删掉整个 `coupon-tail` 段）→ Product Grid（白底圆角卡，价格与按钮对齐）→ Footer CTA（**圆角绿卡**：文案 + **重复优惠码 chip「Use code [CODE] at checkout」** + 黄 pill + fine print）→ Trust Badges
-- educational body：Hero 图 → Issue Bar → Opening + above-fold CTA → Pull Quote（可选）→ Spotlight 卡 / 编号 Tips（可选）→ 文章（`__ARTICLE__`，**编号分段**）→ 软产品（浅绿带 + 白卡）→ Teasers「Also Worth Reading」（可选，2 张浅底圆角卡）→ Bottom CTA（绿 pill）→ Trust Badges
+## A3. 骨架区块（V4.x：板块结构沿用 V3.2，配色与字体取所选模板或当前项目品牌 Token）
+- promotional body：Hero（品牌主视觉背景 + kicker 标签 + 主 CTA 按钮）→ Issue Bar（品牌浅底配主文字色的期数导览条）→ 优惠码区（票券式优惠码卡片：左侧虚线码块、右侧优惠文案，置于与产品网格一致的品牌浅底色分区上；`__CODE_TAIL__` 为可选小字，无内容时删掉整个 `coupon-tail` 段）→ Product Grid（产品卡片网格，价格与按钮对齐）→ Footer CTA（品牌强调底色收尾卡片：文案 + **重复优惠码 chip「Use code [CODE] at checkout」** + 主 CTA 按钮 + fine print）→ Trust Badges
+- educational body：Hero 图 → Issue Bar → Opening + above-fold CTA → Pull Quote（可选）→ Spotlight 卡 / 编号 Tips（可选）→ 文章（`__ARTICLE__`，**编号分段**）→ 软产品推荐区（品牌浅底色带 + 产品卡片）→ Teasers「Also Worth Reading」（可选，2 张浅底卡片）→ Bottom CTA（主行动按钮）→ Trust Badges
 - Trust 区块、图标 URL 和品牌图像都按所选模板原样保留；替换图片只能使用用户提供或项目数据中已登记的有效 URL。
 模板中的 token 和注释标记按现有说明填充；保留区块顺序与样式，不猜测缺失内容。
 ### V4.0 占位符表（与 V3.2 同名，只新增下面标 ★ 的）
@@ -78,7 +82,7 @@ C 与 D 经常同时出现（新 campaign 拼接后往往要修 teaser 与间距
 ### V4.x 填充细节
 - ARTICLE 区块按所选模板的分段标记填入用户确认的文章内容，不从示例或标题补造段落。
 - SOFT_PRODUCTS 区块只填入交接材料明确选择的商品，不从项目外部重新选品或补 SKU。
-- **`__TEASERS__`**（V4.1 样式）：整块 = 标题 `__TEASER_TITLE__` + 两张并排的浅底圆角卡（`teaser-col`，中间 16px `teaser-gap`，移动端上下堆叠、间隔 14px）；每卡 = 胶囊标签 `__TEASER_n_TAG__` → Lora 标题 `__TEASER_n_TITLE__`（链接）→ 摘要 `__TEASER_n_EXCERPT__` → `Read Article →`。每卡 2 处链接（标题 + Read Article）。
+- **`__TEASERS__`**（V4.1 样式）：整块 = 标题 `__TEASER_TITLE__` + 两张并排的浅底卡片（`teaser-col`，中间 16px `teaser-gap`，移动端上下堆叠、间隔 14px）；每卡 = 胶囊标签 `__TEASER_n_TAG__` → 品牌标题字体 `__TEASER_n_TITLE__`（链接）→ 摘要 `__TEASER_n_EXCERPT__` → `Read Article →`。每卡 2 处链接（标题 + Read Article）。
 - 产品数量与区块结构严格沿用当前批准的商品清单和项目模板；不得为填满网格而增加商品或改选 SKU。模板容量不匹配时保留选品并调整为模板允许的布局；确实无法排版时说明冲突后询问。
 - 商品卡片数量与布局沿用所选模板及用户选品清单；不得为凑数新增商品。
 - 价格行顺序固定：现价 `__PRICE_NEW__` → 划线原价 `__PRICE_OLD__` → Save 徽章 `__SAVE_BADGE__`。
@@ -106,7 +110,7 @@ C 与 D 经常同时出现（新 campaign 拼接后往往要修 teaser 与间距
 - CTA 与邮件主题/预览文案按批准计划及当前项目模板、品牌配置核对；不套用其他项目的固定颜色规则。
 ## B4. 输出
 邮件草稿按当前出稿流程的路径优先级输出：用户指定/README 待审目录，其次映射的 workspace.paths.outputs，最后 workspace.paths.edm.emails。映射与已有目录冲突时停止，不创建平行目录。
-命名 `{序号}-{`{identifier}`}-{3-5个英文小写连词}-draft.html`，例：`01-`{identifier}`-fall-bird-feeding-guide-draft.html`。
+命名 `{序号}-{`{identifier}`}-{3-5个英文小写连词}-draft.html`，例：`01-`{identifier}`-seasonal-featured-picks-draft.html`。
 **输出前自查清单：**
 - [ ] 完整 HTML 的 shell 与所选模板结构一致；不得重复拼接已存在的完整文档。
 - [ ] 按当前所选模板/平台的明确要求核对 footer 标记、主题、preview text 和 CTA；不增加项目模板未声明的结构。
@@ -150,12 +154,12 @@ V4 每张产品卡有 **2 处链接实例**，必须全部一致更新：
 文字 CTA 仅按本次用户确认的链接修改。
 （V3.2 及更早的旧邮件卡里可能还有第 3 处 `<!--[if mso]>` VML roundrect 的 `href`——**别删，只换 href**。）
 同一卡片内一并更新：注释里的 SKU、`img src`、`img alt`（短名+SKU）、品类标签 `<p>`、标题 `<p>`、描述 `<p>`（≤160 字符，1–2 句卖点）、现价 / 划线原价 / 折扣百分比三个文本。
-折后价 = 原价 ×(1 − 折扣率)，保留两位。折扣率取**当期邮件正文声明的百分比**（看优惠码区块），不是随便假设。
+折后价 = 原价 ×(1 − 折扣率)，保留两位。折扣率取**当期已批准活动或邮件正文明确声明的百分比**（如按档位打折可与 `DATA_ROOT/ledgers/sku_tags.csv` 的 `discount_tier` 核对一致），不是随便假设。
 仅当用户明确选择的项目模板确为 V4 网格时，本节 V4 结构规则才适用；按该模板的实际卡片数和标记布局，只替换已授权内容，不为了套用示例改变外层结构。
 商品名称、链接、图片 URL、价格、币种、库存与最后核验时间直接使用 workspace.paths.edm.sku_index 的资料或用户交接；不从其他项目补齐。
 邮件中的图片 URL 使用选品资料或用户提供的有效地址；不得构造 URL、替换成域名占位值或生成图片地址。
 只使用本次交接材料明确选择的 SKU；短描述须有项目数据或用户资料支持，不得自行补写商品事实。
-缺少图片或必填字段时标注待补，并就缺项提问；不得创建虚构图片 URL 或修改 SiteIndex 自动维护的数据。
+缺少图片或必填字段时标注待补，并就缺项提问；若商品源图为 `.webp` 等「待转换」格式，可在 `-draft.html` 保留本地预览并在配套审阅清单中显式标注「图片待转换（推送 Mailchimp 前须经 WordPress 转换或由 `sku-media-enrich` 替换为 JPG/PNG 首图）」；不得创建虚构图片 URL 或修改 SiteIndex 自动维护的数据。
 - **index 的库存/URL 可能过期**：曾发现标 `已下架` 的条目其实只是产品页 slug 变了（线上仍在售）。邮件里**已在用的产品 URL 保留不动**，换图时只换 `img src`；index 状态与线上冲突时以线上产品页为准并告知用户，不要因 index 的 `已下架` 直接换掉整张卡。
 - 需要现拉线上数据（index 没有该 SKU）时用浏览器/抓取产品页取 `<h1>` 标题（去掉品牌前缀）、价格、颜色、SKU（从 URL slug 提取）；**图片仍要走上面的"未录入"流程**，不要直接用站点图。
 生成 HTML 后先检查转义、闭合标签和必需 token；不要执行页面脚本或访问外部站点补数据。
@@ -210,7 +214,7 @@ Campaign CTA 在 body 中 edu 共 5 处：hero 图片链接、hero 按钮 mso fa
 | D 移动端 | `@media` 存在；max-width 符合配置；断点齐备；图 `max-width:100%`；正文字号移动端可读（约 14px） | 部分 |
 | E 品牌 | 主/次/强调色、背景色、字体、logo URL、max-width 与配置一致 | 是（logo 404 只报告） |
 | F 链接 | 所有 `<a>` 有有效 href；品牌链接带 UTM；退订格式正确；无 `javascript:`/可疑 URL；绝对 URL | 部分 |
-| G 产品 | SKU 存在于清单；价格非 0/非空；折后价算式正确；图 URL 与产品 URL 可访问 | 仅折后价（其余报告） |
+| G 产品 | SKU 存在于清单；价格非 0/非空；折后价算式（及批准档位 `discount_tier`）正确；图 URL 与产品 URL 可访问（`.webp` 待转换源图在草稿校验报告中标明推送前需转换或由 `sku-media-enrich` 替换 JPG/PNG 首图） | 仅折后价（其余报告） |
 该项按项目配置处理，不包含固定站点资料。
 实体写法统一用 `&amp;`、`&mdash;`、`&rsquo;`。
 ## E2. 问题处理
