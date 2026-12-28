@@ -66,6 +66,7 @@ function LocationProbe() {
 }
 
 type EdmPageTestOptions = {
+  groupingMode?: "auto" | "rule" | "off";
   history?: RunLog[];
   historyByProject?: Record<string, RunLog[]>;
   exportReady?: boolean;
@@ -103,6 +104,7 @@ async function renderEdmPage(groupingEnabled: boolean, mockMode = true, imageRow
       edm: { ...project.config.edm, ...(mediaReady ? { image_host: { type: "wordpress" as const } } : {}), ...(options.discountTiers ? { discount_tiers: options.discountTiers } : {}) },
       sku_grouping: {
         enabled: groupingEnabled,
+        mode: options.groupingMode,
         rule: project.config.sku_grouping?.rule ?? { type: "separator", value: "-" },
       },
     },
@@ -587,8 +589,8 @@ describe("EdmPage D-5", () => {
     expect(screen.queryByText("折扣档位")).toBeNull();
   }, 15_000);
 
-  it("未启用分组时点击父 SKU 筛选展示 Core 预览并引导到项目设置", async () => {
-    const { mockApi, previewGrouping } = await renderEdmPage(false);
+  it("显式关闭分组优先于旧开关，旧版预览仍可引导到项目设置", async () => {
+    const { mockApi, previewGrouping } = await renderEdmPage(true, true, undefined, false, false, { groupingMode: "off" });
     fireEvent.click(await screen.findByRole("checkbox", { name: "仅展示父 SKU" }));
 
     expect(await screen.findByRole("dialog", { name: "配置父子 SKU 规则" })).toBeTruthy();

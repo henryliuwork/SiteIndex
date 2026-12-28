@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { SiteIndexApi, SkuGroupingPreview, SkuGroupingRule } from "@siteindex/shared";
-import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./sku-grouping-preview";
+import { fetchSkuGroupingPreview, groupingMode, isSkuGroupingActive, skuGroupingPreviewQueryKey } from "./sku-grouping-preview";
 
 const result: SkuGroupingPreview = {
   parents: 2,
@@ -38,26 +38,37 @@ describe("SKU 分组预览 IPC", () => {
       .rejects.toThrow("当前运行环境未提供 SKU 分组预览 IPC");
   });
 
-  it("页面使用完整规则查询并覆盖预览状态与缓存刷新", () => {
-    const source = readFileSync(new URL("../ProjectSettingsConfigPage.tsx", import.meta.url), "utf8");
+  it("识别方式优先，旧配置不补写模式", () => {
+    const old = { enabled: true, rule: { type: "suffix", value: "-A" } } as const;
+    expect(groupingMode(old)).toBe("rule");
+    expect(groupingMode()).toBe("off");
+    expect(isSkuGroupingActive({ ...old, mode: "off" })).toBe(false);
+    expect(isSkuGroupingActive({ ...old, enabled: false, mode: "auto" })).toBe(true);
+    expect(old).not.toHaveProperty("mode");
+  });
 
-    expect(source).toContain("skuGroupingPreviewQueryKey(id, grouping.rule)");
-    expect(source).toContain("fetchSkuGroupingPreview(api, id, grouping.rule)");
-    expect(source).toContain("skuPreviewQuery.isLoading");
-    expect(source).toContain("skuPreviewQuery.isError");
-    expect(source).toContain("skuPreviewQuery.refetch()");
-    expect(source).toContain("当前规则未识别到父子 SKU 分组。");
-    expect(source).toContain("groupingPreview.collisions?.length");
-    expect(source).toContain("有 {groupingPreview.collisions.length} 个父 SKU 本身也是在售 SKU，已跳过分组");
-    expect(source).toContain("groupingPreview.collisions.map((collision)");
-    expect(source).toContain("collision.parent");
-    expect(source).toContain("collision.children.join(\"、\")");
+  it("不同模式与补充规则独立缓存，仅缺少新接口时回退旧版", async () => {
+    const previewGrouping = vi.fn(async () => result);
+    const previewFamilies = vi.fn(async () => result);
+    const config = { enabled: true, mode: "auto", rule: { type: "separator", value: "-" } } as const;
+    const key = skuGroupingPreviewQueryKey("demo", config);
+    expect(key).not.toEqual(skuGroupingPreviewQueryKey("demo", { ...config, mode: "rule" }));
+    expect(key).not.toEqual(skuGroupingPreviewQueryKey("demo", { ...config, use_fallback_rule: true }));
+    const api = { sku: { previewFamilies, previewGrouping } };
+    await expect(fetchSkuGroupingPreview(api, "demo", config)).resolves.toBe(result);
+    expect(previewFamilies).toHaveBeenCalledWith("demo", config);
+    previewFamilies.mockRejectedValueOnce(new Error("获取失败"));
+    await expect(fetchSkuGroupingPreview(api, "demo", config)).rejects.toThrow("获取失败");
+    expect(previewGrouping).not.toHaveBeenCalled();
+    await fetchSkuGroupingPreview({ sku: { previewGrouping } }, "demo", config);
+    expect(previewGrouping).toHaveBeenCalledWith("demo", config.rule);
+  });
+
+  it("设置页保存后失效项目预览，计算全部交给 IPC", () => {
+    const source = readFileSync(new URL("../ProjectSettingsConfigPage.tsx", import.meta.url), "utf8");
+    const editor = readFileSync(new URL("./sku-grouping-editor.tsx", import.meta.url), "utf8");
     expect(source).toContain('queryClient.invalidateQueries({ queryKey: ["sku-grouping-preview", id] })');
-    expect(source).toContain("不代表父 SKU 库存或在线率");
-    expect(source).toContain("可能把以数字结尾的普通 SKU 误判为子 SKU，也不识别末尾字母后缀。");
-    expect(source).toContain("已匹配 <strong>{groupingPreview.children}</strong> 个子 SKU");
-    expect(source).toContain("未匹配 <strong>{groupingPreview.unmatched}</strong> 个");
-    expect(source).not.toMatch(/parentSkuForRule|previewSkuGroups|pageSize:\s*100/);
-    expect(source).not.toContain("api.inventory.listSkus");
+    expect(editor).toContain("fetchSkuGroupingPreview(api, id, grouping)");
+    expect(editor).not.toMatch(/parentSkuForRule|previewSkuGroups|api.inventory.listSkus|pageSize:\s*100/);
   });
 });

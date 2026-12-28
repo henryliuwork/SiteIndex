@@ -1,3 +1,4 @@
+import { isSkuGroupingActive } from "../pages/project-settings-config/sku-grouping-preview";
 import type { HistoryRange, InventorySkuTimeline, InventorySummary, InventoryTimelineRange, InventoryTimelineSegment, ListQuery, ProjectId, SkuStockFilters, SiteIndexApi, SkuStockView } from "@siteindex/shared";
 import { FIXED_TODAY, fixtures, inventorySummary, projectConfigs, projectKey, projectSummaries, reply, rowsByProject, selectRows, todaySkus } from "./context";
 
@@ -100,7 +101,7 @@ function priceChangedWithin(row: SkuStockView, range: HistoryRange): boolean {
 
 function productManagementMock(id: ProjectId) {
   const key = projectKey(id);
-  const rows = projectConfigs[key].sku_grouping?.enabled ? parentRows(rowsByProject[key]) : rowsByProject[key];
+  const rows = isSkuGroupingActive(projectConfigs[key].sku_grouping) ? parentRows(rowsByProject[key]) : rowsByProject[key];
   const children = new Map<string, SkuStockView[]>();
   for (const row of rowsByProject[key]) if (row.parent_sku) {
     const members = children.get(row.parent_sku) ?? [];
@@ -149,7 +150,7 @@ export function createInventoryMock(): MockInventoryApi {
       const filters = query.filters ?? {};
       const watchedCategories = projectConfigs[key].categories.watched ?? [];
       const watchedCategoryKeys = new Set(watchedCategories.flatMap((item) => [item.slug, item.name]).map((value) => value?.trim()).filter((value): value is string => Boolean(value)));
-      const parentView = Boolean((filters.parent_only || filters.summary_metric) && projectConfigs[key].sku_grouping?.enabled);
+      const parentView = Boolean((filters.parent_only || filters.summary_metric) && isSkuGroupingActive(projectConfigs[key].sku_grouping));
       const source: MockSkuRow[] = parentView ? parentRows(rowsByProject[key]) : rowsByProject[key];
       const metricSelection = filters.summary_metric ? productManagementMock(id).selected[filters.summary_metric] : null;
       const childrenByParent = new Map<string, SkuStockView[]>();

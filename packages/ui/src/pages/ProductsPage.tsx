@@ -4,7 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Download, ExternalLink, FileText, Image as ImageIcon, MoreHorizontal, Plus, RefreshCw, Settings2, Tag, Trash2, TrendingUp, X } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { EXIT, type ErpConfirmedMappingBatch, type ErpScope, type ErpSnapshot, type ErpStatus, type HistoryRange, type InventorySummary, type InventoryTimelineRange, type InventoryTimelineSegment, type ListQuery, type ProductFilters, type ProductFull, type ProductVariantStock, type SkuGroupingRule, type SkuRecord, type SkuStockFilters, type SkuStockView, type StockStatus, type TagStat } from "@siteindex/shared";
+import { EXIT, type ErpConfirmedMappingBatch, type ErpScope, type ErpSnapshot, type ErpStatus, type HistoryRange, type InventorySummary, type InventoryTimelineRange, type InventoryTimelineSegment, type ListQuery, type ProductFilters, type ProductFull, type ProductVariantStock, type SkuRecord, type SkuStockFilters, type SkuStockView, type StockStatus, type TagStat } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
@@ -13,6 +13,7 @@ import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-s
 import { formatInventoryDetailDuration, formatInventoryTableDuration, InventoryAsOfDateProvider, InventoryHistoryCell, InventoryRateCell } from "./inventory/table-cells";
 import { hasFeedlessProductCollection } from "./project-settings-config/product-source";
 import { requestInventorySummary, stockNames } from "./products/inventory-widgets";
+import { isSkuGroupingActive } from "./project-settings-config/sku-grouping-preview";
 import { SkuGroupingRuleDrawer } from "./products/sku-grouping-drawer";
 import { InventoryTrendDrawer } from "./products/trend-drawer";
 import { formatInStockVariants, formatPriceRange, formatProductPrice, isPositivePrice, productStockStatus, matchesFilteredStockRows, matchesProductManagementSearch, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus, type ProductManagementRow } from "./products/merged-rows";
@@ -700,8 +701,7 @@ export function ProductsPage() {
     }
     return names;
   }, [trendCategoriesQuery.data?.manual, watchedCategories]);
-  const groupingEnabled = config?.sku_grouping?.enabled === true;
-  const groupingRule: SkuGroupingRule = config?.sku_grouping?.rule ?? { type: "separator", value: "-" };
+  const groupingEnabled = isSkuGroupingActive(config?.sku_grouping);
   const selectedTrendCategories = trendSelection?.projectId === id ? trendSelection.categories : null;
   const displayDefaultCategories = showDefaultCategories ?? watchedCategories.length === 0;
   const summary = summaryQuery.data;
@@ -980,7 +980,7 @@ export function ProductsPage() {
       open={groupingDrawerOpen}
       onOpenChange={setGroupingDrawerOpen}
       projectId={id}
-      rule={groupingRule}
+      grouping={config?.sku_grouping}
       title="SKU 父子规则预览"
       helpText="预览由 Core 计算，不代表父 SKU 的库存或在线率。"
       onOpenSettings={openGroupingSettings}

@@ -1,18 +1,41 @@
-import type { SiteIndexApi, SkuGroupingPreview, SkuGroupingRule } from "@siteindex/shared";
+import type { SiteIndexApi, SkuFamilyReason, SkuGroupingConfig, SkuGroupingMode, SkuGroupingPreview, SkuGroupingRule, SkuUnmatchedReason } from "@siteindex/shared";
 
-type SkuGroupingPreviewApi = Pick<SiteIndexApi, "sku">;
+export function groupingMode(config?: SkuGroupingConfig): SkuGroupingMode {
+  return config?.mode ?? (config?.enabled ? "rule" : "off");
+}
 
-export function skuGroupingPreviewQueryKey(projectId: string, rule: SkuGroupingRule) {
-  return ["sku-grouping-preview", projectId, rule] as const;
+export const isSkuGroupingActive = (config?: SkuGroupingConfig) => groupingMode(config) !== "off";
+export const usesSkuRule = (config: SkuGroupingConfig) =>
+  groupingMode(config) === "rule" || (groupingMode(config) === "auto" && config.use_fallback_rule === true);
+
+export const reasonLabels: Record<SkuFamilyReason, string> = {
+  item_group: "Feed 分组", parent_sku: "父 SKU 字段", same_page: "同商品页", rule: "命名规则",
+};
+export const unmatchedLabels: Record<SkuUnmatchedReason, string> = {
+  single_product: "独立单品", no_rule_match: "未命中规则", collision_skipped: "父项同名跳过", grouping_off: "未启用分组",
+};
+
+export function reasonItems(counts: SkuGroupingPreview["by_reason"]) {
+  if (!counts || !Object.keys(counts).length) return [];
+  return (Object.keys(reasonLabels) as SkuFamilyReason[]).map(reason => ({
+    label: reason === "item_group" ? "Feed 变体组" : reasonLabels[reason], value: counts[reason] ?? 0,
+  }));
+}
+
+type PreviewInput = SkuGroupingConfig | SkuGroupingRule;
+
+export function skuGroupingPreviewQueryKey(projectId: string, input: PreviewInput) {
+  return ["sku-grouping-preview", projectId, input] as const;
 }
 
 export async function fetchSkuGroupingPreview(
-  api: SkuGroupingPreviewApi,
+  api: Pick<SiteIndexApi, "sku">,
   projectId: string,
-  rule: SkuGroupingRule,
+  input: PreviewInput,
 ): Promise<SkuGroupingPreview> {
+  if ("rule" in input && api.sku?.previewFamilies) return api.sku.previewFamilies(projectId, input);
   if (!api.sku?.previewGrouping) {
     throw new Error("当前运行环境未提供 SKU 分组预览 IPC，请更新桌面应用后重试。");
   }
-  return api.sku.previewGrouping(projectId, rule);
+  return api.sku.previewGrouping(projectId, "rule" in input ? input.rule : input);
 }

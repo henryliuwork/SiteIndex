@@ -2,12 +2,12 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
-import type { ConfigSaveOptions, FeedInspectResult, SiteConfig, SiteConfigPatch, SkuGroupingPreview, SkuGroupingRule, WatchedCategory } from "@siteindex/shared";
+import type { ConfigSaveOptions, FeedInspectResult, SiteConfig, SiteConfigPatch, WatchedCategory } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectDataQueries, invalidateProjectSummary, projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Chip, Notice, InfoTooltip, PageFrame, ProjectHeader, ProjectTabPanel, WorkspaceUpdateDialog, ErpConnectionPanel, useToast } from "../components";
-import { fetchSkuGroupingPreview, skuGroupingPreviewQueryKey } from "./project-settings-config/sku-grouping-preview";
-import { recommendedSkuGroupingPattern, simpleSkuGroupingKindOptions, simpleSkuGroupingRuleForSetting, simpleSkuGroupingSettingForRule, simpleSkuGroupingValueError, simpleSkuParentSourceOptions, skuGroupingExample, skuGroupingPresetForRule, skuGroupingPresetOptions, skuGroupingRuleForPreset, trailingNumberPattern, type SimpleSkuGroupingKind, type SimpleSkuGroupingSetting, type SkuGroupingPreset } from "./project-settings-config/sku-grouping-presets";
+import { SkuGroupingEditor } from "./project-settings-config/sku-grouping-editor";
+import { groupingRuleError } from "./project-settings-config/sku-grouping-presets";
 import { configGroupForSection, configSectionGroups, configSectionsForGroup, isConfigSectionId, scrollToConfigSection, type ConfigGroupId, type ConfigSectionId } from "./project-settings-config/section-navigation";
 import { invalidateInventoryForCategoryChange } from "./project-settings-config/inventory-cache";
 import { didBlogRecognitionConfigChange, markBlogRecognitionConfigUpdated } from "./content/blog-recognition";
@@ -270,22 +270,9 @@ export function ProjectSettingsConfigPage() {
   const discountTiersValidation = parseDiscountTiers(discountTiersDraft);
   const discountTiersError = discountTiersDirty ? discountTiersValidation.error : null;
 
-  const grouping = draft?.sku_grouping ?? { enabled: false, rule: { type: "regex", value: recommendedSkuGroupingPattern } as SkuGroupingRule };
-  const parsedSimpleSkuGrouping = simpleSkuGroupingSettingForRule(grouping.rule);
-  const [groupingEditorModeOverride, setGroupingEditorModeOverride] = useState<"simple" | "advanced" | null>(null);
-  const [simpleSkuGroupingDraft, setSimpleSkuGroupingDraft] = useState<SimpleSkuGroupingSetting | null>(null);
-  const groupingEditorMode = groupingEditorModeOverride ?? (parsedSimpleSkuGrouping ? "simple" : "advanced");
-  const simpleSkuGrouping = simpleSkuGroupingDraft ?? parsedSimpleSkuGrouping ?? {
-    kind: "letter-suffix" as const, value: "CP", parentSource: "auto" as const, caseInsensitive: true,
-  };
-  const simpleSkuGroupingError = groupingEditorMode === "simple"
-    ? simpleSkuGroupingValueError(simpleSkuGrouping.kind, simpleSkuGrouping.value) : null;
-  const groupingPreset = skuGroupingPresetForRule(grouping.rule);
-  const advancedRegexRule = grouping.rule.type === "regex" ? grouping.rule : null;
-  const groupingRulePlaceholder = grouping.rule.type === "suffix" ? "-G"
-    : grouping.rule.type === "separator" ? "-"
-      : groupingPreset === "trailing-number" ? trailingNumberPattern
-        : groupingPreset === "recommended-two-digit" ? recommendedSkuGroupingPattern : "^(.+?)-[A-Z]$";
+  const loadedConfig = useRef<SiteConfig | null>(null);
+  const skuRuleError = draft?.sku_grouping && draft.sku_grouping.rule !== loadedConfig.current?.sku_grouping?.rule
+    ? groupingRuleError(draft.sku_grouping.rule) : null;
 
   const categoryPreviewQuery = useQuery({
     queryKey: ["category-preview", id],
@@ -293,12 +280,6 @@ export function ProjectSettingsConfigPage() {
     enabled: Boolean(projectQuery.data),
     staleTime: 60_000,
   });
-  const skuPreviewQuery = useQuery({
-    queryKey: skuGroupingPreviewQueryKey(id, grouping.rule),
-    queryFn: () => fetchSkuGroupingPreview(api, id, grouping.rule),
-    enabled: Boolean(projectQuery.data && draft && !simpleSkuGroupingError),
-  });
-
   const [saving, setSaving] = useState(false);
   const [jsonOpen, setJsonOpen] = useState(false);
   const [jsonText, setJsonText] = useState("");
@@ -319,7 +300,6 @@ export function ProjectSettingsConfigPage() {
   const [categoryDirty, setCategoryDirty] = useState(false);
   const [workspaceUpdateOpen, setWorkspaceUpdateOpen] = useState(false);
   const categoryEditor = useRef<SettingsEditor | null>(null);
-  const loadedConfig = useRef<SiteConfig | null>(null);
   const loadedRevision = useRef<string | null>(null);
 
   useEffect(() => {
@@ -334,11 +314,6 @@ export function ProjectSettingsConfigPage() {
     setDiscountTiersDirty(false);
     setOverrideText(JSON.stringify(projectQuery.data.config.crawl.overrides ?? {}, null, 2));
   }, [id, projectQuery.data]);
-
-  useEffect(() => {
-    setGroupingEditorModeOverride(null);
-    setSimpleSkuGroupingDraft(null);
-  }, [id]);
 
   useEffect(() => {
     if (!requestedLocationKey) {
@@ -370,22 +345,6 @@ export function ProjectSettingsConfigPage() {
 
   const patch = <K extends keyof SiteConfig>(key: K, value: SiteConfig[K]) =>
     setDraft((current) => current ? { ...current, [key]: value } : current);
-
-  const applySimpleSkuGrouping = (next: SimpleSkuGroupingSetting) => {
-    setSimpleSkuGroupingDraft(next);
-    if (!simpleSkuGroupingValueError(next.kind, next.value)) {
-      patch("sku_grouping", { ...grouping, rule: simpleSkuGroupingRuleForSetting(next) });
-    }
-  };
-  const setGroupingEditorMode = (mode: "simple" | "advanced") => {
-    setGroupingEditorModeOverride(mode);
-    if (mode === "simple") {
-      const next = parsedSimpleSkuGrouping ?? {
-        kind: "letter-suffix" as const, value: "CP", parentSource: "auto" as const, caseInsensitive: true,
-      };
-      applySimpleSkuGrouping(next);
-    }
-  };
 
   const patchBrand = <K extends keyof SiteConfig["brand"]>(key: K, value: SiteConfig["brand"][K]) =>
     setDraft((current) => current ? { ...current, brand: { ...current.brand, [key]: value } } : current);
@@ -463,7 +422,7 @@ export function ProjectSettingsConfigPage() {
 
   const save = async (next: SiteConfig = draft!) => {
     if (!next || saving) return false;
-    if (simpleSkuGroupingError) { toast.error(simpleSkuGroupingError); return false; }
+    if (skuRuleError) { toast.error(skuRuleError); return false; }
     if (discountTiersDirty && discountTiersValidation.error) { toast.error(discountTiersValidation.error); return false; }
     let config: SiteConfig;
     try {
@@ -493,6 +452,15 @@ export function ProjectSettingsConfigPage() {
         ...changes.options, ...(loadedRevision.current ? { revision: loadedRevision.current } : {}),
       });
       const refreshed = await api.projects.get(id);
+      if (changes.patch.sku_grouping && config.sku_grouping) {
+        const actual = refreshed.config.sku_grouping;
+        const expected = config.sku_grouping;
+        if (!actual?.rule || actual.enabled !== expected.enabled || actual.mode !== expected.mode
+          || actual.use_fallback_rule !== expected.use_fallback_rule
+          || Object.entries(expected.rule).some(([key, value]) => Reflect.get(actual.rule, key) !== value)) {
+          throw new Error("父子 SKU 配置回读不一致，请重新载入确认。");
+        }
+      }
       if (didBlogRecognitionConfigChange(previousBlogRecognition, saved.content)) {
         markBlogRecognitionConfigUpdated(id);
       }
@@ -531,7 +499,6 @@ export function ProjectSettingsConfigPage() {
     setDiscountTiersDraft(formatDiscountTiers(config.edm?.discount_tiers));
     setDiscountTiersDirty(false);
     setOverrideText(JSON.stringify(config.crawl.overrides ?? {}, null, 2));
-    setSimpleSkuGroupingDraft(null);
     categoryEditor.current?.discard();
   };
 
@@ -556,7 +523,7 @@ export function ProjectSettingsConfigPage() {
     || JSON.stringify(lineDrafts) !== JSON.stringify(lineDraftsFromConfig(loadedConfig.current))
     || discountTiersDraft !== formatDiscountTiers(loadedConfig.current.edm?.discount_tiers)
     || overrideText !== JSON.stringify(loadedConfig.current.crawl.overrides ?? {}, null, 2)
-    || simpleSkuGroupingError
+    || skuRuleError
     || discountTiersError
   ));
 
@@ -615,7 +582,6 @@ export function ProjectSettingsConfigPage() {
     }
   };
 
-  const groupingPreview: SkuGroupingPreview | undefined = skuPreviewQuery.data;
   const watchedCategories = draft?.categories.watched ?? [];
   const availableCategories = categoryPreviewQuery.data?.categories ?? [];
 
@@ -641,7 +607,7 @@ export function ProjectSettingsConfigPage() {
                 </DialogPrimitive.Trigger>
                 <Button
                   variant="primary"
-                  disabled={saving || Boolean(simpleSkuGroupingError) || Boolean(discountTiersError)}
+                  disabled={saving || Boolean(skuRuleError) || Boolean(discountTiersError)}
                   onClick={() => void save()}
                 >
                   {saving ? "保存中…" : "保存配置"}
@@ -895,191 +861,17 @@ export function ProjectSettingsConfigPage() {
                   <ConfigCard
                     id="sku-grouping"
                     title="父子 SKU 聚合规则"
-                    tooltip={
-                      <InfoTooltip
-                        label="父子 SKU 聚合规则说明"
-                        content="虚拟父 SKU 的库存状态按子 SKU 聚合；明确选择 Feed 父 SKU 后使用该父 SKU 自身库存。规则只用于分组展示，不改写原始 SKU。"
-                      />
-                    }
+                    span2
+                    tooltip={<InfoTooltip label="父子 SKU 聚合规则说明" content="自动识别依次使用父 SKU 字段、Feed 变体组和同商品页信息。预览不改写原始 SKU，也不代表父 SKU 库存或在线率。" />}
                   >
-                    <label className="si-config-check si-config-grouping-switch">
-                      <input
-                        type="checkbox"
-                        checked={grouping.enabled}
-                        onChange={(event) => patch("sku_grouping", { ...grouping, enabled: event.target.checked })}
-                      />
-                      <span>启用父子 SKU 分组</span>
-                    </label>
-                    <SelectField
-                      label="规则编辑方式"
-                      value={groupingEditorMode}
-                      options={[
-                        { value: "simple", label: "简单规则" },
-                        { value: "advanced", label: "高级规则" },
-                      ]}
-                      onChange={(value) => setGroupingEditorMode(value as "simple" | "advanced")}
+                    <SkuGroupingEditor
+                      key={id}
+                      id={id}
+                      config={draft.sku_grouping}
+                      onChange={(next) => patch("sku_grouping", next)}
+                      error={skuRuleError}
+                      saving={saving}
                     />
-                    {groupingEditorMode === "simple" ? (
-                      <>
-                        <div className="si-config-grid si-config-grid-2">
-                          <SelectField
-                            label="分组方式"
-                            value={simpleSkuGrouping.kind}
-                            options={simpleSkuGroupingKindOptions}
-                            onChange={(value) => {
-                              const kind = value as SimpleSkuGroupingKind;
-                              applySimpleSkuGrouping({ ...simpleSkuGrouping, kind, value: kind === "letter-suffix" ? "CP" : "-" });
-                            }}
-                          />
-                          <TextField
-                            label={simpleSkuGrouping.kind === "letter-suffix" ? "父 SKU 字母后缀" : "分隔符"}
-                            value={simpleSkuGrouping.value}
-                            placeholder={simpleSkuGrouping.kind === "letter-suffix" ? "例如 CP" : "例如 -"}
-                            onChange={(value) => applySimpleSkuGrouping({ ...simpleSkuGrouping, value })}
-                          />
-                        </div>
-                        <div className="si-config-grid si-config-grid-2">
-                          <SelectField
-                            label="父项来源"
-                            value={simpleSkuGrouping.parentSource}
-                            options={simpleSkuParentSourceOptions}
-                            onChange={(value) => {
-                              applySimpleSkuGrouping({ ...simpleSkuGrouping, parentSource: value as SimpleSkuGroupingSetting["parentSource"] });
-                            }}
-                          />
-                          <label className="si-config-check">
-                            <input
-                              type="checkbox"
-                              checked={simpleSkuGrouping.caseInsensitive}
-                              onChange={(event) => applySimpleSkuGrouping({ ...simpleSkuGrouping, caseInsensitive: event.target.checked })}
-                            />
-                            <span>大小写不敏感</span>
-                          </label>
-                        </div>
-                        {simpleSkuGroupingError ? (
-                          <small className="si-config-grouping-caveat" role="alert">
-                            {simpleSkuGroupingError}预览会在规则有效后更新，保存也会暂时禁用。
-                          </small>
-                        ) : null}
-                      </>
-                    ) : (
-                      <>
-                        <div className="si-config-grouping-rule">
-                          <div className="si-config-grouping-preset">
-                            <SelectField
-                              label="分组规则类型"
-                              value={groupingPreset}
-                              options={skuGroupingPresetOptions}
-                              onChange={(value) => {
-                                patch("sku_grouping", { ...grouping, rule: skuGroupingRuleForPreset(value as SkuGroupingPreset, grouping.rule) });
-                              }}
-                            />
-                            {groupingPreset === "trailing-number" && (
-                              <small className="si-config-grouping-caveat">可能把以数字结尾的普通 SKU 误判为子 SKU，也不识别末尾字母后缀。</small>
-                            )}
-                            {groupingPreset === "cp-parent-any-suffix" && (
-                              <small className="si-config-grouping-caveat">匹配父 SKU 末尾的 CP，并把其后的非空部分作为子 SKU 后缀；若后缀本身也含 CP，请核对下方预览。</small>
-                            )}
-                          </div>
-                          <TextField
-                            label="规则值"
-                            value={grouping.rule.value}
-                            placeholder={groupingRulePlaceholder}
-                            hint={<small className="si-config-field-hint">示例：{skuGroupingExample(grouping.rule)}</small>}
-                            onChange={(value) => patch("sku_grouping", { ...grouping, rule: { ...grouping.rule, value } as SkuGroupingRule })}
-                          />
-                        </div>
-                        {advancedRegexRule ? (
-                          <div className="si-config-grid si-config-grid-2">
-                            <SelectField
-                              label="父项来源"
-                              value={advancedRegexRule.parent_source ?? "derived"}
-                              options={simpleSkuParentSourceOptions}
-                              onChange={(value) => patch("sku_grouping", { ...grouping, rule: { ...advancedRegexRule, parent_source: value as SimpleSkuGroupingSetting["parentSource"] } })}
-                            />
-                            <label className="si-config-check">
-                              <input
-                                type="checkbox"
-                                checked={advancedRegexRule.case_insensitive === true}
-                                onChange={(event) => patch("sku_grouping", { ...grouping, rule: { ...advancedRegexRule, case_insensitive: event.target.checked } })}
-                              />
-                              <span>大小写不敏感</span>
-                            </label>
-                          </div>
-                        ) : null}
-                      </>
-                    )}
-                    <div className="si-config-grouping-preview" aria-live="polite">
-                      <div className="si-config-grouping-preview-heading">
-                        <strong>实时分组预览</strong>
-                        <span>{grouping.enabled ? "Core 全量 SKU 结果" : "预览，未生效"}</span>
-                      </div>
-                      {simpleSkuGroupingError ? (
-                        <p role="alert">{simpleSkuGroupingError}</p>
-                      ) : skuPreviewQuery.isLoading ? (
-                        <p role="status">正在通过 Core 计算全部 SKU 的分组预览…</p>
-                      ) : skuPreviewQuery.isError ? (
-                        <div className="si-config-inline-error" role="alert">
-                          <span>{skuPreviewQuery.error instanceof Error ? skuPreviewQuery.error.message : apiErrorMessage(skuPreviewQuery.error, "父子 SKU 预览失败。")}</span>
-                          <Button size="small" onClick={() => void skuPreviewQuery.refetch()}>重试</Button>
-                        </div>
-                      ) : groupingPreview ? (
-                        <>
-                          <div className="si-config-grouping-stats">
-                            <span><strong>{groupingPreview.parents}</strong> 个父 SKU</span>
-                            <span>已匹配 <strong>{groupingPreview.children}</strong> 个子 SKU</span>
-                            <span>未匹配 <strong>{groupingPreview.unmatched}</strong> 个</span>
-                          </div>
-                          {groupingPreview.parents === 0 ? (
-                            <div className="si-config-inline-error">
-                              <span>
-                                {grouping.rule.type === "regex" && grouping.rule.parent_source === "feed" && groupingPreview.unmatched > 0
-                                  ? "当前规则未识别到分组（Feed 中可能不含父 SKU 行）。"
-                                  : "当前规则未识别到父子 SKU 分组。"}
-                              </span>
-                              {grouping.rule.type === "regex" && grouping.rule.parent_source === "feed" && groupingPreview.unmatched > 0 && (
-                                <Button
-                                  size="small"
-                                  onClick={() => {
-                                    if (groupingEditorMode === "simple") applySimpleSkuGrouping({ ...simpleSkuGrouping, parentSource: "auto" });
-                                    else patch("sku_grouping", { ...grouping, rule: { ...grouping.rule, parent_source: "auto" } as SkuGroupingRule });
-                                  }}
-                                >
-                                  切换为自动模式
-                                </Button>
-                              )}
-                            </div>
-                          ) : groupingPreview.samples.length > 0 ? (
-                            <ul>
-                              {groupingPreview.samples.slice(0, 6).map((item) => (
-                                <li key={item.parent}>
-                                  <code>{item.parent}</code>
-                                  <span>{item.children.length} 个：{item.children.slice(0, 4).join("、")}{item.children.length > 4 ? " …" : ""}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          ) : (
-                            <p>已取得分组计数，Core 未返回样例。</p>
-                          )}
-                          {groupingPreview.collisions?.length ? (
-                            <details className="si-config-grouping-collisions">
-                              <summary>有 {groupingPreview.collisions.length} 个父 SKU 本身也是在售 SKU，已跳过分组</summary>
-                              <ul>
-                                {groupingPreview.collisions.map((collision) => (
-                                  <li key={collision.parent}>
-                                    <code>{collision.parent}</code>
-                                    <span>子 SKU：{collision.children.length ? collision.children.join("、") : "未提供明细"}</span>
-                                  </li>
-                                ))}
-                              </ul>
-                            </details>
-                          ) : null}
-                          <small>计数与样例仅表示规则识别结果，不代表父 SKU 库存或在线率。</small>
-                        </>
-                      ) : (
-                        <p role="status">正在准备分组预览…</p>
-                      )}
-                    </div>
                   </ConfigCard>
 
                   <ConfigCard

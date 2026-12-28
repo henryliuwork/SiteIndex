@@ -1,3 +1,4 @@
+import { isSkuGroupingActive } from "../pages/project-settings-config/sku-grouping-preview";
 import type { EdmCommandInput, EdmCampaignSafetyFinding, ListQuery, SkuImageFilters, SiteIndexApi } from "@siteindex/shared";
 import { isEdmCompatibleImageUrl } from "../pages/edm/image-state";
 import { edmImageRows, fixtures, manualImages, mockFeedImageUrl, mockGalleryUrls, projectConfigs, projectKey, recordsByProject, reply, rowsByProject, selectRows } from "./context";
@@ -43,7 +44,7 @@ function imageRowsForQuery(id: Parameters<SiteIndexApi["edm"]["listImages"]>[0],
   });
   const childrenByParent = new Map<string, string[]>();
   const key = projectKey(id);
-  if (!parentOnly || !projectConfigs[key].sku_grouping?.enabled) return { rows, childrenByParent };
+  if (!parentOnly || !isSkuGroupingActive(projectConfigs[key].sku_grouping)) return { rows, childrenByParent };
 
   const existingSkus = new Set(rows.map((row) => row.sku));
   const stockBySku = new Map(rowsByProject[key].map((row) => [row.sku, row]));
@@ -103,7 +104,7 @@ export function createEdmMock(): SiteIndexApi["edm"] {
       const key = projectKey(id);
       const records = recordsByProject[key].slice(0, fixtures.skus.length);
       const record = records.find((row) => row.sku === sku);
-      const targets = record ? [sku] : projectConfigs[key].sku_grouping?.enabled
+      const targets = record ? [sku] : isSkuGroupingActive(projectConfigs[key].sku_grouping)
         ? rowsByProject[key].filter((row) => row.parent_sku === sku).map((row) => row.sku)
         : [];
       for (const target of targets) {

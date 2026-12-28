@@ -232,12 +232,18 @@ export function createProjectsMock(
       const current = added?.config ?? projectConfigs[key];
       const hadFeed = hasConfiguredFeed(current.crawl.feed_url);
       const next = clone(patch);
-      const updatedConfig = {
-        ...current,
-        ...next,
-        brand: { ...current.brand, ...next.brand },
-        crawl: { ...current.crawl, ...next.crawl },
+      const mergeObjects = <T>(base: T, incoming: unknown): T => {
+        if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return (incoming === undefined ? base : incoming) as T;
+        const baseObj = base && typeof base === "object" && !Array.isArray(base) ? base as Record<string, unknown> : {};
+        const result: Record<string, unknown> = { ...baseObj };
+        for (const [field, val] of Object.entries(incoming as Record<string, unknown>)) {
+          result[field] = val && typeof val === "object" && !Array.isArray(val)
+            ? mergeObjects(baseObj[field], val)
+            : val;
+        }
+        return result as T;
       };
+      const updatedConfig = mergeObjects(current, next);
       if (added) added.config = updatedConfig;
       else projectConfigs[key] = updatedConfig;
       const summary = added?.summary ?? projectSummaries[key];

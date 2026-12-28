@@ -382,32 +382,106 @@ describe("项目设置横向分组与双列配置", () => {
     await waitFor(() => expect(within(list).queryByText("demo-http-v2")).toBeNull());
   }, 20_000);
 
-  it("保留旧高级规则，切换后通过 Core 预览简单规则、父项来源和大小写选项", async () => {
-    const { mockApi } = await renderSettings("/p/demo2/settings/config?section=sku-grouping");
-    const previewGrouping = vi.spyOn(mockApi.sku!, "previewGrouping");
-    const editorMode = await screen.findByLabelText("规则编辑方式") as HTMLSelectElement;
-    expect(editorMode.value).toBe("advanced");
-    expect((screen.getByRole("textbox", { name: /规则值/ }) as HTMLInputElement).value).toBe("-");
+  it("旧正则无损回显，升级只提交 mode，切换分组前保护草稿", async () => {
+    const { updateConfig, mockApi } = await renderSettings("/p/demo/settings/config?section=sku-grouping");
+    const upgrade = await screen.findByRole("button", { name: "切换为自动识别" });
+    expect((screen.getByLabelText("按 SKU 规则") as HTMLInputElement).checked).toBe(true);
+    const radios = screen.getByRole("radiogroup", { name: "识别方式" });
+    expect(within(radios).getAllByRole("radio")).toHaveLength(3);
+    expect(within(document.getElementById("sku-grouping")!).queryByRole("tablist")).toBeNull();
+    const advanced = screen.getByText("高级：自定义规则（旧）");
+    expect(advanced.closest("details")?.open).toBe(false);
+    fireEvent.click(advanced);
+    expect((screen.getByLabelText("正则表达式") as HTMLInputElement).value).toBe("^(.+?)-[A-Z]$");
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await screen.findByText("配置未更改。");
+    expect(updateConfig).not.toHaveBeenCalled();
 
-    fireEvent.change(editorMode, { target: { value: "simple" } });
-    const kind = await screen.findByLabelText("分组方式") as HTMLSelectElement;
-    expect((screen.getByLabelText("父 SKU 字母后缀") as HTMLInputElement).value).toBe("CP");
-    expect((screen.getByLabelText("父项来源") as HTMLSelectElement).value).toBe("auto");
-    expect((screen.getByLabelText("大小写不敏感") as HTMLInputElement).checked).toBe(true);
-    await waitFor(() => expect(previewGrouping).toHaveBeenLastCalledWith("demo2", {
-      type: "regex", value: "^(.+CP)(.+)$", parent_source: "auto", case_insensitive: true,
-    }));
-
-    fireEvent.change(kind, { target: { value: "separator" } });
-    expect((screen.getByLabelText("分隔符") as HTMLInputElement).value).toBe("-");
-    fireEvent.change(screen.getByLabelText("父项来源"), { target: { value: "derived" } });
-    fireEvent.click(screen.getByLabelText("大小写不敏感"));
-    await waitFor(() => expect(previewGrouping).toHaveBeenLastCalledWith("demo2", {
-      type: "regex", value: "^(.+?)-(.+)$", parent_source: "derived", case_insensitive: false,
-    }));
-    await screen.findByText(/有 1 个父 SKU 本身也是在售 SKU/);
-    expect(screen.getByText(/未匹配/)).toBeTruthy();
+    fireEvent.click(upgrade);
+    expect((screen.getByLabelText("自动识别（推荐）") as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByLabelText("父 SKU 示例")).toBeNull();
+    expect(await screen.findByText("Feed 变体组 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "SEO配置" }));
+    await screen.findByRole("dialog", { name: "有未保存的修改" });
+    fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+    const project = await mockApi.projects.get("demo");
+    const persisted = { ...project.config, sku_grouping: { ...project.config.sku_grouping!, mode: "auto" as const } };
+    updateConfig.mockResolvedValueOnce(persisted);
+    vi.mocked(mockApi.projects.get).mockResolvedValueOnce({ ...project, config: persisted });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await screen.findByText("配置已保存。");
+    expect(updateConfig).toHaveBeenCalledWith("demo", { sku_grouping: { mode: "auto" } }, {
+      dirty_paths: ["sku_grouping.mode"], clear: [], revision: "synthetic-revision",
+    });
   }, 20_000);
+
+  it("关闭分组同步 enabled，回读不一致时保留草稿", async () => {
+    const { updateConfig, mockApi } = await renderSettings("/p/demo/settings/config?section=sku-grouping");
+    const original = await mockApi.projects.get("demo");
+    updateConfig.mockResolvedValueOnce(original.config);
+    fireEvent.click(await screen.findByLabelText("不分组"));
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await screen.findByText("配置保存失败，草稿已保留");
+    expect(updateConfig).toHaveBeenCalledWith("demo", { sku_grouping: { enabled: false, mode: "off" } }, {
+      dirty_paths: ["sku_grouping.enabled", "sku_grouping.mode"], clear: [], revision: "synthetic-revision",
+    });
+    expect((screen.getByLabelText("不分组") as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("未归组样例带入补充规则，助手校验多组示例并刷新预览", async () => {
+    const { mockApi } = await renderSettings("/p/demo2/settings/config?section=sku-grouping");
+    const suggest = vi.spyOn(mockApi.sku!, "suggestRule");
+    const preview = vi.spyOn(mockApi.sku!, "previewFamilies");
+    fireEvent.click(await screen.findByLabelText("自动识别（推荐）"));
+    await screen.findByText("同商品页 2");
+    const details = await screen.findByText(/查看未归组 SKU 样例/);
+    fireEvent.click(details);
+    expect(screen.getByText("示例背包 · 蓝色 · 独立单品")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "填入子 SKU 示例" })[0]!);
+    expect((screen.getByLabelText(/启用补充命名规则/) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("子 SKU 示例") as HTMLInputElement).value).toBe("DEMO001CP01B");
+    await screen.findByText(/父 SKU 同名跳过/);
+    expect(screen.getByText(/识别依据冲突/)).toBeTruthy();
+    const parent = screen.getByLabelText("父 SKU 示例");
+    fireEvent.change(parent, { target: { value: "OTHER" } });
+    fireEvent.click(screen.getByRole("button", { name: "自动生成规则" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("必须以父 SKU 开头");
+    fireEvent.change(parent, { target: { value: "DEMO001CP" } });
+    fireEvent.click(screen.getByText("+ 添加第二组示例"));
+    fireEvent.change(screen.getByLabelText("第二组父 SKU 示例"), { target: { value: "ABC" } });
+    fireEvent.change(screen.getByLabelText("第二组子 SKU 示例"), { target: { value: "ABC02A" } });
+    fireEvent.click(screen.getByRole("button", { name: "自动生成规则" }));
+    await screen.findByText(/已生成规则/);
+    expect(suggest).toHaveBeenLastCalledWith("demo2", [
+      { parent: "DEMO001CP", child: "DEMO001CP01B" }, { parent: "ABC", child: "ABC02A" },
+    ]);
+    expect(await screen.findByText("命名规则 2")).toBeTruthy();
+    expect(preview).toHaveBeenLastCalledWith("demo2", expect.objectContaining({
+      mode: "auto", enabled: true, use_fallback_rule: true,
+      rule: { type: "regex", value: "^(.+?)\\d{2}[A-Za-z]{1}$", parent_source: "auto" },
+    }));
+    fireEvent.click(screen.getByLabelText(/启用补充命名规则/));
+    expect(screen.queryByLabelText("子 SKU 示例")).toBeNull();
+  }, 20_000);
+
+  it("原分隔符可编辑，高级正则校验并保留父项来源与大小写", async () => {
+    const { mockApi } = await renderSettings("/p/demo2/settings/config?section=sku-grouping");
+    const preview = vi.spyOn(mockApi.sku!, "previewFamilies");
+    fireEvent.click(await screen.findByLabelText("按 SKU 规则"));
+    fireEvent.click(screen.getByText(/高级：自定义规则/));
+    expect((screen.getByLabelText("分隔符") as HTMLInputElement).value).toBe("-");
+    fireEvent.change(screen.getByLabelText("分隔符"), { target: { value: "_" } });
+    expect(preview).toHaveBeenCalledWith("demo2", { enabled: true, mode: "rule", rule: { type: "separator", value: "_" } });
+    fireEvent.click(screen.getByText("改用正则表达式"));
+    fireEvent.change(screen.getByLabelText("正则表达式"), { target: { value: "(" } });
+    expect((screen.getByRole("button", { name: "保存配置" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("正则表达式"), { target: { value: "^(.+CP)(.+)$" } });
+    fireEvent.change(screen.getByLabelText("父项来源"), { target: { value: "feed" } });
+    fireEvent.click(screen.getByLabelText("大小写不敏感"));
+    expect(preview).toHaveBeenLastCalledWith("demo2", { enabled: true, mode: "rule",
+      rule: { type: "regex", value: "^(.+CP)(.+)$", parent_source: "feed", case_insensitive: true },
+    });
+  }, 15_000);
 
   it("WooCommerce 与 WordPress 平台可分别显示并保存", async () => {
     const { updateConfig } = await renderSettings("/p/demo2/settings/config");

@@ -1,5 +1,6 @@
+import { isSkuGroupingActive } from "../pages/project-settings-config/sku-grouping-preview";
 import type { InventoryEvent, ListQuery, ProductFilters, ProductFull, ProductView, SiteIndexApi } from "@siteindex/shared";
-import { fixtures, productRows, productsByProject, projectKey, recordsByProject, reply, rowsByProject, seoPages, selectRows, tagNamesByProject, tagsByHandle } from "./context";
+import { fixtures, productRows, productsByProject, projectConfigs, projectKey, recordsByProject, reply, rowsByProject, seoPages, selectRows, tagNamesByProject, tagsByHandle } from "./context";
 
 const scenarioMetadata = (missing_fields: string[] = []) => ({
   sources: [{ kind: "mock-index" }], collected_at: null, missing_fields,
@@ -84,7 +85,7 @@ export function createProductsMock(): SiteIndexApi["products"] {
     groupFamily: (id, sku) => reply(() => {
       const records = recordsByProject[projectKey(id)];
       const record = records.find((item) => item.sku === sku);
-      const rows = rowsByProject[projectKey(id)];
+      const rows = isSkuGroupingActive(projectConfigs[projectKey(id)].sku_grouping) ? rowsByProject[projectKey(id)] : [];
       const stock = rows.find((item) => item.sku === sku);
       const child_skus = rows.filter((item) => item.parent_sku === sku).map((item) => item.sku).sort();
       return { data: record ? {
