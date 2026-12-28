@@ -133,8 +133,11 @@
       "properties": {
         "core_keywords": { "type": "array", "items": { "type": "string" } },
         "competitors": { "type": "array", "items": { "type": "string" } },
+        "brand_terms": { "type": "array", "items": { "type": "string" } },
         "title_range": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 },
         "description_range": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 },
+        "thin_content_words": { "type": "integer", "minimum": 50 },
+        "max_url_length": { "type": "integer", "minimum": 40 },
         "ignore_rules": { "type": "array", "items": { "type": "object", "required": ["rule"], "properties": { "url": { "type": "string", "format": "uri" }, "rule": { "type": "string" } } } }
       }
     },
@@ -144,7 +147,16 @@
         "platform": { "enum": ["mailchimp", "wordpress", "other"] },
         "max_products": { "type": "integer", "minimum": 1 },
         "cooldown_days": { "type": "integer", "minimum": 0 },
-        "utm": { "type": "object" },
+        "utm": {
+          "type": "object",
+          "properties": {
+            "source": { "type": "string" },
+            "medium": { "type": "string" },
+            "campaign_template": { "type": "string" }
+          }
+        },
+        "sender_name": { "type": "string" },
+        "reply_to": { "type": "string" },
         "image_priority": { "type": "array", "items": { "enum": ["feed", "manual"] } },
         "discount_tiers": {
           "description": "Optional EDM discount percentages. Values are unique whole percentages from 1 through 99.",

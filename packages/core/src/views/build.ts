@@ -149,6 +149,7 @@ export function buildProductViews(
   const products: ProductView[] = [];
   for (const [handle, variants] of groups) {
     const allVariants = [...variants].sort((a, b) => compareText(a.sku, b.sku));
+    if (allVariants.every((variant) => variant.status === "removed" && variant.removed_reason === "superseded_by_feed")) continue;
     const active = allVariants.filter((variant) => variant.status === "active");
     const selected = active.length ? active : allVariants;
     const lead = selected[0]!;

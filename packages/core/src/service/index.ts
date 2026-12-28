@@ -405,18 +405,27 @@ interface ProductSourceSnapshot {
 }
 
 async function productSourceSnapshot(config: SiteConfig, date: string): Promise<ProductSourceSnapshot | null> {
+  const fallbackWarnings: string[] = [];
   if (feedUrlsFromConfig(config).length) {
-    const items = await readFeeds(config as FeedSiteConfig);
-    const snapshot = toSnapshot(items, config as FeedSiteConfig, date);
-    return { rows: snapshot.rows, emptyReason: emptySnapshotReason(items, snapshot), warnings: [],
-      filtered: snapshot.filtered, feedItems: items.length };
+    try {
+      const items = await readFeeds(config as FeedSiteConfig);
+      const snapshot = toSnapshot(items, config as FeedSiteConfig, date);
+      return { rows: snapshot.rows, emptyReason: emptySnapshotReason(items, snapshot), warnings: [],
+        filtered: snapshot.filtered, feedItems: items.length };
+    } catch (error) {
+      if (config.crawl.auto_collect_products !== true) throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      fallbackWarnings.push(`Feed 地址抓取失败（${reason}），已自动回退站点商品采集`);
+    }
   }
   if (!config.crawl.auto_collect_products) return null;
-  const reasons: string[] = [];
+  const reasons: string[] = [...fallbackWarnings];
+  const withFallbackWarnings = (result: ProductSourceSnapshot): ProductSourceSnapshot =>
+    fallbackWarnings.length ? { ...result, warnings: [...fallbackWarnings, ...result.warnings] } : result;
   const tryShopify = async () => {
     try {
       const store = await collectShopifyProductsJson(config);
-      if (store.rows.length) return { rows: store.rows, emptyReason: "", warnings: store.warnings, filtered: store.filtered };
+      if (store.rows.length) return withFallbackWarnings({ rows: store.rows, emptyReason: "", warnings: store.warnings, filtered: store.filtered });
       if (store.emptyReason) reasons.push(store.emptyReason);
     } catch (error) {
       reasons.push(error instanceof Error ? error.message : "Shopify /products.json 不可用。");
@@ -426,7 +435,7 @@ async function productSourceSnapshot(config: SiteConfig, date: string): Promise<
   const tryWoo = async () => {
     try {
       const store = await collectWooStoreApi(config);
-      if (store.rows.length) return { rows: store.rows, emptyReason: "", warnings: store.warnings, filtered: store.filtered };
+      if (store.rows.length) return withFallbackWarnings({ rows: store.rows, emptyReason: "", warnings: store.warnings, filtered: store.filtered });
       if (store.emptyReason) reasons.push(store.emptyReason);
     } catch (error) {
       reasons.push(error instanceof Error ? error.message : "WooCommerce Store API 不可用。");
@@ -448,12 +457,12 @@ async function productSourceSnapshot(config: SiteConfig, date: string): Promise<
   }
 
   const fallback = await collectWooSitemapHtml(config);
-  return {
+  return withFallbackWarnings({
     rows: fallback.rows,
     emptyReason: [...reasons, fallback.emptyReason].filter(Boolean).join("；"),
     warnings: fallback.warnings,
     filtered: fallback.filtered,
-  };
+  });
 }
 
 function dailyResultCounts(source: ProductSourceSnapshot, daily: { status: string; counts: Record<string, number> }): Record<string, number> {
@@ -1099,9 +1108,15 @@ function mergedCategoryRates(snapshot: ProjectSnapshot): MergedCategoryRate[] {
   }).sort((left, right) => codeUnitCompare(left.category, right.category));
 }
 
+function hasExplicitParentSkus(snapshot: ProjectSnapshot): boolean {
+  if (!snapshot.skuStock.some((row) => Boolean(row.parent_sku))) return false;
+  return Boolean(snapshot.config.crawl.auto_collect_products)
+    || snapshot.config.sku_grouping?.enabled !== false
+    || snapshot.skus.some((row) => row.status === "active" && Boolean(row.parent_sku));
+}
+
 function defaultProductStockRows(snapshot: ProjectSnapshot) {
-  const grouped = snapshot.config.sku_grouping?.enabled
-    || (snapshot.config.crawl.auto_collect_products && snapshot.skuStock.some((row) => row.parent_sku))
+  const grouped = snapshot.config.sku_grouping?.enabled || hasExplicitParentSkus(snapshot)
     ? parentStockRows(snapshot.skuStock, snapshot.asOf,
       snapshot.config.sku_grouping?.enabled
         ? snapshot.config.sku_grouping.rule.type === "regex"
@@ -1487,25 +1502,33 @@ function readmeSection(markdown: string, title: string): { start: number; end: n
   return start < 0 ? null : { start, end: markdown.length, body: markdown.slice(start).trim() };
 }
 
-function extractReadmeSection(markdown: string, title: string): string {
-  return readmeSection(markdown, title)?.body ?? "";
+const README_USER_SECTION_TITLES = {
+  overview: ["项目概况"],
+  focus: ["本月重点与注意事项", "当前重点"],
+  rules: ["工作规则与偏好"],
+} as const;
+
+function findReadmeUserSection(
+  markdown: string,
+  key: keyof typeof README_USER_SECTION_TITLES,
+): { title: string; section: { start: number; end: number; body: string } } | null {
+  for (const title of README_USER_SECTION_TITLES[key]) {
+    const section = readmeSection(markdown, title);
+    if (section) return { title, section };
+  }
+  return null;
 }
 
 function readmeUserBlocks(markdown: string): ReadmeData["user_blocks"] {
   return {
-    overview: extractReadmeSection(markdown, "项目概况"),
-    focus: extractReadmeSection(markdown, "当前重点"),
-    rules: extractReadmeSection(markdown, "工作规则与偏好"),
+    overview: findReadmeUserSection(markdown, "overview")?.section.body ?? "",
+    focus: findReadmeUserSection(markdown, "focus")?.section.body ?? "",
+    rules: findReadmeUserSection(markdown, "rules")?.section.body ?? "",
   };
 }
 
 function missingReadmeUserBlocks(markdown: string): NonNullable<ReadmeData["missing_user_blocks"]> {
-  const headings = [
-    ["overview", "项目概况"],
-    ["focus", "当前重点"],
-    ["rules", "工作规则与偏好"],
-  ] as const;
-  return headings.filter(([, title]) => readmeSection(markdown, title) === null).map(([key]) => key);
+  return (["overview", "focus", "rules"] as const).filter((key) => findReadmeUserSection(markdown, key) === null);
 }
 
 function replaceReadmeSection(markdown: string, title: string, content: string): string {
@@ -2648,8 +2671,7 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
     list: async (id, query) => {
       const snapshot = await load(resolve(id));
       let sourceRows = snapshot.products;
-      if (snapshot.config.sku_grouping?.enabled
-        || (snapshot.config.crawl.auto_collect_products && snapshot.skuStock.some((row) => row.parent_sku))) {
+      if (snapshot.config.sku_grouping?.enabled || hasExplicitParentSkus(snapshot)) {
         try {
           sourceRows = snapshot.config.sku_grouping?.enabled
             ? groupProductRows(snapshot.products, snapshot.skus, snapshot.skuStock,
@@ -2674,7 +2696,18 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       const found = snapshot.products.find((row) => row.handle === handle);
       if (!found) throw siteError("UNKNOWN", "找不到指定产品", handle);
       const seoPage = snapshot.seoPages.find((row) => row.url === found.url);
-      const activeSkuRows = snapshot.skus.filter((row) => row.handle === handle && row.status === "active");
+      const foundProductId = found.product_id?.trim() || "";
+      const sameHandleActive = snapshot.skus.filter((row) => row.handle === handle && row.status === "active");
+      const explicitParents = new Set(
+        sameHandleActive.map((row) => row.parent_sku?.trim() || "").filter(Boolean),
+      );
+      const activeSkuRows = snapshot.skus.filter((row) => {
+        if (row.status !== "active") return false;
+        if (row.handle === handle) return true;
+        if (foundProductId && (row.product_id === foundProductId || row.parent_sku === foundProductId)) return true;
+        if (row.parent_sku && explicitParents.has(row.parent_sku.trim())) return true;
+        return false;
+      });
       const relatedSkuIds = new Set(activeSkuRows.map((row) => row.sku));
       const relatedParents = new Set<string>();
       if (activeSkuRows.length > 0 && snapshot.config.sku_grouping?.enabled) {
@@ -2699,22 +2732,43 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       const mediaBySku = latestLedgerRows(snapshot.skuMedia.filter((row) => row.image_role === "main"), "sku");
       const product = applyProductManualImage(found, mediaBySku, relatedParents.size === 1 ? [...relatedParents] : []);
       const stockBySku = new Map(snapshot.skuStock.map((row) => [row.sku, row]));
+      const latestBySku = new Map(snapshot.latest.map((row) => [row.sku, row]));
+      const skuById = new Map(snapshot.skus.map((row) => [row.sku, row]));
       const variants: ProductVariantStock[] = [...relatedSkuIds].sort(compareKeys).flatMap((sku) => {
         const stock = stockBySku.get(sku);
-        return stock ? [{
-          sku: stock.sku,
-          title: stock.title,
-          stock_status: stock.stock_status,
-          since: stock.since,
-          days_in_status: stock.days_in_status,
-          price: stock.price,
-          history_30d: stock.history_30d,
-          online_rate_30d: stock.online_rate_30d,
-        }] : [];
+        if (stock) {
+          return [{
+            sku: stock.sku,
+            title: stock.title,
+            stock_status: stock.stock_status,
+            since: stock.since,
+            days_in_status: stock.days_in_status,
+            price: stock.price,
+            history_30d: stock.history_30d,
+            online_rate_30d: stock.online_rate_30d,
+          }];
+        }
+        const record = skuById.get(sku);
+        if (!record) return [];
+        const latestRow = latestBySku.get(sku);
+        const since = latestRow?.since ?? record.first_seen;
+        return [{
+          sku: record.sku,
+          title: record.title,
+          stock_status: latestRow?.stock_status ?? "unknown",
+          since,
+          days_in_status: Math.max(
+            0,
+            Math.round((Date.parse(`${snapshot.asOf}T00:00:00Z`) - Date.parse(`${since}T00:00:00Z`)) / 86_400_000) + 1,
+          ),
+          price: record.price,
+          history_30d: "-".repeat(30),
+          online_rate_30d: null,
+        }];
       });
       return {
         product,
-        skus: snapshot.skus.filter((row) => row.handle === handle),
+        skus: activeSkuRows.length ? activeSkuRows : snapshot.skus.filter((row) => row.handle === handle),
         variants,
         details: snapshot.productDetails.find((row) => row.handle === handle) ?? null,
         seo: seoPage ? {
@@ -3409,19 +3463,20 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         if (options?.revision !== undefined && options.revision !== configRevision(current)) {
           throw siteError("CONFIG_INVALID", "README 已在别处更新，请刷新后再保存。");
         }
-        const titles = { overview: "项目概况", focus: "当前重点", rules: "工作规则与偏好" };
+        const blockKeys = ["overview", "focus", "rules"] as const;
         if (options && !options.dirty_paths && !options.clear) throw siteError("CONFIG_INVALID", "README 保存必须指定修改的区块。");
-        const selected = new Set(options ? [...(options.dirty_paths ?? []), ...(options.clear ?? [])] : Object.keys(titles));
+        const selected = new Set<string>(options ? [...(options.dirty_paths ?? []), ...(options.clear ?? [])] : blockKeys);
         let markdown = current || "# 项目说明\n";
         for (const key of selected) {
-          if (!Object.hasOwn(titles, key)) throw siteError("CONFIG_INVALID", "README 区块无效。", key);
-          const section = key as keyof typeof titles;
+          if (!(blockKeys as readonly string[]).includes(key)) throw siteError("CONFIG_INVALID", "README 区块无效。", key);
+          const section = key as keyof typeof README_USER_SECTION_TITLES;
           const value = options?.clear?.includes(section) ? "" : blocks[section];
           if (typeof value !== "string") throw siteError("CONFIG_INVALID", "README 区块内容无效。", key);
           if (options && !value.trim() && !options.clear?.includes(section) && readmeUserBlocks(current)[section]) {
             throw siteError("CONFIG_INVALID", "清空已有 README 区块需要明确的清空操作。", key);
           }
-          markdown = replaceReadmeSection(markdown, titles[section], value);
+          const targetTitle = findReadmeUserSection(markdown, section)?.title ?? README_USER_SECTION_TITLES[section][0];
+          markdown = replaceReadmeSection(markdown, targetTitle, value);
         }
         if (!selected.size || markdown === current) return;
         await atomicWrite(readmePath, markdown);

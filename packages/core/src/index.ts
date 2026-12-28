@@ -10,6 +10,7 @@ export { pathsForProject, resolveProjectLayout } from "./io/project-layout";
 export { readCsv, writeCsv } from "./io/csv";
 export { compareKeys } from "./io/compare";
 export { sanitizeProductImageUrl } from "./products/image-url";
+export { productPageUrlKey } from "./products/url-identity";
 export { readJsonl, writeJsonl } from "./io/jsonl";
 export { renderEdm } from "./edm-render";
 export type { EdmRenderOptions, EdmRenderResult } from "./edm-render";

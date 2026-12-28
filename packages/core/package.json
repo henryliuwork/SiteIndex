@@ -10,6 +10,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
+    "test": "pnpm --dir ../.. exec vitest run packages/core/test",
     "bench": "tsx scripts/bench-daily.ts"
   },
   "dependencies": {
