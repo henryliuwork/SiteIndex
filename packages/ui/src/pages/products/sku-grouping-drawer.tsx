@@ -89,11 +89,12 @@ export function SkuGroupingRuleDrawer({
           <>
             <DrawerSection title="匹配概览" meta={!api.sku?.previewFamilies ? "旧版预览仅按命名规则计算" : undefined}>
               <DrawerMetricGrid
-                columns={3}
+                columns={(preview.page_discovered ?? 0) > 0 ? 4 : 3}
                 items={[
                   { label: "父 SKU", value: `${preview.parents} 个` },
                   { label: "已匹配子 SKU", value: `${preview.children} 个`, tone: "ok" },
-                  { label: "未匹配 SKU", value: `${preview.unmatched} 个`, tone: preview.unmatched > 0 ? "warn" : "default" },
+                  { label: "Feed 未归组", value: `${preview.unmatched} 个`, tone: preview.unmatched > 0 ? "warn" : "default" },
+                  ...((preview.page_discovered ?? 0) > 0 ? [{ label: "页面发现暂不处理", value: `${preview.page_discovered} 个` }] : []),
                 ]}
               />
             </DrawerSection>
@@ -125,6 +126,13 @@ export function SkuGroupingRuleDrawer({
               <DrawerSection title="未归组 SKU 样例">
                 <DrawerList ariaLabel="未归组 SKU 样例" items={preview.unmatched_samples.slice(0, 6).map(item => ({
                   key: item.sku, primary: item.sku, secondary: item.title, trailing: unmatchedLabels[item.reason],
+                }))} />
+              </DrawerSection>
+            )}
+            {!!preview.page_discovered_samples?.length && (
+              <DrawerSection title="页面发现产品（暂不处理）">
+                <DrawerList ariaLabel="页面发现产品" items={preview.page_discovered_samples.slice(0, 6).map(item => ({
+                  key: item.sku, primary: item.sku, secondary: item.title, trailing: "暂不处理",
                 }))} />
               </DrawerSection>
             )}
