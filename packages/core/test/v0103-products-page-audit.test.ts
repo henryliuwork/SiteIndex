@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathsFor, type ProductDetails, type SiteConfig, type SkuRecord } from "@siteindex/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolveSkuFamilies } from "../src/inventory/sku-families";
 import { readJsonl, writeJsonl } from "../src/io/jsonl";
 import { runWeekly } from "../src/jobs/weekly";
 import { groupProductRows } from "../src/products/parent-view";
@@ -95,8 +96,11 @@ describe("v0.10.3 positive prices and product source", () => {
       const skus = [sku("P", 0, source), sku("P-1", 30, "page"), sku("P-2", 40, "page")];
       const expected = source === "page" ? "page" : "feed";
       expect(views(skus.map((item) => ({ ...item, handle: "shared" })))[0]?.source).toBe(expected);
-      expect(groupProductRows(views(skus), skus, [], rule, true)[0]?.source).toBe(expected);
       expect(groupProductRows(views(skus), skus, [], rule, false).find((row) => row.product_id === "P-1"))
+        .toMatchObject({ source: "page", row_kind: "single" });
+      const manual = resolveSkuFamilies(skus, { enabled: true, rule, examples: [{ parent: "P", child: "P-1 P-2" }] });
+      expect(groupProductRows(views(skus), skus, [], manual, true)[0]).toMatchObject({ source: expected, row_kind: "parent" });
+      expect(groupProductRows(views(skus), skus, [], manual, false).find((row) => row.product_id === "P-1"))
         .toMatchObject({ source: "page", row_kind: "child" });
     }
     const skus = [sku("P-1", 30), { ...sku("SOLO", 0, "page"), handle: "P-1" }];

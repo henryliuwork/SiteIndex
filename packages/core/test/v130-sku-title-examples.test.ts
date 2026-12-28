@@ -39,10 +39,15 @@ it("synthesizes independent branches and binds exceptions in both modes", () => 
       expect(result.reasonByChild.get(child)).toBe("manual");
       expect(result.parentByChild.get(child)).toBe(parent);
     }
-    expect(Object.fromEntries(result.parentByChild)).toMatchObject({
-      DEMO002CP03R: "DEMO002CP", "HB-200-BLUE": "HB-200", "10026-8PK": "10026",
-    });
-    expect(result.byReason).toMatchObject({ manual: 7, rule: 3 });
+    expect(result.parentByChild.get("DEMO002CP03R")).toBe("DEMO002CP");
+    if (mode === "auto") {
+      expect(result.byReason).toMatchObject({ manual: 7, item_group: 1, rule: 0 });
+      expect(result.unmatched).toEqual(["10026-8PK", "HB-200-BLUE"]);
+    } else {
+      expect(result.parentByChild.get("HB-200-BLUE")).toBe("HB-200");
+      expect(result.parentByChild.get("10026-8PK")).toBe("10026");
+      expect(result.byReason).toMatchObject({ manual: 7, item_group: 0, rule: 3 });
+    }
   }
 });
 

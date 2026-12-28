@@ -1,4 +1,4 @@
-const STRIPPED_PRODUCT_QUERY = /^(?:utm_|mc_|attribute_|pa_|gclid$|gbraid$|wbraid$|srsltid$|fbclid$|_ga$|variant$|variant_id$|color$|size$|material$|pattern$|style$|option$|options$)/i;
+const STRIPPED_PRODUCT_QUERY = /^(?:utm_|mc_|attribute_|pa_|gclid$|gbraid$|wbraid$|srsltid$|fbclid$|_ga$|variant$|variant_id$|color$|size$|material$|pattern$|style$|option$|options$|variation_id$|child_id$|simple_id$|oid$|v$|sku$|selected_[a-z0-9_]+$|super_attribute(?:\[.*\])?$)/i;
 
 /**
  * 归一化商品页面 URL 标识键：

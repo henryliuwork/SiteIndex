@@ -4,6 +4,7 @@ import { gunzipSync } from "node:zlib";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { EXIT, type SiteIndexErrorCode, type SkuAttributes, type StockStatus } from "@siteindex/shared";
 import { atomicWrite } from "../io/atomic-write";
+import { isPlausibleVariantStem, safeCommonSkuStem } from "../inventory/sku-family-title";
 import { sanitizeProductImageUrl } from "../products/image-url";
 
 export type { StockStatus };
@@ -12,6 +13,7 @@ export type FeedItem = Record<string, string | string[] | undefined>;
 export type FeedSnapshot = Record<string, unknown> & {
   sku: string;
   product_id: string;
+  parent_sku?: string;
   handle: string;
   title: string;
   variant_title: string | null;
@@ -432,6 +434,7 @@ export function toSnapshot(items: readonly FeedItem[], site: FeedSiteConfig, tod
   const stats: Record<string, number> = {};
   const rows: FeedSnapshot[] = [];
   const groups = new Map<string, { row: FeedSnapshot; item: FeedItem }[]>();
+  const canonicalGroups = new Map<string, { row: FeedSnapshot; item: FeedItem }[]>();
   const count = (key: string) => { stats[key] = (stats[key] ?? 0) + 1; };
 
   for (const item of items) {
@@ -455,7 +458,13 @@ export function toSnapshot(items: readonly FeedItem[], site: FeedSiteConfig, tod
     const [category, categories] = categoryOf(item, cfg, url);
     const qtyText = String(item.quantity || item.sell_on_google_quantity || "");
     const qty = /^\d+$/.test(qtyText) ? Number.parseInt(qtyText, 10) : null;
-    const groupId = String(item.item_group_id ?? "");
+    const explicitParent = String(item.parent_sku ?? item.configurable_sku ?? item.master_sku ?? "").trim();
+    let groupId = String(item.item_group_id ?? item.item_groupid ?? item.itemgroupid ?? item.group_id
+      ?? item.parent_id ?? item.parent_item_id ?? explicitParent).trim();
+    if (!groupId) {
+      const shopifyMatch = /^shopify_[a-z]{2}_(\d+)_\d+$/i.exec(String(item.id ?? "").trim());
+      if (shopifyMatch) groupId = shopifyMatch[1]!;
+    }
     const productTypeRaw = cleanPlainText(item.product_type ?? item.google_product_category, 200);
     const description = cleanPlainText(item.description ?? item.short_description, 300);
     const highlights = extractFeedHighlights(item);
@@ -470,6 +479,7 @@ export function toSnapshot(items: readonly FeedItem[], site: FeedSiteConfig, tod
     const row: FeedSnapshot = {
       sku,
       product_id: groupId || String(item.id ?? ""),
+      ...(explicitParent && explicitParent !== sku ? { parent_sku: explicitParent } : {}),
       handle: handleOf(item, url),
       title: String(item.title || sku),
       variant_title: null,
@@ -489,11 +499,23 @@ export function toSnapshot(items: readonly FeedItem[], site: FeedSiteConfig, tod
       qty,
     };
     rows.push(row);
-    if (groupId) {
-      const members = groups.get(groupId) ?? [];
+    const key = groupId || (item.canonical_link && cleanUrl(String(item.canonical_link).trim(), site.base_url));
+    if (key) {
+      const index = groupId ? groups : canonicalGroups;
+      const members = index.get(key) ?? [];
       members.push({ row, item });
-      groups.set(groupId, members);
+      index.set(key, members);
     }
+  }
+
+  for (const [url, members] of canonicalGroups) {
+    if (members.length < 2) continue;
+    const skus = members.map(({ row }) => row.sku);
+    const stem = safeCommonSkuStem(skus);
+    const handle = handleOf(members[0]!.item, url);
+    const groupId = isPlausibleVariantStem(stem, skus) ? stem : handle;
+    for (const { row } of members) row.handle = handle;
+    groups.set(groupId, [...(groups.get(groupId) ?? []), ...members]);
   }
 
   for (const [groupId, members] of groups) {
