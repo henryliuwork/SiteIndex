@@ -1,14 +1,39 @@
-export type ConfigGroupId = "basic-brand" | "sources-crawl" | "products-categories" | "content-integrations" | "files";
-export type ConfigSectionId = "basic" | "brand" | "readme" | "source" | "crawl" | "blog-recognition" | "sku-grouping" | "watched-categories" | "categories" | "seo" | "edm" | "integrations" | "files";
+export type ConfigGroupId =
+  | "brand-info"
+  | "data-crawl"
+  | "content-processing"
+  | "seo-config"
+  | "edm-config"
+  | "mcp-config"
+  | "files";
+
+export type ConfigSectionId =
+  | "basic"
+  | "brand"
+  | "readme"
+  | "source"
+  | "crawl"
+  | "blog-recognition"
+  | "sku-grouping"
+  | "watched-categories"
+  | "categories"
+  | "seo"
+  | "edm"
+  | "integrations"
+  | "mcp"
+  | "files";
+
 export type ConfigSectionLink = readonly [ConfigSectionId, string];
 
 type ConfigSectionGroup = { id: ConfigGroupId; label: string; sections: readonly ConfigSectionLink[] };
 
 export const configSectionGroups: readonly ConfigSectionGroup[] = [
-  { id: "basic-brand", label: "基本与品牌", sections: [["basic", "基本信息"], ["brand", "品牌"], ["readme", "项目说明（README）"]] },
-  { id: "sources-crawl", label: "数据源与抓取", sections: [["source", "数据源"], ["crawl", "抓取"], ["blog-recognition", "博客识别"]] },
-  { id: "products-categories", label: "产品与分类", sections: [["sku-grouping", "父子 SKU"], ["watched-categories", "关注分类"], ["categories", "分类识别"]] },
-  { id: "content-integrations", label: "内容与集成", sections: [["seo", "SEO"], ["edm", "EDM"], ["integrations", "集成与预留数据源"]] },
+  { id: "brand-info", label: "品牌信息", sections: [["basic", "站点与市场"], ["brand", "品牌定位"], ["readme", "项目说明（README）"]] },
+  { id: "data-crawl", label: "数据抓取", sections: [["source", "商品数据源（GMC Feed）"], ["crawl", "站点地图与抓取策略"]] },
+  { id: "content-processing", label: "内容处理", sections: [["sku-grouping", "父子 SKU 聚合规则"], ["blog-recognition", "博客识别与关注分类"], ["watched-categories", "库存页关注分类"], ["categories", "分类设置"]] },
+  { id: "seo-config", label: "SEO配置", sections: [["seo", "关键词与竞争监控"]] },
+  { id: "edm-config", label: "EDM配置", sections: [["edm", "选品规则与促销档位"]] },
+  { id: "mcp-config", label: "MCP配置", sections: [["mcp", "MCP 服务列表"], ["integrations", "外部工具绑定（LinkFlow）"]] },
   { id: "files", label: "本地文件", sections: [["files", "本地文件校验"]] },
 ] as const;
 

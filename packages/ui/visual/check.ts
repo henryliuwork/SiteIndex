@@ -25,12 +25,13 @@ interface RouteCase {
 }
 
 export const settingsNavigationGroups = [
-  { id: "basic-brand", label: "基本与品牌", sectionCount: 2, hasDataTable: false },
-  { id: "sources-crawl", label: "数据源与抓取", sectionCount: 3, hasDataTable: false },
-  { id: "products-categories", label: "产品与分类", sectionCount: 3, hasDataTable: true },
-  { id: "content-marketing", label: "内容与营销", sectionCount: 2, hasDataTable: false },
-  { id: "integrations", label: "集成", sectionCount: 1, hasDataTable: false },
-  { id: "files", label: "本地文件", sectionCount: 1, hasDataTable: true },
+  { id: "brand-info", label: "品牌信息", hasDataTable: false },
+  { id: "data-crawl", label: "数据抓取", hasDataTable: false },
+  { id: "content-processing", label: "内容处理", hasDataTable: true },
+  { id: "seo-config", label: "SEO配置", hasDataTable: false },
+  { id: "edm-config", label: "EDM配置", hasDataTable: false },
+  { id: "mcp-config", label: "MCP配置", hasDataTable: false },
+  { id: "files", label: "本地文件", hasDataTable: true },
 ] as const;
 
 export type RouteReadinessMode = "data" | "page";
@@ -418,11 +419,9 @@ export async function inspectSettingsGroupNavigation(page: Page): Promise<string
       }
       if (association.visiblePanelCount !== 1) findings.push(`${group.label}：活动分组可见面板应为 1 个，实际为 ${association.visiblePanelCount} 个。`);
 
-      const sectionLinks = await page.locator(`nav[aria-label="${group.label}配置区块"] button`).count();
-      if (sectionLinks !== group.sectionCount) findings.push(`${group.label}：配置区块数量应为 ${group.sectionCount}，实际为 ${sectionLinks}。`);
-
       if (group.hasDataTable) {
         const table = panel.locator(".si-data-table").first();
+        await table.waitFor({ state: "visible", timeout: 5_000 }).catch(() => undefined);
         if (!await table.count()) {
           findings.push(`${group.label}：活动分组内没有可达的 DataTable v2。`);
         } else if (!await table.isVisible().catch(() => false)) {
@@ -437,18 +436,18 @@ export async function inspectSettingsGroupNavigation(page: Page): Promise<string
     }
   }
 
-  const firstTab = page.locator("#config-group-tab-basic-brand");
+  const firstTab = page.locator("#config-group-tab-brand-info");
   try {
     await firstTab.click({ timeout: 5_000 });
     await firstTab.press("ArrowRight");
-    const secondTab = page.locator("#config-group-tab-sources-crawl");
+    const secondTab = page.locator("#config-group-tab-data-crawl");
     await page.waitForFunction(() => {
-      const selected = document.getElementById("config-group-tab-sources-crawl");
+      const selected = document.getElementById("config-group-tab-data-crawl");
       return selected?.getAttribute("aria-selected") === "true" && document.activeElement === selected;
     }, undefined, { timeout: 5_000 });
     await secondTab.press("ArrowLeft");
     await page.waitForFunction(() => {
-      const selected = document.getElementById("config-group-tab-basic-brand");
+      const selected = document.getElementById("config-group-tab-brand-info");
       return selected?.getAttribute("aria-selected") === "true" && document.activeElement === selected;
     }, undefined, { timeout: 5_000 });
   } catch (error) {

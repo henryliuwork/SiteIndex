@@ -20,8 +20,9 @@ describe("项目任务指令", () => {
 
   it("内容机会只用有证据的项目记录和快照日期，不凑数、不发布", () => {
     const instruction = buildContentOpportunityInstruction(project);
-    expect(instruction).toContain("seo-audit");
-    expect(instruction).toContain("blog-writer");
+    expect(instruction).toContain("siteindex-seo-audit");
+    expect(instruction).toContain("siteindex-blog-writer");
+    expect(instruction).not.toMatch(/(?<![\w-])(?:seo-audit|blog-writer)(?![\w-])/);
     expect(instruction).toContain("workspace.paths.seo.audit");
     expect(instruction).toContain("workspace.paths.seo.blog");
     expect(instruction).toContain("DATA_ROOT");
@@ -37,8 +38,9 @@ describe("项目任务指令", () => {
 
   it("未指定 URL 时仅处理已记录的 pending_review 条目", () => {
     const instruction = buildContentReviewInstruction(project);
-    expect(instruction).toContain("seo-audit");
-    expect(instruction).toContain("blog-writer");
+    expect(instruction).toContain("siteindex-seo-audit");
+    expect(instruction).toContain("siteindex-blog-writer");
+    expect(instruction).not.toMatch(/(?<![\w-])(?:seo-audit|blog-writer)(?![\w-])/);
     expect(instruction).toContain("workspace.paths.seo.audit");
     expect(instruction).toContain("workspace.paths.seo.blog");
     expect(instruction).toContain("siteindex todo list demo --status pending_review");
@@ -50,7 +52,9 @@ describe("项目任务指令", () => {
   it("指定 URL 时只复核该 URL 并保留单页简报入口", () => {
     const url = "https://demo-store.example.test/blog/synthetic-guide";
     const instruction = buildContentReviewInstruction(project, url);
-    expect(instruction).toContain("seo-audit");
+    expect(instruction).toContain("siteindex-seo-audit");
+    expect(instruction).toContain("siteindex-blog-writer");
+    expect(instruction).not.toMatch(/(?<![\w-])(?:seo-audit|blog-writer)(?![\w-])/);
     expect(instruction).toContain("workspace.paths.seo.audit");
     expect(instruction).toContain(`本次唯一目标 URL：${url}`);
     expect(instruction).toContain("复制内容更新简报");
@@ -66,7 +70,8 @@ describe("项目任务指令", () => {
       rows: [],
     });
     expect(instruction).toContain("C:/synthetic/demo-project");
-    expect(instruction).toContain("stock-report Skill");
+    expect(instruction).toContain("siteindex-stock-report Skill");
+    expect(instruction).not.toMatch(/(?<![\w-])stock-report(?![\w-])/);
     expect(instruction).toContain("合成品牌");
     expect(instruction).toContain("2026-11-21T00:00:00.000Z 至 2026-12-20T00:00:00.000Z");
     expect(instruction).toContain("库存核查、分类排序、推广风险和选品建议");

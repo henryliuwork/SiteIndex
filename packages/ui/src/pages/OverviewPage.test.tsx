@@ -316,6 +316,8 @@ describe("OverviewPage 布局和操作", () => {
     expect(document.querySelector<HTMLDetailsElement>(".si-overview-readme")?.open).toBe(false);
     fireEvent.click(screen.getByText("README · 项目概况"));
     expect(document.querySelector<HTMLDetailsElement>(".si-overview-readme")?.open).toBe(true);
+    expect(screen.getByText("本月重点与注意事项")).toBeTruthy();
+    expect(screen.queryByText("当前重点")).toBeNull();
     expect(document.querySelector(".si-overview-content > .si-page-header")).toBeNull();
     expect(document.querySelector<HTMLDetailsElement>(".si-overview-instruction")?.open).toBe(false);
     expect(document.querySelector(".si-overview-instruction")?.textContent).toContain("Agent 接入指令");
@@ -357,7 +359,7 @@ describe("OverviewPage 布局和操作", () => {
     expect(await screen.findByText("暂无运行记录，可在运行页启动任务。")).toBeTruthy();
     expect(screen.getByText("暂无 README 项目概况。").classList.contains("si-overview-readme-empty")).toBe(true);
     expect(screen.queryByText("暂无变更记录。")).toBeNull();
-    expect(screen.queryByText("当前重点")).toBeNull();
+    expect(screen.queryByText("本月重点与注意事项")).toBeNull();
   });
 
   it("把快捷操作结果显示为 Toast", async () => {
