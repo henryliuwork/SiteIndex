@@ -4,11 +4,12 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ExternalLink, Image as ImageIcon } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import type { EdmCommandInput, EdmSkuIndexExportResult, JobResult, ListQuery, MediaPrepareSkuResult, RunLog, SkuGroupingRule, SkuImageFilters, SkuImageRow, StockStatus } from "@siteindex/shared";
+import type { EdmCommandInput, EdmSkuIndexExportResult, JobResult, ListQuery, MediaPrepareSkuResult, RunLog, SkuImageFilters, SkuImageRow, StockStatus } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, DetailPanel, Drawer, DrawerFooter, DrawerSection, DrawerState, FilterBar, FilterCheckbox, FilterPill, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
 import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
+import { isSkuGroupingActive } from "./project-settings-config/sku-grouping-preview";
 import { SkuGroupingRuleDrawer } from "./products/sku-grouping-drawer";
 import { getEdmMediaCapability } from "./edm/media-capability";
 import { edmMediaJobMonitor, type EdmMediaRunSnapshot } from "./edm/media-job-monitor";
@@ -387,7 +388,7 @@ function EdmPageContent({
     baseUrl: siteUrl,
   };
   const queryClient = useQueryClient();
-  const groupingEnabled = skuGrouping?.enabled === true;
+  const groupingEnabled = isSkuGroupingActive(skuGrouping);
   const mediaRunSnapshot = useSyncExternalStore(
     edmMediaJobMonitor.subscribe,
     () => edmMediaJobMonitor.getSnapshot(id),
@@ -590,7 +591,6 @@ function EdmPageContent({
     || mediaDisplaySelection.kind === "history-truncated"
     || (historyHasStartupFailure && showFailedMediaStartError)
     || (isMockApi ? mediaDemoOpen : canUploadToWordPress && (mediaRunBusy || Boolean(visibleMediaRunMessage)));
-  const groupingRule: SkuGroupingRule = skuGrouping?.rule ?? { type: "separator", value: "-" };
   const summary = summaryQuery.data;
   const columns = useMemo(() => imageColumns(id, manualImageDraftsRef), [id]);
   const currentView: ImageView = query.filters?.view ?? "all";
@@ -1010,7 +1010,7 @@ function EdmPageContent({
       open={groupingDrawerOpen}
       onOpenChange={setGroupingDrawerOpen}
       projectId={id}
-      rule={groupingRule}
+      grouping={skuGrouping}
       title="配置父子 SKU 规则"
       helpText="仅当项目启用分组后，EDM 图片列表才会筛选父 SKU。预览由 Core 计算。"
       notice={<Notice tone="warn" title="当前未启用父子 SKU 分组">“仅展示父 SKU”暂时不会改变 EDM 图片列表。先在项目设置中启用规则，再返回这里筛选。</Notice>}

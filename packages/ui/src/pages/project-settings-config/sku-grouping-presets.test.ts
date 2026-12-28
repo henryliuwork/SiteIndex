@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cpParentSkuPattern, recommendedSkuGroupingPattern, simpleSkuGroupingRuleForSetting, simpleSkuGroupingSettingForRule, simpleSkuGroupingValueError, skuGroupingExample, skuGroupingPresetForRule, skuGroupingPresetOptions, skuGroupingRuleForPreset, trailingNumberPattern } from "./sku-grouping-presets";
+import { cpParentSkuPattern, recommendedSkuGroupingPattern, simpleSkuGroupingRuleForSetting, simpleSkuGroupingSettingForRule, simpleSkuGroupingValueError, groupingRuleError, modeLabels, trailingNumberPattern } from "./sku-grouping-presets";
 
 describe("SKU 分组预设", () => {
   it("保留旧规则并将指定的新规则标为推荐", () => {
@@ -45,17 +45,11 @@ describe("SKU 分组预设", () => {
     expect(expression.test("DEMO001AB12")).toBe(false);
   });
 
-  it("默认推荐新预设，同时保留旧规则及其各自的即时示例", () => {
-    expect(skuGroupingRuleForPreset("recommended-two-digit", { type: "regex", value: "custom" })).toEqual({ type: "regex", value: recommendedSkuGroupingPattern });
-    expect(skuGroupingPresetForRule({ type: "regex", value: recommendedSkuGroupingPattern })).toBe("recommended-two-digit");
-    expect(skuGroupingPresetForRule({ type: "regex", value: trailingNumberPattern })).toBe("trailing-number");
-    expect(skuGroupingExample({ type: "regex", value: recommendedSkuGroupingPattern })).toBe("DEMO001CP01 → DEMO001CP");
-    const cpParentRule = { type: "regex", value: cpParentSkuPattern, parent_source: "feed" } as const;
-    expect(skuGroupingRuleForPreset("cp-parent-any-suffix", { type: "regex", value: "custom" })).toEqual(cpParentRule);
-    expect(skuGroupingPresetForRule(cpParentRule)).toBe("cp-parent-any-suffix");
-    expect(skuGroupingPresetForRule({ type: "regex", value: cpParentSkuPattern })).toBe("custom-regex");
-    expect(skuGroupingExample({ type: "regex", value: cpParentSkuPattern })).toBe("DEMO001CP1 → DEMO001CP；DEMO001CP01BLUE → DEMO001CP");
-    expect(skuGroupingPresetOptions.some((option) => option.value === "custom-regex")).toBe(true);
+  it("只有三种识别方式，高级规则保留旧类型并校验输入", () => {
+    expect(Object.keys(modeLabels)).toEqual(["auto", "rule", "off"]);
+    expect(groupingRuleError({ type: "suffix", value: "-A" })).toBeNull();
+    expect(groupingRuleError({ type: "separator", value: " " })).toBeTruthy();
+    expect(groupingRuleError({ type: "regex", value: "(" })).toBeTruthy();
   });
 
   it("为字母后缀简单规则生成非空子项、默认实际父项且大小写不敏感的 Core 规则", () => {

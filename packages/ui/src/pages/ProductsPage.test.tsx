@@ -139,6 +139,7 @@ async function renderProductsPage(options: {
   stockRows?: SkuStockView[];
   detail?: ProductFull;
   groupingEnabled?: boolean;
+  groupingMode?: "auto" | "rule" | "off";
   feedlessCollection?: boolean;
   syncAt?: string;
   initialPath?: string;
@@ -173,7 +174,7 @@ async function renderProductsPage(options: {
       config: {
         ...project.config,
         crawl: options.feedlessCollection ? { ...project.config.crawl, feed_url: "", auto_collect_products: true } : project.config.crawl,
-        sku_grouping: { enabled: options.groupingEnabled !== false, rule: { type: "regex" as const, value: "^(.+?)\\d{2}$" } },
+        sku_grouping: { mode: options.groupingMode, enabled: options.groupingEnabled !== false, rule: { type: "regex" as const, value: "^(.+?)\\d{2}$" } },
       },
     };
   });
@@ -1009,6 +1010,23 @@ describe("合并后的产品管理表", () => {
       expect(within(table).queryByText("DEMO-WEB-054")).toBeNull();
     });
   });
+
+  it("自动模式优先于旧开关，抽屉显示结构依据、未归组原因与设置入口", async () => {
+    const mock = await renderProductsPage({ groupingMode: "auto", groupingEnabled: false });
+    const families = vi.spyOn(mock.sku!, "previewFamilies");
+    await screen.findByRole("table");
+    expect(screen.queryByText("父 SKU 分组尚未启用")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "SKU 父子规则预览与设置" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "SKU 父子规则预览" }));
+    expect(drawer.getByText("自动识别")).toBeTruthy();
+    expect(await drawer.findByText("Feed 变体组")).toBeTruthy();
+    expect(drawer.getByText("Feed 分组")).toBeTruthy();
+    expect(drawer.getAllByText("独立单品").length).toBeGreaterThan(0);
+    expect(families).toHaveBeenCalledWith("demo", expect.objectContaining({ mode: "auto", enabled: false }));
+    fireEvent.click(drawer.getByRole("button", { name: "前往项目设置" }));
+    await waitFor(() => expect(screen.getByTestId("current-location").textContent).toBe("/p/demo/settings/config?section=sku-grouping"));
+  }, 15_000);
 
   it("分组未启用时只显示一份提示，规则预览仍有单独入口", async () => {
     await renderProductsPage({ groupingEnabled: false });
