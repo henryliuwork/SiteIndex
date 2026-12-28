@@ -1,4 +1,4 @@
-import type { SkuGroupingConfig, SkuGroupingRule, SkuRuleExample } from "@siteindex/shared";
+import type { SkuGroupingConfig, SkuGroupingRule, SkuRuleExample, SkuRuleSuggestionOptions } from "@siteindex/shared";
 import type { IpcHandlerImplementations } from "../ipc-registry.js";
 import type { IpcContext } from "./context.js";
 
@@ -14,6 +14,12 @@ export function createSkuHandlers(context: IpcContext): IpcHandlerImplementation
           : context.core.sku.previewGrouping(id, config.rule);
       }),
     "sku.suggestRule": (...args) =>
-      context.withProject(args[0], (id) => context.core.sku.suggestRule!(id, args[1] as SkuRuleExample[])),
+      context.withProject(args[0], (id) => {
+        const examples = args[1] as SkuRuleExample[];
+        const options = args[2] as SkuRuleSuggestionOptions | undefined;
+        return options === undefined
+          ? context.core.sku.suggestRule!(id, examples)
+          : context.core.sku.suggestRule!(id, examples, options);
+      }),
   };
 }

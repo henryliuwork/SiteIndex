@@ -239,7 +239,7 @@ describe("IPC handler completeness", () => {
     expect(registeredSet.has("mcpServers.test")).toBe(true);
   });
 
-  it("forwards SKU family config and rule examples through preload and project-scoped IPC", async () => {
+  it("forwards SKU family config, examples and rule suggestion options through preload and project-scoped IPC", async () => {
     const context = testContext();
     const withProject = vi.spyOn(context, "withProject");
     const api = apiBridgeFor(context);
@@ -264,6 +264,11 @@ describe("IPC handler completeness", () => {
     });
     expect(withProject).toHaveBeenNthCalledWith(2, "demo-project", expect.any(Function));
     expect(context.core.sku.suggestRule).toHaveBeenCalledWith("demo", examples);
+
+    const options = { mode: "auto", existing_rule: config.rule } as const;
+    await api.sku?.suggestRule?.("demo-project", examples, options);
+    expect(withProject).toHaveBeenNthCalledWith(3, "demo-project", expect.any(Function));
+    expect(context.core.sku.suggestRule).toHaveBeenNthCalledWith(2, "demo", examples, options);
   });
 
   it("passes only the rule to previewGrouping when Core lacks previewFamilies", async () => {
