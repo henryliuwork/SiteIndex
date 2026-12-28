@@ -107,7 +107,7 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `schema_version` | string | ✓ | `"1.1"` |
-| `domain` / `base_url` | string | ✓ | `kingsyard.com` / `https://www.kingsyard.com` |
+| `domain` / `base_url` | string | ✓ | `shop.example.test` / `https://shop.example.test` |
 | `platform` | enum | ✓ | `magento` `wordpress` `woocommerce` `shopify` `other` |
 | `currency` `locale` `timezone` | string | ✓ | |
 | `markets` | string[] | | |
@@ -128,6 +128,7 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 | `crawl.rate_limit_ms` | int | ✓ | 默认 1500，最小 200 |
 | `crawl.user_agent` | string | | |
 | `crawl.overrides` | object | | `{sku: {字段: 值}}` |
+| `sku_grouping` | object | | 父子 SKU 识别方式与命名规则，见 §4.1.1 |
 | `categories.mode` | enum | ✓ | `url_rule` / `feed` / `manual` |
 | `categories.url_pattern` | string | | url_rule 模式，如 `/collections/{slug}`，多个用 `,` 分隔 |
 | `categories.manual` | array | | `[{slug, name, url, match: [{type, value}]}]`，type ∈ `product_type_contains` `sku_prefix` `url_contains` `skus` |
@@ -143,6 +144,35 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 | `integrations.linkflow` | object | | `{mcp_server, create_tool, project}` |
 | `integrations.sales` / `gsc` / `mailchimp` | object | | 预留，MVP 不使用 |
 | `readme.disabled_blocks` | string[] | | 用户删掉的自动区块 |
+
+#### 4.1.1 `sku_grouping` 父子 SKU 识别（v1.2.0）
+
+仅新建项目默认写入 `"sku_grouping": { "mode": "auto", "enabled": true, "rule": { "type": "separator", "value": "-" } }`。保留规则不代表自动启用它。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `mode` | 可选枚举 | `"auto"` 自动识别，`"rule"` 只按 SKU 命名规则分组，`"off"` 不分组（包括显式父子关系）。指定时优先于 `enabled`。 |
+| `use_fallback_rule` | 可选布尔值 | 仅在 `mode: "auto"` 且值为 `true` 时对剩余 SKU 启用第 4 级。省略或为 `false` 时只用前三级。 |
+| `enabled` | 必填布尔值 | 保留旧开关。保存新模式时，自动识别和按规则分组写 `true`，不分组写 `false`。 |
+| `rule` | 必填对象 | 保留 `type` 和 `value`。即使暂不使用命名规则，也保留原规则及其选项。 |
+
+**自动识别**仅处理在售（`status: "active"`）SKU。每个子 SKU 只归入首个命中的家族，后续依据不能改写已确定的父项。
+
+| 优先级 | 依据（`reason`） | 如何确定父 SKU |
+|---|---|---|
+| 1 | 显式父项 `parent_sku` | 使用非空且不同于自身的 `parent_sku`。有同名在售 SKU 时使用实际父项，否则使用虚拟父项。 |
+| 2 | Feed 变体组 `item_group` | Feed 的 `item_group_id` 存入 `product_id`。至少两个 SKU 共享该值时，以组 ID 为父键。有同名在售父项时，单个子 SKU 也可归入该父项。 |
+| 3 | 同商品页 `same_page` | 至少两个不同 SKU 的标准化商品页 URL 相同。取最长公共前缀并去掉末尾分隔符，若不足 3 个字符，依次回退到 `handle`、`product_id`。 |
+| 4 | 补充命名规则 `rule` | 仅对剩余 SKU 应用已启用的补充规则。`suffix` 去掉指定后缀，`separator` 取最后一个分隔符之前的部分，`regex` 取第一个捕获组。 |
+
+第 3 级使用 `productPageUrlKey`，去掉片段、路径末尾多余的斜杠、常见变体参数（如 `variant`、`color`）和追踪参数（如 `utm_*`），保留并排序 `route`、`product_id` 等路由参数。
+
+第 4 级与 `mode: "rule"` 共用规则语义。正则的 `parent_source` 可选 `auto`（优先唯一同名在售父项，否则可推导虚拟父项）、`feed`（必须有实际父项）或 `derived`（默认，推导虚拟父项，遇同名在售 SKU 跳过）。预览按子 SKU 统计 `by_reason`。补充规则推断的父项与结构证据不同时保留结构结果，在 `conflicts` 中列出差异，与同名跳过的 `collisions` 分开记录。识别结果不回写 `catalog/skus.jsonl`。
+
+**读取旧项目时**不补写配置，不重算或改写历史快照。缺少 `mode` 时按以下方式处理。
+
+- `enabled: true` 沿用原规则，等同于 `"rule"`，保持 v1.1.0 的输出逐字节一致。
+- `enabled: false` 或整个 `sku_grouping` 缺失时，仅保留原有的显式 `parent_sku` 关系，不启用第 2–4 级。此行为与显式 `"off"` 有别。切换到自动识别须由用户确认并保存。
 
 ### 4.2 `schedule`
 ```json
@@ -281,7 +311,7 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 `sku`★ `title` `variant_title` `category` `price` `stock_status` `since` `days_in_status` `online_rate_7d` `online_rate_30d` `history_30d` `changes_30d` `last_change` `last_change_at`
 - `history_30d`：30 个字符，最旧在左，每天一个：`i` 有货 / `o` 缺货 / `p` 预售 / `u` 未知 / `-` 未上架；由 events + latest 回推
 - `online_rate_*` = 有货天数 / 在售天数（`-` 不计入分母）
-- `inventory.listSkus` 的 `parent_only` 展示模式：仅在 `sku_grouping.enabled=true` 时，根据子 SKU 的 `parent_sku` 临时合成父行，并保留未归组的独立 SKU。父行只存在于查询结果，不写入本文件，不作为库存实体，也不重复计入 `inventory.summary` 的 SKU 总量或汇总在线率。分类取子项众数（并列按 `compareKeys`），价格取子项最低价；搜索子 SKU 可命中父行。
+- `inventory.listSkus` 的 `parent_only` 展示模式按 §4.1.1 解析父子关系，临时合成父行，并保留未归组的独立 SKU。父行只存在于查询结果，不写入本文件，不作为库存实体，也不重复计入 `inventory.summary` 的 SKU 总量或汇总在线率。分类取子项众数（并列按 `compareKeys`），价格取子项最低价；搜索子 SKU 可命中父行。
 - 父行 `stock_status` 与 `history_30d` 按子 SKU 状态聚合：逐日忽略子项的 `-`；若当天没有任何已上架子项，结果为 `-`；否则任一子项为 `i`，结果为 `i`；所有可用子项均为 `o`，结果为 `o`；否则任一子项为 `p`，结果为 `p`；其余结果为 `u`。当前 `stock_status` 对子项当前状态使用同一优先级。
 - 父行 `online_rate_7d` / `online_rate_30d` 从聚合后的 `history_30d` 计算：分子为 `i` 天数，分母为非 `-` 天数，因此 `o`、`p`、`u` 都计入分母；窗口内没有非 `-` 天时为 `null`。
 - 父行 `changes_30d`、`last_change`、`last_change_at` 从聚合后的每日状态变化计算：只统计前后两天都不是 `-` 且状态不同的相邻日；上架/恢复上架边界不计为状态变化。没有此类变化时 `last_change` 与 `last_change_at` 为 `null`。
