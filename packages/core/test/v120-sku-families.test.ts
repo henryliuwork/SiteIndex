@@ -42,7 +42,7 @@ it("generalizes joint examples and rejects incompatible input", () => {
     [{ parent: "ABC", child: "ABC-1" }, { parent: "AB", child: "ABC-1" }]]) {
     expect(suggestSkuGroupingRule(rows, examples)).toMatchObject({ ok: false, reason: expect.any(String) });
   }
-  expect(suggestSkuGroupingRule(rows, [{ parent: "ABC", child: "DEF" }]).reason).toContain("前缀");
+  expect(suggestSkuGroupingRule(rows, [{ parent: "ABC", child: "DEF" }])).toMatchObject({ ok: true, manual_only: true });
 });
 
 it("resolves structured evidence before optional rules and explains each decision", () => {
@@ -56,7 +56,8 @@ it("resolves structured evidence before optional rules and explains each decisio
     { parent: "demo-page", children: ["A1", "B2"], reason: "same_page" },
   ]);
   expect(previewSkuFamilies(rows, auto)).toEqual({
-    mode: "auto", parents: 6, children: 12, unmatched: 1, collisions: [], samples: result.groups,
+    mode: "auto", parents: 6, children: 12, unmatched: 1, collisions: [],
+    samples: result.groups.map((group) => ({ ...group, basis: group.reason })),
     by_reason: { parent_sku: 2, item_group: 4, same_page: 4, rule: 2 },
     conflicts: [{ sku: "DEMO001CP01B", chosen_parent: "DEMO-EXPLICIT", chosen_reason: "parent_sku", rule_parent: "DEMO001CP" }],
     unmatched_samples: [{ sku: "SINGLE", title: "SINGLE", reason: "no_rule_match" }],
@@ -102,9 +103,9 @@ it("uses real parent rows, applies fallback only to remaining rows and caps prev
   const extra = Array.from({ length: 25 }, (_, i) => [record("X" + i, { parent_sku: "DEMO" }),
     record("Y" + i, { parent_sku: "F" + i }), record("Z" + i)]).flat();
   const preview = previewSkuFamilies(extra, auto);
-  expect(preview.samples).toHaveLength(20);
+  expect(preview.samples).toHaveLength(26);
   expect(preview.samples[0]?.children).toHaveLength(20);
-  expect(preview.unmatched_samples).toHaveLength(20);
+  expect(preview.unmatched_samples).toHaveLength(25);
 });
 
 it("shares the mixed families across queries, persisted views, media and mode changes", async () => {

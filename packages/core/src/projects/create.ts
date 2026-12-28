@@ -151,7 +151,7 @@ export function createConfig(input: CreateProjectInput, detected: DetectResult):
       },
     } as SiteConfig["crawl"] & { stock_rules: { in_stock: string[]; out_of_stock: string[]; preorder: string[] } },
     categories: input.categories ?? { mode: "feed" },
-    sku_grouping: { enabled: true, mode: "auto", rule: { type: "separator", value: "-" } },
+    sku_grouping: { mode: "auto", use_title_prefix: true, enabled: true, rule: { type: "separator", value: "-" } },
     workspace_folders: [], // shared 契约暂未删除；写入 site.json 时剔除。
     schedule: {
       daily: { enabled: true, days: [1, 2, 3, 4, 5, 6, 7], time: "02:00" },
