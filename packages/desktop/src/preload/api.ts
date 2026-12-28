@@ -154,6 +154,8 @@ export function createApiBridge(transport: IpcTransport): SiteIndexApi {
     },
     sku: {
       previewGrouping: (...args) => invoke<SkuApi["previewGrouping"]>("sku.previewGrouping", ...args),
+      previewFamilies: (...args) => invoke<NonNullable<SkuApi["previewFamilies"]>>("sku.previewFamilies", ...args),
+      suggestRule: (...args) => invoke<NonNullable<SkuApi["suggestRule"]>>("sku.suggestRule", ...args),
     },
     seo: {
       summary: (...args) => invoke<SiteIndexApi["seo"]["summary"]>("seo.summary", ...args),

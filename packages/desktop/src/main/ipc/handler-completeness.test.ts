@@ -63,6 +63,18 @@ function testContext(): IpcContext {
           samples: [{ parent: "parent", children: ["parent-A", "parent-B"] }],
           unmatched: 1,
         })),
+        previewFamilies: vi.fn(async () => ({
+          mode: "auto",
+          parents: 1,
+          children: 2,
+          by_reason: { item_group: 2 },
+          samples: [{ parent: "DEMO", children: ["DEMO-A", "DEMO-B"], reason: "item_group" }],
+          unmatched: 0,
+        })),
+        suggestRule: vi.fn(async () => ({
+          ok: true,
+          rule: { type: "regex", value: "^(.+)-[A-Za-z]$", parent_source: "auto" },
+        })),
       },
       edm: {
         renderIndex: vi.fn(async () => ({
@@ -206,6 +218,8 @@ describe("IPC handler completeness", () => {
     expect(registeredSet.has("media.prepare")).toBe(true);
     expect(registeredSet.has("edm.exportIndex")).toBe(true);
     expect(registeredSet.has("edm.setDiscountTier")).toBe(true);
+    expect(registeredSet.has("sku.previewFamilies")).toBe(true);
+    expect(registeredSet.has("sku.suggestRule")).toBe(true);
     expect(API_INVOKE_METHODS).toContain("uiState.get");
     expect(API_INVOKE_METHODS).toContain("updates.check");
     expect(API_EVENT_METHODS).toContain("updates.onStatus");
@@ -223,6 +237,45 @@ describe("IPC handler completeness", () => {
     expect(registeredSet.has("mcpServers.upsertJson")).toBe(true);
     expect(registeredSet.has("mcpServers.remove")).toBe(true);
     expect(registeredSet.has("mcpServers.test")).toBe(true);
+  });
+
+  it("forwards SKU family config and rule examples through preload and project-scoped IPC", async () => {
+    const context = testContext();
+    const withProject = vi.spyOn(context, "withProject");
+    const api = apiBridgeFor(context);
+    const config = {
+      enabled: true,
+      mode: "auto",
+      use_fallback_rule: true,
+      rule: { type: "separator", value: "-" },
+    } as const;
+    const examples = [{ parent: "DEMO", child: "DEMO-A" }, { parent: "DEMO", child: "DEMO-B" }];
+
+    await expect(api.sku?.previewFamilies?.("demo-project", config)).resolves.toMatchObject({
+      mode: "auto", by_reason: { item_group: 2 },
+    });
+    expect(withProject).toHaveBeenNthCalledWith(1, "demo-project", expect.any(Function));
+    expect(context.core.sku.previewFamilies).toHaveBeenCalledWith("demo", config);
+    expect(context.core.sku.previewGrouping).not.toHaveBeenCalled();
+
+    await expect(api.sku?.suggestRule?.("demo-project", examples)).resolves.toEqual({
+      ok: true,
+      rule: { type: "regex", value: "^(.+)-[A-Za-z]$", parent_source: "auto" },
+    });
+    expect(withProject).toHaveBeenNthCalledWith(2, "demo-project", expect.any(Function));
+    expect(context.core.sku.suggestRule).toHaveBeenCalledWith("demo", examples);
+  });
+
+  it("passes only the rule to previewGrouping when Core lacks previewFamilies", async () => {
+    const context = testContext();
+    Object.assign(context.core, { sku: { previewGrouping: context.core.sku.previewGrouping } });
+    const api = apiBridgeFor(context);
+    const rule = { type: "separator", value: "-" } as const;
+
+    await expect(api.sku?.previewFamilies?.("demo", { enabled: true, mode: "auto", rule })).resolves.toMatchObject({
+      parents: 1, children: 2, unmatched: 1,
+    });
+    expect(context.core.sku.previewGrouping).toHaveBeenCalledWith("demo", rule);
   });
 
   it("routes project MCP server methods through the preload bridge and validates parameters", async () => {
