@@ -36,11 +36,13 @@ import type {
   SeoPage,
   Severity,
   SiteConfig,
+  SkuFamilyBasis,
   SkuFamilyReason,
   SkuGroupingConfig,
   SkuGroupingMode,
   SkuGroupingRule,
   SkuRecord,
+  SkuRuleExample,
   SkuStockView,
   SkuUnmatchedReason,
   StockStatus,
@@ -287,27 +289,34 @@ export interface SkuGroupingPreview {
   children: number;
   mode?: SkuGroupingMode;
   /** 各识别依据命中的子 SKU 数。 */
-  by_reason?: Partial<Record<SkuFamilyReason, number>>;
-  samples: { parent: string; children: string[]; reason?: SkuFamilyReason }[];
+  by_reason?: Partial<Record<SkuFamilyBasis, number>>;
+  samples: {
+    parent: string;
+    title?: string;
+    children: string[];
+    reason?: SkuFamilyReason;
+    basis?: SkuFamilyBasis;
+  }[];
   unmatched: number;
-  unmatched_samples?: { sku: string; title?: string; reason: SkuUnmatchedReason }[];
+  unmatched_samples?: { sku: string; title?: string; reason: SkuUnmatchedReason; suggested_parent?: string }[];
   conflicts?: {
     sku: string;
     chosen_parent: string;
     chosen_reason: SkuFamilyReason;
+    chosen_basis?: SkuFamilyBasis;
     rule_parent: string;
   }[];
   /** 仅报告被现有真实 SKU 阻止的候选分组，不改变归组行为。 */
   collisions?: SkuGroupingCollision[];
 }
 
-export interface SkuRuleExample {
-  parent: string;
-  child: string;
-}
+export type { SkuRuleExample } from "./models";
 
 export interface SkuRuleSuggestionResult {
   ok: boolean;
+  manual_only?: boolean;
+  manual_count?: number;
+  rule_branch_count?: number;
   rule?: SkuGroupingRule;
   summary?: string;
   reason?: string;
@@ -597,6 +606,7 @@ export interface ProductFilters {
   tag?: string;
   category?: string;
   parent_only?: boolean;
+  family_role?: "parent" | "child" | "single";
   source?: "feed" | "page";
 }
 

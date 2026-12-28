@@ -77,7 +77,13 @@ export type SkuGroupingRule =
 
 export type SkuGroupingMode = "auto" | "rule" | "off";
 export type SkuFamilyReason = "parent_sku" | "item_group" | "same_page" | "rule";
+export type SkuFamilyBasis = SkuFamilyReason | "manual" | "title_prefix";
 export type SkuUnmatchedReason = "single_product" | "no_rule_match" | "collision_skipped" | "grouping_off";
+
+export interface SkuRuleExample {
+  parent: string;
+  child: string;
+}
 
 export interface SkuGroupingConfig {
   enabled: boolean;
@@ -85,6 +91,10 @@ export interface SkuGroupingConfig {
   mode?: SkuGroupingMode;
   /** 自动识别时是否对未归组的 SKU 应用补充规则。 */
   use_fallback_rule?: boolean;
+  /** 启用商品标题前半段（结合 SKU 前缀或变体特征）共同识别变体家族。 */
+  use_title_prefix?: boolean;
+  /** 持久化的多组父子示例（既用于推导多分支命名规则，也作为显式子→父手动绑定生效）。 */
+  examples?: SkuRuleExample[];
 }
 
 export const SCHEMA_VERSION = "1.1" as const;
