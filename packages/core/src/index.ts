@@ -9,6 +9,8 @@ export { atomicWrite } from "./io/atomic-write";
 export { pathsForProject, resolveProjectLayout } from "./io/project-layout";
 export { readCsv, writeCsv } from "./io/csv";
 export { compareKeys } from "./io/compare";
+export { resolveGroupingMode, resolveSkuFamilies, previewSkuFamilies, suggestSkuGroupingRule } from "./inventory/sku-families";
+export type { SkuFamilyResult } from "./inventory/sku-families";
 export { sanitizeProductImageUrl } from "./products/image-url";
 export { productPageUrlKey } from "./products/url-identity";
 export { readJsonl, writeJsonl } from "./io/jsonl";

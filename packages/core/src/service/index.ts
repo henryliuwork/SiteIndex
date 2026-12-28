@@ -99,7 +99,8 @@ import { assertProjectStorageLocal, inspectProjectStorageLocation } from "../io/
 import { emptySnapshotReason, FeedError, readFeeds, toSnapshot, type FeedSiteConfig, type FeedSnapshot } from "../crawl/gmc-feed";
 import { collectWooStoreApi } from "../crawl/woo-store-api";
 import { collectWooSitemapHtml } from "../crawl/woo-sitemap-html";
-import { groupSkuIds, previewSkuGrouping, SkuGroupingRuleError } from "../inventory/sku-grouping";
+import { previewSkuGrouping, SkuGroupingRuleError } from "../inventory/sku-grouping";
+import { previewSkuFamilies, resolveGroupingMode, resolveSkuFamilies, suggestSkuGroupingRule } from "../inventory/sku-families";
 import { selectInventoryDates, type InventorySummaryRange } from "../inventory/history-range";
 import {
   assertSiteNotRegistered,
@@ -113,7 +114,7 @@ import { sanitizeProductImageUrl } from "../products/image-url";
 import { productManagementSummary } from "../inventory/product-management-summary";
 import { buildSkuInventoryTimeline } from "../inventory/sku-timeline";
 import { collectShopifyProductsJson } from "../crawl/shopify-store-api";
-import { groupExplicitProductRows, groupProductRows } from "../products/parent-view";
+import { groupProductRows } from "../products/parent-view";
 import { runDaily } from "../jobs/daily";
 import { readDailyOutputTransactionOverlay, recoverDailyOutputTransaction } from "../jobs/daily-output-transaction";
 import { buildViews } from "../views/build";
@@ -195,7 +196,7 @@ export interface CoreService {
     updateDirectory: NonNullable<NonNullable<SiteIndexApi["workspace"]>["updateDirectory"]>;
   };
   overview: SiteIndexApi["overview"];
-  sku: NonNullable<SiteIndexApi["sku"]>;
+  sku: Required<NonNullable<SiteIndexApi["sku"]>>;
   inventory: Pick<SiteIndexApi["inventory"], "summary" | "listSkus" | "dailyReport"> & {
     skuTimeline: NonNullable<SiteIndexApi["inventory"]["skuTimeline"]>;
   };
@@ -1108,22 +1109,36 @@ function mergedCategoryRates(snapshot: ProjectSnapshot): MergedCategoryRate[] {
   }).sort((left, right) => codeUnitCompare(left.category, right.category));
 }
 
-function hasExplicitParentSkus(snapshot: ProjectSnapshot): boolean {
-  if (!snapshot.skuStock.some((row) => Boolean(row.parent_sku))) return false;
-  return Boolean(snapshot.config.crawl.auto_collect_products)
-    || snapshot.config.sku_grouping?.enabled !== false
-    || snapshot.skus.some((row) => row.status === "active" && Boolean(row.parent_sku));
+function snapshotFamilies(snapshot: ProjectSnapshot) {
+  try {
+    const config = snapshot.config.sku_grouping;
+    if (resolveGroupingMode(config) === "legacy_off" && snapshot.config.crawl.auto_collect_products) {
+      // 早期自动采集项目可能只在库存视图中保存了显式关系。
+      const stored = new Map(snapshot.skuStock.map((row) => [row.sku, row.parent_sku]));
+      return resolveSkuFamilies(snapshot.skus.map((row) => ({
+        ...row, parent_sku: row.parent_sku ?? stored.get(row.sku),
+      })), config);
+    }
+    return resolveSkuFamilies(snapshot.skus, config);
+  } catch (error) {
+    if (error instanceof SkuGroupingRuleError) throw siteError(error.code, error.message, error.detail);
+    throw error;
+  }
 }
 
-function defaultProductStockRows(snapshot: ProjectSnapshot) {
-  const grouped = snapshot.config.sku_grouping?.enabled || hasExplicitParentSkus(snapshot)
-    ? parentStockRows(snapshot.skuStock, snapshot.asOf,
-      snapshot.config.sku_grouping?.enabled
-        ? snapshot.config.sku_grouping.rule.type === "regex"
-          ? snapshot.config.sku_grouping.rule.parent_source ?? "derived" : "derived"
-        : "explicit")
-    : null;
-  return { grouped, rows: grouped?.rows ?? snapshot.skuStock };
+function defaultProductStockRows(snapshot: ProjectSnapshot, parentOnly = true) {
+  const families = snapshotFamilies(snapshot);
+  // 旧版独立库存快照可能包含目录中没有的 SKU，保留其已存的规则结果。
+  const catalog = families.mode === "rule" && !snapshot.config.sku_grouping?.mode
+    ? new Set(snapshot.skus.map((row) => row.sku)) : null;
+  const stock = snapshot.skuStock.map((row) => {
+    if (catalog && !catalog.has(row.sku)) return row;
+    const parent = families.parentByChild.get(row.sku);
+    return parent === row.parent_sku ? row : { ...row, parent_sku: parent ?? null };
+  });
+  const grouped = parentOnly && stock.some((row) => row.parent_sku)
+    ? parentStockRows(stock, snapshot.asOf, "explicit") : null;
+  return { grouped, rows: grouped?.rows ?? stock, stock, families };
 }
 
 function productManagementForSnapshot(snapshot: ProjectSnapshot, rows: ReturnType<typeof defaultProductStockRows>) {
@@ -2583,6 +2598,16 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
   };
 
   const sku: CoreService["sku"] = {
+    previewFamilies: async (id, config) => {
+      const snapshot = await load(resolve(id));
+      try {
+        return previewSkuFamilies(snapshot.skus, config);
+      } catch (error) {
+        if (error instanceof SkuGroupingRuleError) throw siteError(error.code, error.message, error.detail);
+        throw error;
+      }
+    },
+    suggestRule: async (id, examples) => suggestSkuGroupingRule((await load(resolve(id))).skus, examples),
     previewGrouping: async (id, rule: SkuGroupingRule): Promise<SkuGroupingPreview> => {
       const snapshot = await load(resolve(id));
       try {
@@ -2602,15 +2627,12 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       const snapshot = await load(resolve(id));
       const filters = query.filters;
       const priceRange = filters?.price_changed_within;
-      const parentRows = filters?.parent_only || filters?.summary_metric ? defaultProductStockRows(snapshot) : null;
-      const metrics = filters?.summary_metric
-        ? productManagementForSnapshot(snapshot, parentRows ?? defaultProductStockRows(snapshot)) : null;
-      const rule = snapshot.config.sku_grouping?.rule;
-      const feedParents = rule?.type === "regex" && (rule.parent_source === "feed" || rule.parent_source === "auto");
-      const grouped = parentRows?.grouped;
-      const source = parentRows?.rows ?? snapshot.skuStock;
+      const parentRows = defaultProductStockRows(snapshot, Boolean(filters?.parent_only || filters?.summary_metric));
+      const metrics = filters?.summary_metric ? productManagementForSnapshot(snapshot, parentRows) : null;
+      const { grouped, rows: source } = parentRows;
+      const realSkus = new Set(snapshot.skus.map((row) => row.sku));
       const relatedRows = (row: SkuStockView): readonly SkuStockView[] =>
-        row.is_parent ? [...(feedParents && snapshot.skus.some((sku) => sku.sku === row.sku) ? [row] : []), ...(grouped?.childrenByParent.get(row.sku) ?? [])] : [row];
+        row.is_parent ? [...(realSkus.has(row.sku) ? [row] : []), ...(grouped?.childrenByParent.get(row.sku) ?? [])] : [row];
       const todaySkus = new Set(snapshot.events.filter((event) => event.date === snapshot.asOf).map((event) => event.sku));
       const watchedCategoryTokens = filters?.watched_only
         ? new Set(mergedCategoryRates(snapshot).filter((category) => category.watched).flatMap((category) => [...category.tokens]))
@@ -2652,7 +2674,7 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ENOTDIR") throw error;
       }
-      const { rows: stockRows } = defaultProductStockRows(snapshot);
+      const { rows: stockRows, stock, families } = defaultProductStockRows(snapshot);
       const observedDates = [...new Set(snapshot.dailySummary.map((row) => row.date).filter(Boolean))].sort(compareKeys);
       return buildSkuInventoryTimeline({
         sku,
@@ -2660,7 +2682,8 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         latest: snapshot.latest,
         skus: snapshot.skus,
         events,
-        skuStock: [...stockRows, ...snapshot.skuStock],
+        skuStock: [...stockRows, ...stock],
+        childSkus: families.groups.find((group) => group.parent === sku)?.children ?? [],
         asOfDate: observedDates.at(-1),
         observedDates,
       });
@@ -2670,19 +2693,10 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
   const products: CoreService["products"] = {
     list: async (id, query) => {
       const snapshot = await load(resolve(id));
-      let sourceRows = snapshot.products;
-      if (snapshot.config.sku_grouping?.enabled || hasExplicitParentSkus(snapshot)) {
-        try {
-          sourceRows = snapshot.config.sku_grouping?.enabled
-            ? groupProductRows(snapshot.products, snapshot.skus, snapshot.skuStock,
-              snapshot.config.sku_grouping.rule, Boolean(query.filters?.parent_only))
-            : groupExplicitProductRows(snapshot.products, snapshot.skus, snapshot.skuStock,
-              Boolean(query.filters?.parent_only));
-        } catch (error) {
-          if (error instanceof SkuGroupingRuleError) throw siteError(error.code, error.message, error.detail);
-          throw error;
-        }
-      }
+      const families = snapshotFamilies(snapshot);
+      const sourceRows = families.groups.length || families.mode === "rule" || families.mode === "auto"
+        ? groupProductRows(snapshot.products, snapshot.skus, snapshot.skuStock, families, Boolean(query.filters?.parent_only))
+        : snapshot.products;
       const mediaBySku = latestLedgerRows(snapshot.skuMedia.filter((row) => row.image_role === "main"), "sku");
       const hydratedRows = sourceRows.map((row) => applyProductManualImage(row, mediaBySku));
       const skuSourceBySku = new Map<string, "feed" | "page">(
@@ -2696,38 +2710,19 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       const found = snapshot.products.find((row) => row.handle === handle);
       if (!found) throw siteError("UNKNOWN", "找不到指定产品", handle);
       const seoPage = snapshot.seoPages.find((row) => row.url === found.url);
-      const foundProductId = found.product_id?.trim() || "";
-      const sameHandleActive = snapshot.skus.filter((row) => row.handle === handle && row.status === "active");
-      const explicitParents = new Set(
-        sameHandleActive.map((row) => row.parent_sku?.trim() || "").filter(Boolean),
-      );
-      const activeSkuRows = snapshot.skus.filter((row) => {
-        if (row.status !== "active") return false;
-        if (row.handle === handle) return true;
-        if (foundProductId && (row.product_id === foundProductId || row.parent_sku === foundProductId)) return true;
-        if (row.parent_sku && explicitParents.has(row.parent_sku.trim())) return true;
-        return false;
-      });
+      const families = snapshotFamilies(snapshot);
+      const active = snapshot.skus.filter((row) => row.status === "active");
+      const activeSkuRows = active.filter((row) => row.handle === handle);
       const relatedSkuIds = new Set(activeSkuRows.map((row) => row.sku));
       const relatedParents = new Set<string>();
-      if (activeSkuRows.length > 0 && snapshot.config.sku_grouping?.enabled) {
-        try {
-          const allActiveSkus = snapshot.skus.filter((row) => row.status === "active");
-          const grouping = groupSkuIds(allActiveSkus.map((row) => row.sku), snapshot.config.sku_grouping.rule);
-          for (const row of activeSkuRows) {
-            const parent = grouping.parentByChild.get(row.sku);
-            if (parent) relatedParents.add(parent);
-          }
-          for (const group of grouping.groups) {
-            if (relatedParents.has(group.parent) || relatedSkuIds.has(group.parent)) {
-              if (allActiveSkus.some((row) => row.sku === group.parent)) relatedSkuIds.add(group.parent);
-              for (const child of group.children) relatedSkuIds.add(child);
-            }
-          }
-        } catch (error) {
-          if (error instanceof SkuGroupingRuleError) throw siteError(error.code, error.message, error.detail);
-          throw error;
-        }
+      for (const row of activeSkuRows) {
+        const parent = families.parentByChild.get(row.sku);
+        if (parent) relatedParents.add(parent);
+      }
+      for (const group of families.groups) {
+        if (!relatedParents.has(group.parent) && !relatedSkuIds.has(group.parent)) continue;
+        relatedSkuIds.add(group.parent);
+        for (const child of group.children) relatedSkuIds.add(child);
       }
       const mediaBySku = latestLedgerRows(snapshot.skuMedia.filter((row) => row.image_role === "main"), "sku");
       const product = applyProductManualImage(found, mediaBySku, relatedParents.size === 1 ? [...relatedParents] : []);
@@ -2735,6 +2730,7 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       const latestBySku = new Map(snapshot.latest.map((row) => [row.sku, row]));
       const skuById = new Map(snapshot.skus.map((row) => [row.sku, row]));
       const variants: ProductVariantStock[] = [...relatedSkuIds].sort(compareKeys).flatMap((sku) => {
+        if (skuById.get(sku)?.status !== "active") return [];
         const stock = stockBySku.get(sku);
         if (stock) {
           return [{
@@ -2768,7 +2764,8 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       });
       return {
         product,
-        skus: activeSkuRows.length ? activeSkuRows : snapshot.skus.filter((row) => row.handle === handle),
+        skus: !activeSkuRows.length ? snapshot.skus.filter((row) => row.handle === handle)
+          : families.mode === "rule" ? activeSkuRows : active.filter((row) => relatedSkuIds.has(row.sku)),
         variants,
         details: snapshot.productDetails.find((row) => row.handle === handle) ?? null,
         seo: seoPage ? {

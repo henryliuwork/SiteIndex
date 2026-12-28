@@ -32,7 +32,7 @@ type NormalizedRule =
   | { type: "suffix" | "separator"; value: string }
   | { type: "regex"; value: string; expression: RegExp; parentSource: "derived" | "feed" | "auto"; caseInsensitive: boolean };
 
-function normalizeRule(input: unknown): NormalizedRule {
+export function normalizeRule(input: unknown): NormalizedRule {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     throw new SkuGroupingRuleError("规则必须包含类型和值。");
   }
@@ -61,7 +61,7 @@ function normalizeRule(input: unknown): NormalizedRule {
   }
 }
 
-function deriveParentSku(sku: string, rule: NormalizedRule): string | null {
+export function deriveParentSku(sku: string, rule: NormalizedRule): string | null {
   if (!sku.trim()) return null;
   let parent: string | undefined;
   if (rule.type === "suffix") {

@@ -13,7 +13,8 @@ import {
 import { compareKeys } from "../io/compare";
 import { atomicWrite } from "../io/atomic-write";
 import { readCsv, writeCsv, type CsvRow } from "../io/csv";
-import { groupSkuIds } from "../inventory/sku-grouping";
+import { resolveSkuFamilies } from "../inventory/sku-families";
+import { SkuGroupingRuleError } from "../inventory/sku-grouping";
 import { productSourceImage, sanitizeProductImageUrl } from "../products/image-url";
 import { latestLedgerRows, normalizeEdmImageSourceUrl, normalizeEdmImageUrl } from "../edm/sku-index";
 import { capWasmMemory } from "./wasm-memory";
@@ -945,14 +946,13 @@ export async function runMediaJob(options: MediaJobOptions): Promise<MediaJobOut
   const activeBySku = new Map(activeSkus.map((row) => [row.sku, row]));
   const latestBySku = new Map(options.latest.map((row) => [row.sku, row.stock_status]));
   const parentToChildren = new Map<string, readonly string[]>();
-  if (options.config.sku_grouping?.enabled) {
-    try {
-      for (const group of groupSkuIds(activeSkus.map((row) => row.sku), options.config.sku_grouping.rule).groups) {
-        parentToChildren.set(group.parent, group.children);
-      }
-    } catch {
-      // Invalid grouping config must not prevent processing explicit child SKUs.
+  try {
+    for (const group of resolveSkuFamilies(activeSkus, options.config.sku_grouping).groups) {
+      parentToChildren.set(group.parent, group.children);
     }
+  } catch (error) {
+    // An invalid rule must not prevent processing explicit child SKUs.
+    if (!(error instanceof SkuGroupingRuleError)) throw error;
   }
 
   const fetchImpl = options.fetchImpl ?? fetch;

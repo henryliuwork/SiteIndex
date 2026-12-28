@@ -9,6 +9,7 @@ import {
   type ProductDetails,
   type ProductView,
   type SiteConfig,
+  type SkuGroupingConfig,
   type SkuGroupingRule,
   type SkuRecord,
   type SkuStockView,
@@ -19,7 +20,7 @@ import { readJsonl, writeJsonl, type JsonRecord } from "../io/jsonl";
 import { resolveProjectLayout } from "../io/project-layout";
 import { withLock } from "../io/runner-lock";
 import { recoverDailyOutputTransaction } from "../jobs/daily-output-transaction";
-import { groupSkuIds } from "../inventory/sku-grouping";
+import { resolveGroupingMode, resolveSkuFamilies } from "../inventory/sku-families";
 import { buildPriceHistory } from "../inventory/price-history";
 import { sanitizeProductImageUrl } from "../products/image-url";
 import { sentCampaignDate } from "../edm/campaign-history";
@@ -282,7 +283,7 @@ export function buildSkuStockViews(
   latestRows: readonly InventoryLatest[],
   allEvents: readonly InventoryEvent[],
   today: ISODate,
-  groupingRule?: SkuGroupingRule,
+  grouping?: SkuGroupingConfig | SkuGroupingRule,
 ): SkuStockView[] {
   const start = dateAtOffset(today, -29);
   const latest = new Map(latestRows.map((row) => [row.sku, row]));
@@ -295,9 +296,9 @@ export function buildSkuStockViews(
   }
 
   const activeSkus = [...skuRows].filter((row) => row.status === "active").sort((a, b) => compareText(a.sku, b.sku));
-  const parentByChild = groupingRule
-    ? groupSkuIds(activeSkus.map((row) => row.sku), groupingRule).parentByChild
-    : undefined;
+  const config = grouping && "type" in grouping ? { enabled: true, rule: grouping } : grouping;
+  const mode = resolveGroupingMode(config);
+  const parentByChild = mode === "rule" || mode === "auto" ? resolveSkuFamilies(activeSkus, config).parentByChild : undefined;
   const priceHistoryBySku = buildPriceHistory(allEvents, today);
   const views: SkuStockView[] = [];
   for (const sku of activeSkus) {
@@ -351,9 +352,7 @@ export function buildSkuStockViews(
       changes_30d: events.length,
       last_change: lastEvent?.type ?? null,
       last_change_at: lastEvent?.date ?? null,
-      ...("parent_sku" in sku && typeof sku.parent_sku === "string" && sku.parent_sku
-        ? { parent_sku: sku.parent_sku }
-        : parentByChild?.has(sku.sku) ? { parent_sku: parentByChild.get(sku.sku) ?? null } : {}),
+      ...(parentByChild?.has(sku.sku) ? { parent_sku: parentByChild.get(sku.sku) } : {}),
       ...(priceHistoryBySku.has(sku.sku) ? { price_history: priceHistoryBySku.get(sku.sku)! } : {}),
     });
   }
@@ -395,8 +394,7 @@ export async function buildViews(projectPath: string, options: BuildViewsOptions
     // 旧 feed 目录省略可选 source，保留黄金文件字节；查询层从 SKU 补全来源。
     const sourceHandles = new Set(skus.filter((sku) => sku.source !== undefined).map((sku) => sku.handle));
     const persistedProducts = products.map(({ source, ...row }) => sourceHandles.has(row.handle) ? { ...row, source } : row);
-    const groupingRule = site.sku_grouping?.enabled ? site.sku_grouping.rule : undefined;
-    const stock = buildSkuStockViews(skus, latest, events, today, groupingRule);
+    const stock = buildSkuStockViews(skus, latest, events, today, site.sku_grouping);
 
     await Promise.all([
       writeJsonl(path.join(projectPath, paths.productsView), persistedProducts as unknown as JsonRecord[], {

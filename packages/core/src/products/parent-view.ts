@@ -1,6 +1,6 @@
 import type { ProductView, SkuGroupingRule, SkuRecord, SkuStockView, StockStatus } from "@siteindex/shared";
 import { compareKeys } from "../io/compare";
-import { groupSkuIds } from "../inventory/sku-grouping";
+import { resolveSkuFamilies, type SkuFamilyResult } from "../inventory/sku-families";
 import { sanitizeProductImageUrl } from "./image-url";
 import { isValidPrice as positivePrice } from "./price";
 
@@ -133,25 +133,16 @@ function parentProductRow(
 }
 
 /** Adds query-only product parent rows without changing the persisted products view. */
-function groupedProductRows(
+export function groupProductRows(
   products: readonly ProductView[],
   skus: readonly SkuRecord[],
   stockRows: readonly SkuStockView[],
-  rule: SkuGroupingRule | undefined,
+  grouping: SkuGroupingRule | SkuFamilyResult,
   parentOnly: boolean,
 ): ProductView[] {
   const activeSkus = skus.filter((sku) => sku.status === "active");
-  const explicit = new Map<string, string[]>();
-  if (!rule) for (const row of stockRows) {
-    if (!row.parent_sku || row.parent_sku === row.sku) continue;
-    const children = explicit.get(row.parent_sku) ?? [];
-    children.push(row.sku);
-    explicit.set(row.parent_sku, children);
-  }
-  const groups = rule ? groupSkuIds(activeSkus.map((sku) => sku.sku), rule).groups
-    : [...explicit].map(([parent, children]) => ({ parent, children: children.sort(compareKeys) }))
-      .sort((left, right) => compareKeys(left.parent, right.parent));
-  const parentByChild = new Map(groups.flatMap(({ parent, children }) => children.map((child) => [child, parent] as const)));
+  const { groups, parentByChild } = "groups" in grouping ? grouping
+    : resolveSkuFamilies(activeSkus, { enabled: true, rule: grouping });
   const skuById = new Map(activeSkus.map((sku) => [sku.sku, sku]));
   const stockBySku = new Map(stockRows.map((row) => [row.sku, row]));
   const productBySku = new Map<string, ProductView>();
@@ -174,9 +165,8 @@ function groupedProductRows(
     });
   }
 
-  const feedMode = rule?.type === "regex" && (rule.parent_source === "feed" || rule.parent_source === "auto");
   const parentRows = groups.flatMap(({ parent, children }) => {
-    const hasRealParent = (feedMode || !rule) && skuById.has(parent);
+    const hasRealParent = skuById.has(parent);
     const members = hasRealParent ? [parent, ...children] : children;
     const row = parentProductRow(parent, members, productBySku, skuById, stockBySku);
     if (!row || !hasRealParent) return row ? [row] : [];
@@ -190,7 +180,7 @@ function groupedProductRows(
       in_stock_variants: childStocks.filter((stock) => stock?.stock_status === "in_stock").length,
     }];
   });
-  const groupedParents = new Set(groups.filter((group) => (feedMode || !rule) && skuById.has(group.parent))
+  const groupedParents = new Set(groups.filter((group) => skuById.has(group.parent))
     .map((group) => group.parent));
   const singles: ProductView[] = [];
   for (const row of products) {
@@ -198,14 +188,4 @@ function groupedProductRows(
     if (ungrouped.length > 0) singles.push(subsetProductRow(row, ungrouped, skuById, stockBySku));
   }
   return [...parentRows, ...singles].sort((left, right) => compareKeys(left.handle, right.handle));
-}
-
-export function groupProductRows(products: readonly ProductView[], skus: readonly SkuRecord[],
-  stockRows: readonly SkuStockView[], rule: SkuGroupingRule, parentOnly: boolean): ProductView[] {
-  return groupedProductRows(products, skus, stockRows, rule, parentOnly);
-}
-
-export function groupExplicitProductRows(products: readonly ProductView[], skus: readonly SkuRecord[],
-  stockRows: readonly SkuStockView[], parentOnly: boolean): ProductView[] {
-  return groupedProductRows(products, skus, stockRows, undefined, parentOnly);
 }
