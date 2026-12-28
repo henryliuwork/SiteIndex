@@ -25,6 +25,19 @@ function testContext(): IpcContext {
       createKey: vi.fn(async () => ({ key: { id: "synthetic-key", label: "Synthetic agent", projectId: "demo" as ProjectId, createdAt: "2026-12-22T00:00:00Z" }, token: "synthetic-one-time-token" })),
       revokeKey: vi.fn(async () => undefined),
     },
+    mcpServers: {
+      list: vi.fn(async () => []),
+      getJson: vi.fn(async () => '{\n  "mcpServers": {}\n}'),
+      upsertJson: vi.fn(async () => []),
+      remove: vi.fn(async () => []),
+      test: vi.fn(async () => ({
+        name: "synthetic-mcp",
+        transport: "http" as const,
+        ok: true,
+        tested_at: "2026-12-28T00:00:00Z",
+        message: "连接成功。",
+      })),
+    },
     core: {
       workspace: {
         check: vi.fn(async () => ({ ok: true, invalid_entries: [] })),
@@ -205,6 +218,36 @@ describe("IPC handler completeness", () => {
     expect(registeredSet.has("mcpHost.stop")).toBe(true);
     expect(registeredSet.has("mcpHost.createKey")).toBe(true);
     expect(registeredSet.has("mcpHost.revokeKey")).toBe(true);
+    expect(registeredSet.has("mcpServers.list")).toBe(true);
+    expect(registeredSet.has("mcpServers.getJson")).toBe(true);
+    expect(registeredSet.has("mcpServers.upsertJson")).toBe(true);
+    expect(registeredSet.has("mcpServers.remove")).toBe(true);
+    expect(registeredSet.has("mcpServers.test")).toBe(true);
+  });
+
+  it("routes project MCP server methods through the preload bridge and validates parameters", async () => {
+    const context = testContext();
+    const api = apiBridgeFor(context);
+
+    await expect(api.mcpServers?.list("demo")).resolves.toEqual([]);
+    await expect(
+      api.mcpServers?.upsertJson("demo", '{"mcpServers":{"synthetic-mcp":{"url":"https://mcp.example.test/mcp"}}}', {
+        previousName: "old-mcp",
+      }),
+    ).resolves.toEqual([]);
+    expect(context.mcpServers?.upsertJson).toHaveBeenCalledWith(
+      "demo",
+      '{"mcpServers":{"synthetic-mcp":{"url":"https://mcp.example.test/mcp"}}}',
+      { previousName: "old-mcp" },
+    );
+    await expect(api.mcpServers?.getJson("demo", "synthetic-mcp")).resolves.toContain("mcpServers");
+    await expect(api.mcpServers?.test("demo", "synthetic-mcp")).resolves.toMatchObject({
+      name: "synthetic-mcp",
+      transport: "http",
+      ok: true,
+    });
+    await expect(api.mcpServers?.remove("demo", "synthetic-mcp")).resolves.toEqual([]);
+    await expect(api.mcpServers?.getJson("demo", "   ")).rejects.toMatchObject({ code: "CONFIG_INVALID" });
   });
 
   it("routes the ERP status method through the preload bridge without exposing credentials", async () => {

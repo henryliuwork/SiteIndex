@@ -31,7 +31,7 @@ writes:
 
 ## 5 分钟全局认知接入流（任何 Agent 必读）
 
-1. **第一步**：阅读项目根目录 `README.md`、`AGENTS.md`，了解项目概况、当前重点、工作规则与目录地图。
+1. **第一步**：阅读项目根目录 `README.md`、`AGENTS.md`，了解项目概况、本月重点与注意事项（兼容旧标题『当前重点』）、工作规则与目录地图。
 2. **第二步**：确定 `DATA_ROOT`：workspace 项目读取 `_site-index/workspace.json` 的 `layout`，取值为 `workspace` 时使用 `_site-index/`；legacy 项目使用 `index/`。如果 manifest 缺失或结构无效，不猜路径，停止依赖数据的写入并说明缺项。表路径使用 `DATA_ROOT/<DATA_SPEC 相对路径>`；工作区产物只按 manifest 的 `paths.<logical-key>` 解析。不得从目录名、旧项目习惯或相似项目推断路径。
 3. **第三步**：阅读 `DATA_ROOT/context-brief.md`。该简报在 1 个文件中汇总了：
    - 品牌定位、受众、调性、核心 USP 与 SEO 核心关键词
@@ -47,13 +47,13 @@ writes:
 |---|---|
 | 查数据格式、查询或更新允许的台账、编辑 README 用户维护区块 | `siteindex-data` |
 | 每日经营简报、每周优先任务与同对象复核 | `siteindex-data` |
-| 全站技术/收录排查、分类页与商品落地页 SEO 诊断修复、孤岛页内链 | `seo-audit` |
-| 已有博客 SEO 更新改稿、按计划关键词起草新博客与关键词映射 | `blog-writer` |
-| 库存报告、断货波动分析与同步变更对比 | `stock-report` |
-| 商品标签、EDM 优先级、折扣档位、图片缺口/待转换排查与 SKU 手动首图 | `sku-media-enrich` |
+| 全站技术/收录排查、分类页与商品落地页 SEO 诊断修复、孤岛页内链 | `siteindex-seo-audit` |
+| 已有博客 SEO 更新改稿、按计划关键词起草新博客与关键词映射 | `siteindex-blog-writer` |
+| 库存报告、断货波动分析与同步变更对比 | `siteindex-stock-report` |
+| 商品标签、EDM 优先级、折扣档位、图片缺口/待转换排查与 SKU 手动首图 | `siteindex-sku-media-enrich` |
 | EDM 计划、模板草稿、授权后的平台操作 | `siteindex-edm-plan`、`siteindex-edm-build`、`siteindex-edm-mc-send` |
-| 页面视觉、专题页、Banner 或按品牌规范初始化邮件模板视觉稿 | `page-design` |
-| 外链与联盟合作候选核实、去重及进展登记（可选对接 LinkFlow） | `link-prospect` |
+| 页面视觉、专题页、Banner 或按品牌规范初始化邮件模板视觉稿 | `siteindex-page-design` |
+| 外链与联盟合作候选核实、去重及进展登记（可选对接 LinkFlow） | `siteindex-link-prospect` |
 
 Skill 查找顺序：优先读取 `workspace.paths.skills.dir`（模板默认 `.siteindex-skills/<name>/SKILL.md`）；旧项目可只读兼容 `_agent/skills/<name>/SKILL.md` 或 `_site-index/skills/<name>/SKILL.md`。不得自动迁移、复制或同时创建第二套目录。目标文件已存在时先比较差异；冲突则停止并报告项目相对路径及建议，用户指定的待审目录优先。
 
@@ -72,7 +72,7 @@ JSON 沿用 CLI 外层 `{ok, exit_code, data}`。成功时读取 `data.version`�
 
 - **每日简报**：列出全部 `open` / `in_progress` 事项，并把 `pending_review` 单列；用现有 `note` 和证据区分「需要人工处理」「Agent 可做」「待复核」。仅当现有 Skill 与证据明确支持本地工作时才归为「Agent 可做」；涉及用户决定、授权、外部效果或资料缺失时归为「需要人工处理」。输出项目实际覆盖日期与各来源窗口、采集/更新时间，不把简报生成时间当数据时间。只有单独的昨日数据或明确的昨日分日明细才称为「昨日」；多日合计即使覆盖昨天也按原窗口报告。ERP `sales_30d` 不得改写成昨日销量。
 - **每周任务**：只从有证据的开放事项中派工，保留命令返回的优先顺序；回退到 list 时按 severity 高到低、同级 `in_progress` 优先、`first_seen_at` 早到晚、`dedupe_key` 稳定排序。先按 `dedupe_key` 去重，再最多列 5 项；`pending_review` 独立呈现，不占 5 项名额。`done` 和 `ignored` 只计数、不重新派发；已有 `open` / `in_progress` 项沿用原键与对象，不另造待办。
-- 每项以原 `subject.kind/key/label` 指定对象，引用 `sources` 中的文件、记录键及采集时间，写明证据、下一步和可观察的验证方法。把 EDM 项交给 `siteindex-edm-plan` / `siteindex-edm-build`，非博客页面与全站技术 SEO 项交给 `seo-audit`，博客文章项交给 `blog-writer`；沿用 v0.16.0 已批准的活动与原文保护流程，无证据时不补凑任务。简报、草稿和复制的执行/复核指令本身不改变待办状态或备注。
+- 每项以原 `subject.kind/key/label` 指定对象，引用 `sources` 中的文件、记录键及采集时间，写明证据、下一步和可观察的验证方法。把 EDM 项交给 `siteindex-edm-plan` / `siteindex-edm-build`，非博客页面与全站技术 SEO 项交给 `siteindex-seo-audit`，博客文章项交给 `siteindex-blog-writer`；沿用 v0.16.0 已批准的活动与原文保护流程，无证据时不补凑任务。简报、草稿和复制的执行/复核指令本身不改变待办状态或备注。
 - 「Agent 可做」仅表示现有 Skill 支持的本地分析或可审核草稿；不表示自动写外部服务、排期、发送、发布或执行需人确认的操作。
 - `overview.state=unavailable` 不影响待办列表，但摘要中须注明概览数据不可用。GA4/GSC 只使用匹配当前项目站点的快照，保留各自 `from/to/updated_at` 和来源汇总；`0` 是有效数值，`null`/缺失是未知。ERP 快照仅在 scope 与项目一致时引用 `sales_30d`，且只对唯一 `matched` SKU 展示；同时注明 30 天窗口与 `synced_at`，不可作为日销量或网站库存。
 - 按 `DATA_ROOT/logs/runs.jsonl` 和数据各自的 `checked_at`、`last_crawled`、`updated_at` 判断实际刷新时间；失败、partial、过期或扫描不完整时标为未刷新/待核实。`scan` 不是 `complete` 时，不能从未出现某条 finding 推断问题已解决，也不能把它标为 `done`。
@@ -286,7 +286,7 @@ siteindex ledger delete <project> <ledger> <primary-key> --json
 
 ### README 用户维护区块编辑边界
 
-- 仅在用户明确要求时修改项目根目录 `README.md` 的「项目概况」「当前重点」「工作规则与偏好」三个用户维护区块；不确定业务事实时先询问用户，保留未要求修改的原文。
+- 仅在用户明确要求时修改项目根目录 `README.md` 的「项目概况」「本月重点与注意事项（兼容旧标题『当前重点』）」「工作规则与偏好」三个用户维护区块；不确定业务事实时先询问用户，保留未要求修改的原文。
 - 写入前必须向用户展示修改前后的差异对比并取得明确确认。
 - 严禁改动任何 `<!-- siteindex:auto:... -->` 自动生成区块，不创建或修改 `_about.md`，不得遍历或管理用户工作目录，也不得借编辑 README 改动 `AGENTS.md`、`CLAUDE.md` 或 `DATA_ROOT/` 下的任何数据文件。
 

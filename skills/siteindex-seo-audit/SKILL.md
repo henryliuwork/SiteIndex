@@ -1,5 +1,5 @@
 ---
-name: seo-audit
+name: siteindex-seo-audit
 version: 1.0.0
 description: 按项目全站 SEO 页面、问题、内链、收录历史与分析快照诊断技术及分类/商品落地页问题，输出可审核修复方案并按同 URL 复核。
 reads:
@@ -26,14 +26,14 @@ writes:
   - DATA_ROOT/content/keywords.jsonl
 ---
 
-# seo-audit
+# siteindex-seo-audit
 
 遵循 `siteindex-data` 的路径解析、排序与不编造规则。任务指令若已指定具体 URL、页面范围或快照日期窗口，以该对象和窗口为准；不擅自替换目标或扩大比较窗口。
 
-## 与 `blog-writer` 的职责分工
+## 与 `siteindex-blog-writer` 的职责分工
 
-- **本 Skill（`seo-audit`）**：负责全站技术与索引健康排查，以及首页、分类页（`collection`）、商品落地页（`product`）、独立政策/专题页（`page`）的 On-Page SEO（Title、Meta Description、H1/H2、分类导语、商品 FAQ、Schema 结构化数据、缺 Alt 图片）与孤岛页/低入链页面内链修复方案。
-- **`blog-writer`**：负责博客文章（`blog`）的正文改稿翻新与基于计划关键词的新博客文章起草。诊断过程中若发现某篇博客需补正文或新建专题文章，只在内链或建议清单中指明交接给 `blog-writer`，不在本 Skill 中代写整篇博客。
+- **本 Skill（`siteindex-seo-audit`）**：负责全站技术与索引健康排查，以及首页、分类页（`collection`）、商品落地页（`product`）、独立政策/专题页（`page`）的 On-Page SEO（Title、Meta Description、H1/H2、分类导语、商品 FAQ、Schema 结构化数据、缺 Alt 图片）与孤岛页/低入链页面内链修复方案。
+- **`siteindex-blog-writer`**：负责博客文章（`blog`）的正文改稿翻新与基于计划关键词的新博客文章起草。诊断过程中若发现某篇博客需补正文或新建专题文章，只在内链或建议清单中指明交接给 `siteindex-blog-writer`，不在本 Skill 中代写整篇博客。
 
 ## 读取与优先级证据
 

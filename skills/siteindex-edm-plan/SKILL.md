@@ -39,7 +39,7 @@ writes:
 3. `draft` 与 `scheduled` 不计入过去推广或冷却；未来日期的记录也不计入。需要时把仍处于 `scheduled` 的条目作为未来计划单独注明，不伪装成已发送或已验证结果。日期缺失的记录保留并标记日期未知，不推断。
 4. 在合格商品中推荐主选与备选；每项说明库存/核验时间、价格范围或缺失、相关性及冷却检查结果。列出被排除的 SKU 与具体理由（如缺货、未知/过期、无正价、冷却中、无可靠 handle），不为凑数补选商品。
 5. 将推荐商品映射到 `views/products.jsonl` 的真实 `handle`。仅唯一、可验证的映射才能写入活动记录；没有可靠映射时放入审阅清单，不猜 handle。
-6. 选定候选 SKU 后，优先运行 `siteindex query <project> edm-campaign-safety --date <YYYY-MM-DD> --sku <sku> --json` 与 `siteindex query <project> edm-media-gaps --stock in_stock --json`（或调用 stdio MCP `edm_campaign_safety` / `edm_media_gaps`）做活动安全与图片格式前置核验：若候选商品缺图，或源图为 `.webp` 等非直接邮件兼容格式（`待转换`），须在计划配套审阅清单中显式标注「推送平台前需先通过 SiteIndex 图片准备（WordPress 转换）或由 `sku-media-enrich` 设置 JPG/PNG 手动首图」。
+6. 选定候选 SKU 后，优先运行 `siteindex query <project> edm-campaign-safety --date <YYYY-MM-DD> --sku <sku> --json` 与 `siteindex query <project> edm-media-gaps --stock in_stock --json`（或调用 stdio MCP `edm_campaign_safety` / `edm_media_gaps`）做活动安全与图片格式前置核验：若候选商品缺图，或源图为 `.webp` 等非直接邮件兼容格式（`待转换`），须在计划配套审阅清单中显式标注「推送平台前需先通过 SiteIndex 图片准备（WordPress 转换）或由 `siteindex-sku-media-enrich` 设置 JPG/PNG 手动首图」。
 
 ## 输出与台账
 

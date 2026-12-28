@@ -75,7 +75,7 @@ const RETIRED_SKILLS: Record<string, Omit<SkillInfoState, "retired" | "has_updat
   "siteindex-edm-manual-image": {
     name: "siteindex-edm-manual-image",
     version: "1.1.0",
-    description: "此手动首图 Skill 已合并至 sku-media-enrich（v2.0+）；已安装的旧副本保留，由用户自行管理。",
+    description: "此手动首图 Skill 已合并至 siteindex-sku-media-enrich（v2.0+）；已安装的旧副本保留，由用户自行管理。",
     reads: [],
     writes: [],
   },
@@ -83,6 +83,48 @@ const RETIRED_SKILLS: Record<string, Omit<SkillInfoState, "retired" | "has_updat
     name: "project-readme",
     version: "1.1.0",
     description: "此 README 编辑边界 Skill 已退役并内聚至 siteindex-data（v1.8+）；已安装的旧副本保留，由用户自行管理。",
+    reads: [],
+    writes: [],
+  },
+  "blog-writer": {
+    name: "blog-writer",
+    version: "1.5.0",
+    description: "此博客写作 Skill 已更名为 siteindex-blog-writer；旧安装副本保留，由用户自行管理。",
+    reads: [],
+    writes: [],
+  },
+  "seo-audit": {
+    name: "seo-audit",
+    version: "1.0.0",
+    description: "此 SEO 诊断 Skill 已更名为 siteindex-seo-audit；旧安装副本保留，由用户自行管理。",
+    reads: [],
+    writes: [],
+  },
+  "sku-media-enrich": {
+    name: "sku-media-enrich",
+    version: "2.0.0",
+    description: "此商品标签与首图 Skill 已更名为 siteindex-sku-media-enrich；旧安装副本保留，由用户自行管理。",
+    reads: [],
+    writes: [],
+  },
+  "stock-report": {
+    name: "stock-report",
+    version: "1.4.0",
+    description: "此库存报告 Skill 已更名为 siteindex-stock-report；旧安装副本保留，由用户自行管理。",
+    reads: [],
+    writes: [],
+  },
+  "page-design": {
+    name: "page-design",
+    version: "1.2.0",
+    description: "此页面设计 Skill 已更名为 siteindex-page-design；旧安装副本保留，由用户自行管理。",
+    reads: [],
+    writes: [],
+  },
+  "link-prospect": {
+    name: "link-prospect",
+    version: "1.2.0",
+    description: "此外链与合作搜集 Skill 已更名为 siteindex-link-prospect；旧安装副本保留，由用户自行管理。",
     reads: [],
     writes: [],
   },
@@ -327,6 +369,24 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
   const assertProjectStorageLocal = options.assertProjectStorageLocal ?? assertCoreProjectStorageLocal;
   const manifestLocks = new Map<string, Promise<void>>();
 
+  async function hasBundledSkillFile(name: string): Promise<boolean> {
+    const filePath = path.join(options.sourceDirectory, name, "SKILL.md");
+    try {
+      const entry = await lstat(filePath);
+      return entry.isFile();
+    } catch (error) {
+      if (isMissingFile(error)) return false;
+      const code = isRecord(error) && typeof error.code === "string" ? error.code : "";
+      if (code === "ENOTDIR") return false;
+      throw error;
+    }
+  }
+
+  async function isRetiredSkill(name: string): Promise<boolean> {
+    if (!Object.hasOwn(RETIRED_SKILLS, name)) return false;
+    return !(await hasBundledSkillFile(name));
+  }
+
   async function readSkill(nameValue: unknown): Promise<SkillDocument> {
     const name = validateSkillName(nameValue);
     const filePath = path.join(options.sourceDirectory, name, "SKILL.md");
@@ -365,10 +425,13 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
     return (await options.listProjects()).sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
   }
 
-  async function infoWithUpdate(document: SkillDocument, projects: SkillProject[]): Promise<SkillInfo> {
+  async function infoWithUpdate(
+    document: SkillDocument,
+    projectSkillDirs: readonly string[],
+  ): Promise<SkillInfo> {
     let hasUpdate = false;
-    for (const project of projects) {
-      const installed = await installedVersion(await projectSkillsDirectory(project.path), document.info.name);
+    for (const dir of projectSkillDirs) {
+      const installed = await installedVersion(dir, document.info.name);
       if (
         installed === null ||
         (compareVersions(installed, document.info.version) === -1 ||
@@ -381,9 +444,8 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
     return { ...document.info, has_update: hasUpdate };
   }
 
-  async function targetsFor(name: string): Promise<SkillTarget[]> {
-    const projects = await projectEntries();
-    const customPlatforms = await options.getPlatforms();
+  async function baseTargets(): Promise<SkillTarget[]> {
+    const [projects, customPlatforms] = await Promise.all([projectEntries(), options.getPlatforms()]);
     const projectTargets: SkillTarget[] = await Promise.all(projects.map(async (project) => ({
       targetId: `project:${project.id}`,
       name: `${project.id} 项目`,
@@ -424,7 +486,12 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
         name: platform.name,
         directory: resolveCustomDirectory(platform.dir, homeDirectory),
       }));
-    return [...projectTargets, ...defaultTargets, ...configuredTargets].map((target) => ({
+    return [...projectTargets, ...defaultTargets, ...configuredTargets];
+  }
+
+  async function targetsFor(name: string, resolvedBase?: readonly SkillTarget[]): Promise<SkillTarget[]> {
+    const base = resolvedBase ?? (await baseTargets());
+    return base.map((target) => ({
       ...target,
       directory: target.directory ? path.join(target.directory, name) : null,
     }));
@@ -449,11 +516,14 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
     };
   }
 
-  async function retiredStatuses(name: string): Promise<SkillTargetState[]> {
+  async function retiredStatuses(
+    name: string,
+    resolvedBase?: readonly SkillTarget[],
+  ): Promise<SkillTargetState[]> {
     const metadata = RETIRED_SKILLS[name];
     if (!metadata) return [];
     const statuses = await Promise.all(
-      (await targetsFor(name)).map(async (target) => ({
+      (await targetsFor(name, resolvedBase)).map(async (target) => ({
         ...(await statusFor(name, metadata.version, target)),
         retired: true,
       })),
@@ -472,10 +542,14 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
     return target;
   }
 
-  async function installDocument(document: SkillDocument, target: SkillTarget): Promise<SkillTargetStatus> {
+  async function installDocument(
+    document: SkillDocument,
+    target: SkillTarget,
+    storageVerified = false,
+  ): Promise<SkillTargetStatus> {
     const targetDirectory = target.directory;
     if (!targetDirectory) throw skillError("CONFIG_INVALID", "skill 安装位置无效。", target.targetId);
-    if (target.projectPath) await assertProjectStorageLocal(target.projectPath);
+    if (target.projectPath && !storageVerified) await assertProjectStorageLocal(target.projectPath);
     const filePath = path.join(path.dirname(targetDirectory), path.basename(PATHS.skillsManifest));
     const previous = manifestLocks.get(filePath) ?? Promise.resolve();
     let release!: () => void;
@@ -528,35 +602,50 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
 
   return {
     async list() {
-      const [documents, projects] = await Promise.all([readSkills(), projectEntries()]);
-      const activeSkills = await Promise.all(documents.map((document) => infoWithUpdate(document, projects)));
-      const retiredSkills: SkillInfoState[] = [];
-      for (const [name, metadata] of Object.entries(RETIRED_SKILLS)) {
-        if ((await retiredStatuses(name)).length === 0) continue;
-        retiredSkills.push({ ...metadata, has_update: false, retired: true });
-      }
+      const [documents, resolvedBase] = await Promise.all([readSkills(), baseTargets()]);
+      const projectSkillDirs = resolvedBase
+        .filter((target): target is SkillTarget & { directory: string } =>
+          Boolean(target.projectPath && target.directory),
+        )
+        .map((target) => target.directory);
+      const activeNames = new Set(documents.map((document) => document.info.name));
+      const [activeSkills, retiredCandidates] = await Promise.all([
+        Promise.all(documents.map((document) => infoWithUpdate(document, projectSkillDirs))),
+        Promise.all(
+          Object.entries(RETIRED_SKILLS).map(async ([name, metadata]): Promise<SkillInfoState | null> => {
+            if (activeNames.has(name) || (await hasBundledSkillFile(name))) return null;
+            if ((await retiredStatuses(name, resolvedBase)).length === 0) return null;
+            return { ...metadata, has_update: false, retired: true };
+          }),
+        ),
+      ]);
+      const retiredSkills = retiredCandidates.filter((item): item is SkillInfoState => item !== null);
       return [...activeSkills, ...retiredSkills].sort((left, right) =>
         left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
       );
     },
     async get(nameValue) {
       const name = validateSkillName(nameValue);
-      if (RETIRED_SKILLS[name]) {
+      if (await isRetiredSkill(name)) {
+        const metadata = RETIRED_SKILLS[name]!;
         if ((await retiredStatuses(name)).length === 0) {
           throw skillError("CONFIG_INVALID", "此 Skill 已退役且没有已安装副本。", name);
         }
         return {
-          info: { ...RETIRED_SKILLS[name], has_update: false, retired: true },
-          body: "此 Skill 已退役。SiteIndex 不会删除或改写已安装的副本；如需继续使用，请由用户自行管理该目录。",
+          info: { ...metadata, has_update: false, retired: true },
+          body: metadata.description.includes("已更名为")
+            ? `此 Skill 已退役。${metadata.description}SiteIndex 不会删除或改写已安装的副本；如需继续使用，请迁移至新名称或由用户自行管理该目录。`
+            : "此 Skill 已退役。SiteIndex 不会删除或改写已安装的副本；如需继续使用，请由用户自行管理该目录。",
         };
       }
-      const document = await readSkill(nameValue);
-      const info = await infoWithUpdate(document, await projectEntries());
+      const [document, projects] = await Promise.all([readSkill(nameValue), projectEntries()]);
+      const projectSkillDirs = await Promise.all(projects.map((project) => projectSkillsDirectory(project.path)));
+      const info = await infoWithUpdate(document, projectSkillDirs);
       return { info, body: document.content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "") };
     },
     async targets(nameValue) {
       const name = validateSkillName(nameValue);
-      if (RETIRED_SKILLS[name]) return retiredStatuses(name);
+      if (await isRetiredSkill(name)) return retiredStatuses(name);
       const document = await readSkill(nameValue);
       return Promise.all(
         (await targetsFor(document.info.name)).map((target) =>
@@ -566,7 +655,7 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
     },
     async install(nameValue, targetIdValue) {
       const name = validateSkillName(nameValue);
-      if (RETIRED_SKILLS[name]) throw skillError("CONFIG_INVALID", "此 Skill 已退役，不能重新安装。", name);
+      if (await isRetiredSkill(name)) throw skillError("CONFIG_INVALID", "此 Skill 已退役，不能重新安装。", name);
       const document = await readSkill(nameValue);
       if (typeof targetIdValue !== "string" || !targetIdValue.trim()) {
         throw skillError("CONFIG_INVALID", "请选择 skill 安装位置。", String(targetIdValue));
@@ -592,7 +681,7 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
             projectPath: project.path,
           };
           try {
-            await installDocument(document, target);
+            await installDocument(document, target, true);
           } catch (error) {
             if (!isRecord(error) || error.local_modified !== true) throw error;
             skipped.push(`${project.id}/${document.info.name}`);

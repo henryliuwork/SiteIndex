@@ -46,6 +46,7 @@ import { isHostedWindowsAcceptanceMode } from "./hosted-acceptance-mode.js";
 import { createEdmIndexSaveAs, resolveEdmIndexDefaultPath } from "./edm-index-save-as.js";
 import { isMediaPrepareReady } from "./media-readiness.js";
 import { createMcpHostService, type McpHostService } from "./mcp-host-service.js";
+import { createProjectMcpService } from "./project-mcp-service.js";
 import { readScopedErpSnapshot } from "./ipc/erp.js";
 import {
   inspectProfilePaths,
@@ -163,6 +164,17 @@ if (!hasSingleInstanceLock) {
       platform: process.platform,
       localAppData: process.env.LOCALAPPDATA,
       homeDirectory: app.getPath("home"),
+      safeStorage: {
+        isAsyncEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
+        encryptStringAsync: (plainText) => safeStorage.encryptStringAsync(plainText),
+        decryptStringAsync: (encrypted) => safeStorage.decryptStringAsync(encrypted),
+      },
+    });
+    const projectMcpService = createProjectMcpService({
+      platform: process.platform,
+      localAppData: process.env.LOCALAPPDATA,
+      homeDirectory: app.getPath("home"),
+      clientVersion: app.getVersion(),
       safeStorage: {
         isAsyncEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
         encryptStringAsync: (plainText) => safeStorage.encryptStringAsync(plainText),
@@ -599,6 +611,7 @@ if (!hasSingleInstanceLock) {
       logError: errorLogger,
       updates,
       mcpHost,
+      mcpServers: projectMcpService,
       settings: settingsStore,
       uiState: createUiStateStore(async () => (await settingsStore.get()).cache_dir),
       core: coreService,

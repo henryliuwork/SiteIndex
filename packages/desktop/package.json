@@ -10,6 +10,7 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --root ../.. packages/desktop",
     "prepare:dist": "pnpm --filter @siteindex/ui build && pnpm --filter @siteindex/cli build && pnpm build && node scripts/prepare-resources.mjs",
     "dist:win": "pnpm prepare:dist && electron-builder --win nsis --publish never && pnpm verify:win-installer",
     "dist:mac": "pnpm prepare:dist && electron-builder --mac dmg zip --universal --publish never",
