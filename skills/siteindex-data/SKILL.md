@@ -110,7 +110,8 @@ siteindex agent log <project> --agent "OpenMausBot" --task "<实际完成的工�
 - README.md / AGENTS.md：项目概况、Agent 工作规则、用户维护区块与 SiteIndex 自动区块。
 - DATA_ROOT/context-brief.md：面向 AI Agent 的 5 分钟全局认知简报（含工作区现有文件只读索引）。
 - DATA_ROOT/site.json：站点、品牌、政策覆盖（`policies`）、抓取、分类、SEO、EDM 与计划配置；没有表主键。
-  - 读取父子 SKU 家族时先看 `sku_grouping.mode`。`auto` 按 `parent_sku`、Feed 变体组（`item_group_id` 存入 `product_id`）、标准化商品页 URL 的顺序聚合变体，仅当 `use_fallback_rule: true` 时对剩余 SKU 补用命名规则。`rule` 只按命名规则分组，`off` 不分组。
+  - 读取父子 SKU 家族时先看 `sku_grouping.mode`。`auto` 按 `parent_sku` → 示例指定（`manual`）→ Feed 变体组（`item_group_id` 存入 `product_id`）→ 标准化商品页 URL → 可选标题前缀 → 补充命名规则（仅 `use_fallback_rule: true`）依次识别，首个命中优先。`rule` 依次使用示例指定、命名规则、可选标题前缀。`off` 不分组。
+  - `examples` 是已保存的多组 `{ parent, child }` 映射，直接指定子项归属，也可用于合成多套命名规则。无前缀规律的示例仍有效。仅当 `use_title_prefix: true` 时，才结合标题主干与 SKU 前缀或变体特征识别剩余项，缺省关闭，不能仅凭标题相似归组。
   - 旧项目缺少 `mode` 时，`enabled: true` 沿用原规则，否则只保留已有的显式父子关系。不要自行启用自动识别或回写配置。
 - DATA_ROOT/.runner.json、DATA_ROOT/.lock：执行设备和运行锁，由 SiteIndex 维护。
 - DATA_ROOT/site/：robots.txt、sitemaps.json、tech.json（全站免邮/退换/保修政策、关键页面 URL、联系方式与社媒链接）。

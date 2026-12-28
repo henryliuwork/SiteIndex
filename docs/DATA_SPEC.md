@@ -145,34 +145,49 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 | `integrations.sales` / `gsc` / `mailchimp` | object | | 预留，MVP 不使用 |
 | `readme.disabled_blocks` | string[] | | 用户删掉的自动区块 |
 
-#### 4.1.1 `sku_grouping` 父子 SKU 识别（v1.2.0）
+#### 4.1.1 `sku_grouping` 父子 SKU 识别（v1.3.0）
 
-仅新建项目默认写入 `"sku_grouping": { "mode": "auto", "enabled": true, "rule": { "type": "separator", "value": "-" } }`。保留规则不代表自动启用它。
+新建项目默认写入 `"sku_grouping": { "mode": "auto", "use_title_prefix": true, "enabled": true, "rule": { "type": "separator", "value": "-" } }`。保留规则不代表自动启用它。
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `mode` | 可选枚举 | `"auto"` 自动识别，`"rule"` 只按 SKU 命名规则分组，`"off"` 不分组（包括显式父子关系）。指定时优先于 `enabled`。 |
-| `use_fallback_rule` | 可选布尔值 | 仅在 `mode: "auto"` 且值为 `true` 时对剩余 SKU 启用第 4 级。省略或为 `false` 时只用前三级。 |
+| `mode` | 可选枚举 | `"auto"` 自动识别，`"rule"` 按 SKU 规则分组，`"off"` 不分组（包括显式父子关系和手动示例）。指定时优先于 `enabled`。 |
+| `use_fallback_rule` | 可选布尔值 | 仅在 `mode: "auto"` 且值为 `true` 时对剩余 SKU 启用第 6 级命名规则。 |
+| `use_title_prefix` | 可选布尔值 | 为 `true` 时，结合商品标题前半段与 SKU 前缀或变体特征识别家族。旧配置缺省按 `false` 读取。 |
+| `examples` | 可选对象数组 | 持久化父子示例，每项为 `{ parent, child }`，两者均为非空字符串。单行多子 SKU 按父子对展开，最多保存 500 对。用于显式手动绑定和多套命名规则合成。 |
 | `enabled` | 必填布尔值 | 保留旧开关。保存新模式时，自动识别和按规则分组写 `true`，不分组写 `false`。 |
 | `rule` | 必填对象 | 保留 `type` 和 `value`。即使暂不使用命名规则，也保留原规则及其选项。 |
 
-**自动识别**仅处理在售（`status: "active"`）SKU。每个子 SKU 只归入首个命中的家族，后续依据不能改写已确定的父项。
+**自动识别**按下表顺序处理在售（`status: "active"`）SKU。每个子 SKU 只归入首个命中的家族，后续依据不能改写已确定的父项。
 
-| 优先级 | 依据（`reason`） | 如何确定父 SKU |
+| 优先级 | 识别依据 | 如何确定父 SKU |
 |---|---|---|
 | 1 | 显式父项 `parent_sku` | 使用非空且不同于自身的 `parent_sku`。有同名在售 SKU 时使用实际父项，否则使用虚拟父项。 |
-| 2 | Feed 变体组 `item_group` | Feed 的 `item_group_id` 存入 `product_id`。至少两个 SKU 共享该值时，以组 ID 为父键。有同名在售父项时，单个子 SKU 也可归入该父项。 |
-| 3 | 同商品页 `same_page` | 至少两个不同 SKU 的标准化商品页 URL 相同。取最长公共前缀并去掉末尾分隔符，若不足 3 个字符，依次回退到 `handle`、`product_id`。 |
-| 4 | 补充命名规则 `rule` | 仅对剩余 SKU 应用已启用的补充规则。`suffix` 去掉指定后缀，`separator` 取最后一个分隔符之前的部分，`regex` 取第一个捕获组。 |
+| 2 | 示例指定 `manual` | 将 `examples` 中的在售子项 `child` 直接归入 `parent`，无需命中前缀或命名规则。 |
+| 3 | Feed 变体组 `item_group` | Feed 的 `item_group_id` 存入 `product_id`。至少两个 SKU 共享该值时，以组 ID 为父键。有同名在售父项时，单个子 SKU 也可归入该父项。 |
+| 4 | 同商品页 `same_page` | 至少两个不同 SKU 的标准化商品页 URL 相同。取最长公共前缀并去掉末尾分隔符，若不足 3 个字符，依次回退到 `handle`、`product_id`。 |
+| 5 | 标题前缀 `title_prefix` | 仅在 `use_title_prefix: true` 且通过下述共同匹配检查时归组。优先用组内真实父项，其次用不与外部在售 SKU 冲突的有效公共 SKU 前缀，再依次尝试首个成员的 `handle`、`product_id`。 |
+| 6 | 命名规则 `rule` | 仅对剩余 SKU 应用已启用的补充规则。`suffix` 去掉指定后缀，`separator` 取最后一个分隔符之前的部分，`regex` 取首个非空捕获组。 |
 
-第 3 级使用 `productPageUrlKey`，去掉片段、路径末尾多余的斜杠、常见变体参数（如 `variant`、`color`）和追踪参数（如 `utm_*`），保留并排序 `route`、`product_id` 等路由参数。
+**按 SKU 规则**（`mode: "rule"`）只依次执行示例指定 → 命名规则 → 可选的标题前缀补充识别。此模式的命名规则不受 `use_fallback_rule` 控制。
 
-第 4 级与 `mode: "rule"` 共用规则语义。正则的 `parent_source` 可选 `auto`（优先唯一同名在售父项，否则可推导虚拟父项）、`feed`（必须有实际父项）或 `derived`（默认，推导虚拟父项，遇同名在售 SKU 跳过）。预览按子 SKU 统计 `by_reason`。补充规则推断的父项与结构证据不同时保留结构结果，在 `conflicts` 中列出差异，与同名跳过的 `collisions` 分开记录。识别结果不回写 `catalog/skus.jsonl`。
+**示例与规则合成**要求父子 SKU 不同，同一子 SKU 只能指定一个父项。生成规则时，按父项尾部和子项后缀特征，将可由父 SKU 前缀派生的示例合成为单条或多分支正则。无前缀规律的特例仍按 `manual` 绑定。若全部为特例，返回 `manual_only: true`，保留已有规则。
+
+**同商品页**使用 `productPageUrlKey`，去掉片段、路径末尾多余的斜杠、常见变体参数（如 `variant`、`color`）和追踪参数（如 `utm_*`），保留并排序 `route`、`product_id` 等路由参数。
+
+**标题共同匹配**先提取末尾括号或分隔符前的相同主干（至少 6 个字符，含至少 2 个英文词或 4 个汉字，覆盖原标题的 55% 以上）。对剩余项按词或汉字边界提取公共前缀（至少 12 个字符，含至少 3 个英文词或 6 个汉字，覆盖各标题的 65% 以上）。仅品牌、品类或标题开头相同不足以归组，还须满足以下条件之一。
+
+- 公共 SKU 前缀去除末尾分隔符后至少 3 个字符，且长度不低于最短 SKU 的 50%。
+- 有显式分隔的标题主干至少含 3 个英文词或 6 个汉字，公共 SKU 前缀以至少两个字母或数字开头，分类相同且非空，并能通过不同的 `variant_title`、`attributes` 或颜色、尺码、包装数量等变体后缀区分成员。
+
+两种情况均须排除不同数字型号的误并。若公共 SKU 前缀仅为字母、长度不足最短 SKU 的 60%，且各 SKU 余段均为至少两位的纯数字，则拒绝按标题归组。
+
+**命名规则与预览**在两种模式下共用相同的正则选项。`parent_source` 可选 `auto`（优先唯一同名在售父项，否则可推导虚拟父项）、`feed`（必须有实际父项）或 `derived`（默认，推导虚拟父项，遇同名在售 SKU 跳过）。预览按子 SKU 统计 `by_reason`，分组样例优先读 `basis`，兼容旧字段 `reason`。命名规则推断与已定父项不同时保留原归属，在 `conflicts` 中列出差异，与同名跳过的 `collisions` 分开记录。识别结果不回写 `catalog/skus.jsonl`。
 
 **读取旧项目时**不补写配置，不重算或改写历史快照。缺少 `mode` 时按以下方式处理。
 
 - `enabled: true` 沿用原规则，等同于 `"rule"`，保持 v1.1.0 的输出逐字节一致。
-- `enabled: false` 或整个 `sku_grouping` 缺失时，仅保留原有的显式 `parent_sku` 关系，不启用第 2–4 级。此行为与显式 `"off"` 有别。切换到自动识别须由用户确认并保存。
+- `enabled: false` 或整个 `sku_grouping` 缺失时，仅保留原有的显式 `parent_sku` 关系，不启用第 2–6 级。此行为与显式 `"off"` 有别。切换到自动识别须由用户确认并保存。
 
 ### 4.2 `schedule`
 ```json
