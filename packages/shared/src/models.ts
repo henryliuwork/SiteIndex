@@ -79,6 +79,7 @@ export type SkuGroupingMode = "auto" | "rule" | "off";
 export type SkuFamilyReason = "parent_sku" | "item_group" | "same_page" | "rule";
 export type SkuFamilyBasis = SkuFamilyReason | "manual" | "title_prefix";
 export type SkuUnmatchedReason = "single_product" | "no_rule_match" | "collision_skipped" | "grouping_off";
+export type SkuUnmatchedKind = SkuUnmatchedReason | "page_discovered";
 
 export interface SkuRuleExample {
   parent: string;
