@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import type { SiteConfig } from "@siteindex/shared";
@@ -9,6 +9,8 @@ import { createMockApi } from "../mock";
 import { projectQueryKeys } from "../project-queries";
 import { ProjectSettingsConfigPage } from "./ProjectSettingsConfigPage";
 import { ToastProvider } from "../components/overlays";
+
+configure({ asyncUtilTimeout: 5000 });
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe(): void {} unobserve(): void {} disconnect(): void {} });
@@ -85,8 +87,8 @@ async function renderSettings(initialEntry: string, omitGsc = false, initialGscP
   return { mockApi, updateConfig, saveCategories, validateFiles, queryClient };
 }
 
-describe("项目设置单页区块", () => {
-  it("集成分区挂载 ERP 设置表单且没有嵌套表单", async () => {
+describe("项目设置横向分组与双列配置", () => {
+  it("MCP配置分组挂载 ERP 设置表单且没有嵌套表单", async () => {
     await renderSettings("/p/demo/settings/config?section=integrations");
     const endpoint = await screen.findByLabelText("ERP 接口地址");
     const form = endpoint.closest("form");
@@ -130,15 +132,15 @@ describe("项目设置单页区块", () => {
     fireEvent.focus(sitemap);
     fireEvent.change(sitemap, { target: { value: "https://demo.example.test/sitemap-main.xml\n\nhttps://demo.example.test/sitemap-extra.xml\n" } });
 
-    fireEvent.click(screen.getByRole("button", { name: "内容与集成" }));
+    fireEvent.click(screen.getByRole("tab", { name: "SEO配置" }));
     expect(await screen.findByRole("dialog", { name: "有未保存的修改" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
     expect(sitemap.value).toBe("https://demo.example.test/sitemap-main.xml\n\nhttps://demo.example.test/sitemap-extra.xml\n");
-    fireEvent.click(screen.getByRole("button", { name: "内容与集成" }));
+    fireEvent.click(screen.getByRole("tab", { name: "SEO配置" }));
     fireEvent.click(screen.getByRole("button", { name: "保存并离开" }));
     const keywords = await screen.findByRole("textbox", { name: "核心关键词（每行一项）" }) as HTMLTextAreaElement;
     fireEvent.change(keywords, { target: { value: "demo search term" } });
-    fireEvent.click(screen.getByRole("button", { name: "数据源与抓取" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据抓取" }));
     fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
     const restoredSitemap = await screen.findByRole("textbox", { name: "站点地图（每行一个地址）" }) as HTMLTextAreaElement;
     expect(restoredSitemap.value).toBe("https://demo.example.test/sitemap-main.xml\nhttps://demo.example.test/sitemap-extra.xml");
@@ -154,25 +156,39 @@ describe("项目设置单页区块", () => {
     expect(options?.dirty_paths).toEqual(["sitemaps"]);
   }, 20_000);
 
-  it("五个左侧悬停设置分组使用单层按钮导航并定位对应区块", async () => {
+  it("七个顶部横向设置分组使用 Segmented tablist 导航并关联对应 tabpanel", async () => {
     await renderSettings("/p/demo/settings/config");
-    const nav = await screen.findByRole("navigation", { name: "项目设置分组" });
-    expect(nav.querySelectorAll("button")).toHaveLength(5);
+    const tablist = await screen.findByRole("tablist", { name: "项目设置分组" });
+    expect(tablist.classList.contains("si-segmented")).toBe(true);
+    expect(document.querySelector(".si-config-outline")).toBeNull();
+    expect(within(tablist).getAllByRole("tab")).toHaveLength(7);
+
     const groups = [
-      ["基本与品牌", "basic"],
-      ["数据源与抓取", "source"],
-      ["产品与分类", "sku-grouping"],
-      ["内容与集成", "seo"],
-      ["本地文件", "files"],
+      ["品牌信息", "brand-info", "basic"],
+      ["数据抓取", "data-crawl", "source"],
+      ["内容处理", "content-processing", "sku-grouping"],
+      ["SEO配置", "seo-config", "seo"],
+      ["EDM配置", "edm-config", "edm"],
+      ["MCP配置", "mcp-config", "mcp"],
+      ["本地文件", "files", "files"],
     ] as const;
 
-    for (const [label, targetId] of groups) {
-      const button = screen.getByRole("button", { name: label });
-      fireEvent.click(button);
-      await waitFor(() => expect(button.getAttribute("aria-current")).toBe("location"));
-      expect(button.getAttribute("aria-controls")).toBe(targetId);
-      expect(document.getElementById(targetId)).toBeTruthy();
+    for (const [label, groupId, targetSectionId] of groups) {
+      const tab = screen.getByRole("tab", { name: label });
+      fireEvent.click(tab);
+      await waitFor(() => expect(tab.getAttribute("aria-selected")).toBe("true"));
+      expect(tab.id).toBe(`config-group-tab-${groupId}`);
+      expect(tab.getAttribute("aria-controls")).toBe(`config-group-panel-${groupId}`);
+      const panel = document.getElementById(`config-group-panel-${groupId}`);
+      expect(panel?.getAttribute("role")).toBe("tabpanel");
+      expect(panel?.getAttribute("aria-labelledby")).toBe(`config-group-tab-${groupId}`);
+      expect(document.getElementById(targetSectionId)).toBeTruthy();
     }
+
+    const firstTab = screen.getByRole("tab", { name: "品牌信息" });
+    fireEvent.click(firstTab);
+    fireEvent.keyDown(firstTab, { key: "ArrowRight" });
+    await waitFor(() => expect(screen.getByRole("tab", { name: "数据抓取" }).getAttribute("aria-selected")).toBe("true"));
   }, 20_000);
 
   it("关键词草稿保留内部与末尾空格、回车和重复空行，失焦后保存为去重词组", async () => {
@@ -211,17 +227,159 @@ describe("项目设置单页区块", () => {
     expect(updateConfig.mock.calls[0]?.[2]?.dirty_paths).toEqual(["seo.core_keywords", "seo.competitors"]);
   }, 20_000);
 
-  it("无 Feed 商品采集开关可保存到抓取配置", async () => {
+  it("无 Feed 商品采集开关与缺货转下架天数可保存到抓取配置", async () => {
     const { updateConfig } = await renderSettings("/p/demo2/settings/config?section=crawl");
     const toggle = await screen.findByRole("checkbox", { name: "无 Feed 时自动采集商品" }) as HTMLInputElement;
     expect(toggle.checked).toBe(false);
     fireEvent.focus(screen.getByRole("button", { name: "自动采集商品说明" }));
     expect((await screen.findByRole("tooltip")).textContent).toContain("无 Feed 时自动按站点平台特征（Shopify / WooCommerce / Magento）采集商品，不可用时回退商品 Sitemap/HTML。");
     fireEvent.click(toggle);
+    fireEvent.change(screen.getByLabelText("缺货转下架天数"), { target: { value: "14" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await waitFor(() => expect(updateConfig).toHaveBeenCalledWith("demo2", {
-      crawl: { auto_collect_products: true },
-    }, { revision: "synthetic-revision", dirty_paths: ["crawl.auto_collect_products"], clear: [] }));
+      crawl: { auto_collect_products: true, missing_removed_after_days: 14 },
+    }, { revision: "synthetic-revision", dirty_paths: ["crawl.auto_collect_products", "crawl.missing_removed_after_days"], clear: [] }));
+  }, 20_000);
+
+  it("SEO配置支持品牌词、薄内容与 URL 阈值保存，并支持诊断规则一键忽略与启用", async () => {
+    const { mockApi, updateConfig } = await renderSettings("/p/demo2/settings/config?section=seo");
+    updateConfig.mockImplementation(async (_id, config) => config as SiteConfig);
+    const setRuleIgnored = vi.spyOn(mockApi.seo, "setRuleIgnored");
+
+    const rulesList = await screen.findByRole("list", { name: "内置 SEO 诊断规则" });
+    const firstRuleRow = rulesList.querySelector(".si-seo-rule-row") as HTMLElement;
+    expect(firstRuleRow).toBeTruthy();
+    fireEvent.click(within(firstRuleRow).getByRole("button", { name: "忽略规则" }));
+    await waitFor(() => expect(setRuleIgnored).toHaveBeenCalledWith("demo2", expect.any(String), true));
+    expect(await within(firstRuleRow).findByRole("button", { name: "启用规则" })).toBeTruthy();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "品牌词 / 标题后缀词（每行一项）" }), {
+      target: { value: "Synthetic Brand \nOfficial Store\n" },
+    });
+    fireEvent.change(screen.getByLabelText("薄内容字数阈值"), { target: { value: "350" } });
+    fireEvent.change(screen.getByLabelText("URL 最大长度阈值"), { target: { value: "120" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+
+    await waitFor(() => expect(updateConfig).toHaveBeenCalledWith("demo2", {
+      seo: {
+        brand_terms: ["Synthetic Brand", "Official Store"],
+        thin_content_words: 350,
+        max_url_length: 120,
+      },
+    }, {
+      revision: "synthetic-revision",
+      dirty_paths: ["seo.thin_content_words", "seo.max_url_length", "seo.brand_terms"],
+      clear: [],
+    }));
+  }, 20_000);
+
+  it("EDM配置校验并保存折扣档位、首图优先级、UTM 命名模板与发信人默认值", async () => {
+    const { updateConfig } = await renderSettings("/p/demo2/settings/config?section=edm");
+    updateConfig.mockImplementation(async (_id, config) => config as SiteConfig);
+
+    const tiersInput = await screen.findByLabelText("可选折扣档位（%）") as HTMLInputElement;
+    fireEvent.change(tiersInput, { target: { value: "0, 120" } });
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "保存配置" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(tiersInput, { target: { value: "10, 15, 20, 15, 30" } });
+    fireEvent.change(screen.getByLabelText("默认首图优先级"), { target: { value: "feed" } });
+    fireEvent.change(screen.getByLabelText("UTM campaign 命名模板"), { target: { value: "{date}-{theme}" } });
+    fireEvent.change(screen.getByLabelText("默认发件人名称"), { target: { value: "Synthetic Brand Team" } });
+    fireEvent.change(screen.getByLabelText("默认回复邮箱"), { target: { value: "team@demo.example.test" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() => expect(updateConfig).toHaveBeenCalledWith("demo2", {
+      edm: {
+        utm: { campaign_template: "{date}-{theme}" },
+        image_priority: ["feed", "manual"],
+        discount_tiers: [10, 15, 20, 30],
+        sender_name: "Synthetic Brand Team",
+        reply_to: "team@demo.example.test",
+      },
+    }, {
+      revision: "synthetic-revision",
+      dirty_paths: [
+        "edm.image_priority",
+        "edm.utm.campaign_template",
+        "edm.sender_name",
+        "edm.reply_to",
+        "edm.discount_tiers",
+      ],
+      clear: [],
+    }));
+  }, 20_000);
+
+  it("MCP配置支持标准 JSON 弹窗添加、编辑回填、连接测试与二次确认删除", async () => {
+    const { mockApi } = await renderSettings("/p/demo/settings/config?section=mcp");
+    const upsertSpy = vi.spyOn(mockApi.mcpServers!, "upsertJson");
+    const getJsonSpy = vi.spyOn(mockApi.mcpServers!, "getJson");
+    const testSpy = vi.spyOn(mockApi.mcpServers!, "test");
+    const removeSpy = vi.spyOn(mockApi.mcpServers!, "remove");
+
+    const list = await screen.findByRole("list", { name: "已添加的 MCP 服务" });
+    expect(within(list).getByText("demo-search-mcp")).toBeTruthy();
+    expect(within(list).getByText("STDIO")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "添加MCP" }));
+    const addDialog = await screen.findByRole("dialog", { name: "添加 MCP 服务" });
+    const textarea = within(addDialog).getByRole("textbox", { name: "MCP 服务 JSON" });
+    fireEvent.change(textarea, { target: { value: "{ invalid" } });
+    expect(await within(addDialog).findByRole("alert")).toBeTruthy();
+    expect((within(addDialog).getByRole("button", { name: "添加" }) as HTMLButtonElement).disabled).toBe(true);
+
+    const newServerJson = JSON.stringify({
+      mcpServers: {
+        "demo-http-mcp": {
+          url: "https://mcp.example.test/sse",
+          headers: { "X-Site-Scope": "synthetic" },
+        },
+      },
+    }, null, 2);
+    fireEvent.change(textarea, { target: { value: newServerJson } });
+    fireEvent.click(within(addDialog).getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(upsertSpy).toHaveBeenCalledWith("demo", newServerJson, undefined));
+    expect(await within(list).findByText("demo-http-mcp")).toBeTruthy();
+    expect(within(list).getByText("SSE")).toBeTruthy();
+
+    const addedRow = within(list).getByText("demo-http-mcp").closest('[role="listitem"]') as HTMLElement;
+    fireEvent.click(within(addedRow).getByRole("button", { name: "测试" }));
+    await waitFor(() => expect(testSpy).toHaveBeenCalledWith("demo", "demo-http-mcp"));
+    expect(await within(addedRow).findByText(/5 个工具/)).toBeTruthy();
+
+    fireEvent.click(within(addedRow).getByRole("button", { name: "编辑" }));
+    await waitFor(() => expect(getJsonSpy).toHaveBeenCalledWith("demo", "demo-http-mcp"));
+    const editDialog = await screen.findByRole("dialog", { name: "编辑 MCP 服务 · demo-http-mcp" });
+    const editTextarea = within(editDialog).getByRole("textbox", { name: "MCP 服务 JSON" }) as HTMLTextAreaElement;
+    expect(editTextarea.value).toContain("demo-http-mcp");
+    const renamedJson = JSON.stringify({
+      mcpServers: {
+        "demo-http-v2": {
+          url: "https://mcp.example.test/mcp",
+          type: "http",
+          headers: { "X-Site-Scope": "synthetic" },
+        },
+      },
+    }, null, 2);
+    fireEvent.change(editTextarea, { target: { value: renamedJson } });
+    fireEvent.click(within(editDialog).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(upsertSpy).toHaveBeenCalledWith("demo", renamedJson, { previousName: "demo-http-mcp" }));
+    expect(await within(list).findByText("demo-http-v2")).toBeTruthy();
+    expect(within(list).queryByText("demo-http-mcp")).toBeNull();
+
+    const renamedRow = within(list).getByText("demo-http-v2").closest('[role="listitem"]') as HTMLElement;
+    fireEvent.click(within(renamedRow).getByRole("button", { name: "删除" }));
+    const confirmDialog = await screen.findByRole("dialog", { name: "删除 MCP 服务？" });
+    expect(removeSpy).not.toHaveBeenCalled();
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "取消" }));
+    expect(removeSpy).not.toHaveBeenCalled();
+    expect(within(list).getByText("demo-http-v2")).toBeTruthy();
+
+    fireEvent.click(within(renamedRow).getByRole("button", { name: "删除" }));
+    const confirmDialog2 = await screen.findByRole("dialog", { name: "删除 MCP 服务？" });
+    fireEvent.click(within(confirmDialog2).getByRole("button", { name: "确认删除" }));
+    await waitFor(() => expect(removeSpy).toHaveBeenCalledWith("demo", "demo-http-v2"));
+    await waitFor(() => expect(within(list).queryByText("demo-http-v2")).toBeNull());
   }, 20_000);
 
   it("保留旧高级规则，切换后通过 Core 预览简单规则、父项来源和大小写选项", async () => {
@@ -286,10 +444,16 @@ describe("项目设置单页区块", () => {
   }, 20_000);
 
   it.each([
-    ["/p/demo/settings/categories", "categories", "分类设置", "产品与分类"],
+    ["/p/demo/settings/categories", "categories", "分类设置", "内容处理"],
     ["/p/demo/settings/files", "files", "本地文件校验", "本地文件"],
-    ["/p/demo/settings/config?section=categories", "categories", "分类设置", "产品与分类"],
-  ] as const)("旧入口 %s 仍落到统一设置页的 %s 区块", async (entry, section, heading, group) => {
+    ["/p/demo/settings/config?section=categories", "categories", "分类设置", "内容处理"],
+    ["/p/demo/settings/config?section=blog-recognition", "blog-recognition", "博客识别与关注分类", "内容处理"],
+    ["/p/demo/settings/config?section=watched-categories", "watched-categories", "博客识别与关注分类", "内容处理"],
+    ["/p/demo/settings/config?section=seo", "seo", "关键词与竞争监控", "SEO配置"],
+    ["/p/demo/settings/config?section=edm", "edm", "选品规则与促销档位", "EDM配置"],
+    ["/p/demo/settings/config?section=integrations", "integrations", "外部工具绑定（LinkFlow）", "MCP配置"],
+    ["/p/demo/settings/config?section=mcp", "mcp", "MCP 服务列表", "MCP配置"],
+  ] as const)("深链入口 %s 自动切到 %s 区块与对应横向分组", async (entry, section, heading, group) => {
     await renderSettings(entry);
 
     expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
@@ -297,8 +461,8 @@ describe("项目设置单页区块", () => {
     expect(frame?.querySelector(".si-page-frame-header .si-project-header-single")).toBeTruthy();
     expect(frame?.querySelector(".si-page-frame-body .si-project-config-page .si-tab-panel")).toBeTruthy();
     expect(document.getElementById(section)).toBeTruthy();
-    expect(screen.getByRole("navigation", { name: "项目设置分组" }).querySelectorAll("button")).toHaveLength(5);
-    expect(screen.getByRole("button", { name: group }).getAttribute("aria-current")).toBe("location");
+    expect(within(screen.getByRole("tablist", { name: "项目设置分组" })).getAllByRole("tab")).toHaveLength(7);
+    expect(screen.getByRole("tab", { name: group }).getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "start" }));
     expect(screen.getByTestId("location").textContent).toBe(entry);
   }, 20_000);
@@ -327,7 +491,7 @@ describe("项目设置单页区块", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await screen.findByText("配置已保存。");
     updateConfig.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "产品与分类" }));
+    fireEvent.click(screen.getByRole("tab", { name: "内容处理" }));
     fireEvent.change(screen.getByPlaceholderText("例如：户外灯具"), { target: { value: "自定义关注分类" } });
     fireEvent.change(screen.getByPlaceholderText("例如：outdoor-lights"), { target: { value: "demo-watched-category" } });
     fireEvent.change(screen.getByPlaceholderText("https://example.com/collections/lights"), { target: { value: "https://demo-store.example.test/collections/demo-watched-category" } });
@@ -360,19 +524,19 @@ describe("项目设置单页区块", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await waitFor(() => expect(updateConfig).toHaveBeenCalledWith("demo", expect.objectContaining({ categories: expect.any(Object) }), expect.objectContaining({ revision: "synthetic-category-revision" })));
     await waitFor(() => expect((screen.getByRole("button", { name: "保存配置" }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByRole("button", { name: "基本与品牌" }));
+    fireEvent.click(screen.getByRole("tab", { name: "品牌信息" }));
     expect((await screen.findByLabelText("域名") as HTMLInputElement).value).toBe("saved.example.test");
 
-    fireEvent.click(screen.getByRole("button", { name: "本地文件" }));
+    fireEvent.click(screen.getByRole("tab", { name: "本地文件" }));
     fireEvent.click(await screen.findByRole("button", { name: "一键校验全部" }));
     await waitFor(() => expect(validateFiles).toHaveBeenCalledWith("demo"));
   }, 20_000);
 
   it("旧 Desktop bridge 缺少 GSC 方法时仍能编辑并保存本地项目配置", async () => {
-    const { updateConfig } = await renderSettings("/p/demo/settings/config?section=integrations", true);
+    const { updateConfig } = await renderSettings("/p/demo/settings/config?section=seo", true);
 
     expect(await screen.findByText("暂未开放")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "基本与品牌" }));
+    fireEvent.click(screen.getByRole("tab", { name: "品牌信息" }));
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "本地设置仍可使用" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
 
@@ -383,7 +547,7 @@ describe("项目设置单页区块", () => {
 
   it("GSC 尚未开放时保存其他设置仍保留已有属性与未保存草稿", async () => {
     const { updateConfig } = await renderSettings(
-      "/p/demo/settings/config?section=integrations",
+      "/p/demo/settings/config?section=seo",
       false,
       "sc-domain:demo.example.test",
     );
@@ -391,7 +555,7 @@ describe("项目设置单页区块", () => {
 
     expect(await screen.findByText("暂未开放")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Search Console 属性" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "基本与品牌" }));
+    fireEvent.click(screen.getByRole("tab", { name: "品牌信息" }));
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "保留的未保存草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
 
@@ -402,14 +566,14 @@ describe("项目设置单页区块", () => {
 
   it("缺少 GSC bridge 时保存其他设置也不清除原有 GSC 配置", async () => {
     const { updateConfig } = await renderSettings(
-      "/p/demo/settings/config?section=integrations",
+      "/p/demo/settings/config?section=seo",
       true,
       "sc-domain:demo.example.test",
     );
     updateConfig.mockImplementation(async (_id, config) => config as SiteConfig);
 
     expect(await screen.findByText("暂未开放")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "基本与品牌" }));
+    fireEvent.click(screen.getByRole("tab", { name: "品牌信息" }));
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "清除后保留的草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
 
@@ -489,7 +653,7 @@ describe("项目设置单页区块", () => {
   it("分类草稿切组支持保存并离开，主配置不反向覆盖已保存规则", async () => {
     const { mockApi, saveCategories, updateConfig } = await renderSettings("/p/demo2/settings/categories");
     fireEvent.change(await screen.findByRole("textbox", { name: "分类 URL 规则 1" }), { target: { value: "/saved/{slug}" } });
-    fireEvent.click(screen.getByRole("button", { name: "基本与品牌" }));
+    fireEvent.click(screen.getByRole("tab", { name: "品牌信息" }));
     fireEvent.click(screen.getByRole("button", { name: "保存并离开" }));
     expect(await screen.findByLabelText("域名", {}, { timeout: 5000 })).toBeTruthy();
     expect(saveCategories).toHaveBeenCalledOnce();

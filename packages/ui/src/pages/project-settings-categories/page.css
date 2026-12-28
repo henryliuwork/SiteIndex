@@ -32,7 +32,7 @@
 .si-category-table-card .si-table th { padding: 0 var(--space-1); }
 .si-category-table-card .si-table td { height: 50px; padding: 0 var(--space-1); white-space: normal; }
 .si-category-name-cell { display: grid; min-width: 0; gap: var(--space-1); }
-.si-category-name-cell strong { overflow: hidden; color: var(--color-ink-2); font-size: var(--fs-body); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.si-category-name-cell strong { overflow: hidden; color: var(--color-ink-2); font-size: var(--fs-body); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .si-category-name-cell code, .si-category-url-cell { overflow: hidden; color: var(--color-muted); font-size: var(--fs-mono); text-overflow: ellipsis; white-space: nowrap; }
 .si-category-url-cell { display: block; color: var(--color-ink-2); font-size: var(--fs-mono); }
 .si-category-mono { font-family: var(--font-mono) !important; }

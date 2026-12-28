@@ -10,7 +10,7 @@ import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
 import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, Drawer, DrawerKeyValueList, DrawerList, DrawerMetricGrid, DrawerSection, DrawerState, FilterBar, FilterCheckbox, FilterField, FilterGroup, FilterPopover, formatDateTime, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, Select, SummaryLine, TableToolbar, useToast, stockTone, erpSnapshotQueryKey } from "../components";
 import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
-import { formatInventoryDetailDuration, formatInventoryTableDuration, InventoryHistoryCell, InventoryRateCell } from "./inventory/table-cells";
+import { formatInventoryDetailDuration, formatInventoryTableDuration, InventoryAsOfDateProvider, InventoryHistoryCell, InventoryRateCell } from "./inventory/table-cells";
 import { hasFeedlessProductCollection } from "./project-settings-config/product-source";
 import { requestInventorySummary, stockNames } from "./products/inventory-widgets";
 import { SkuGroupingRuleDrawer } from "./products/sku-grouping-drawer";
@@ -135,7 +135,7 @@ function drawerVariantColumns(): ColumnDef<DrawerVariant, unknown>[] {
     } },
     { id: "days_in_status", accessorFn: (row) => row.stock?.days_in_status ?? row.variant?.days_in_status ?? null, header: "持续", meta: { width: 78, grow: 0, minWidth: 72, align: "end", text: "single" }, cell: ({ row }) => row.original.stock ? formatInventoryDetailDuration(row.original.stock) : row.original.variant ? `${row.original.variant.days_in_status} 天` : "—" },
     { id: "online_rate_30d", accessorFn: (row) => row.stock?.online_rate_30d ?? row.variant?.online_rate_30d ?? null, header: "30 天在线率", meta: { width: 148, grow: 0, minWidth: 144, align: "end", text: "single" }, cell: ({ row }) => <InventoryRateCell value={row.original.stock?.online_rate_30d ?? row.original.variant?.online_rate_30d} /> },
-    { id: "history_30d", accessorFn: (row) => row.stock?.history_30d ?? row.variant?.history_30d ?? "", header: "近 30 天", meta: { width: 196, grow: 0, minWidth: 192, text: "single" }, cell: ({ row }) => row.original.stock ? <InventoryHistoryCell row={row.original.stock} /> : row.original.variant ? <span className="si-status-cells-text">{row.original.variant.history_30d}</span> : <span className="si-muted">—</span>, enableSorting: false },
+    { id: "history_30d", accessorFn: (row) => row.stock?.history_30d ?? row.variant?.history_30d ?? "", header: "近 30 天", meta: { width: 196, grow: 0, minWidth: 192, text: "single" }, cell: ({ row }) => row.original.stock ? <InventoryHistoryCell row={row.original.stock} /> : row.original.variant ? <InventoryHistoryCell row={row.original.variant} /> : <span className="si-muted">—</span>, enableSorting: false },
   ];
 }
 
@@ -330,13 +330,14 @@ function formatParentPriceSummary(variants: readonly DrawerVariant[], fallbackRo
   return formatProductPrice(fallbackRow);
 }
 
-function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuChange, defaultRange = 30, loading, error, onRetry }: {
+function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuChange, defaultRange = 30, asOfDate, loading, error, onRetry }: {
   projectId: string;
   row: ProductManagementRow;
   variants: DrawerVariant[];
   selectedSku: string;
   onSelectedSkuChange: (sku: string) => void;
   defaultRange?: HistoryRange;
+  asOfDate?: string | null;
   loading: boolean;
   error: unknown;
   onRetry: () => void;
@@ -456,8 +457,8 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
                     <span><i className="is-absent" />无记录</span>
                   </div>
                 </div>
-              </div> : <InventoryHistoryCell row={row.stock} />
-        ) : <InventoryHistoryCell row={row.stock} />}
+              </div> : <InventoryHistoryCell row={row.stock} asOfDate={asOfDate} />
+        ) : <InventoryHistoryCell row={row.stock} asOfDate={asOfDate} />}
       </> : <p className="si-muted">Core 尚未返回该 SKU 的库存历史。</p>}
     </DrawerSection>
 
@@ -704,6 +705,7 @@ export function ProductsPage() {
   const selectedTrendCategories = trendSelection?.projectId === id ? trendSelection.categories : null;
   const displayDefaultCategories = showDefaultCategories ?? watchedCategories.length === 0;
   const summary = summaryQuery.data;
+  const asOfDate = summary?.product_management?.as_of ?? summary?.trend.dates.at(-1) ?? null;
   const allStockRows = inventoryListQuery.data?.rows ?? [];
   const productRows = productListQuery.data?.rows ?? [];
   const needsInventoryMatch = Boolean((query.filters?.status && query.filters.status !== "out_of_stock") || query.filters?.watched_only || query.filters?.price_changed_within || summaryMetric);
@@ -876,7 +878,7 @@ export function ProductsPage() {
         { label: "SKU 父子规则预览与设置", onSelect: () => setGroupingDrawerOpen(true), icon: <Settings2 size={14} /> },
         ...(showErpResults ? [{ label: "ERP 销量与库存", onSelect: () => setErpDrawerOpen(true) }] : []),
       ]}
-    />}>
+    />}><InventoryAsOfDateProvider value={asOfDate}>
     <div className="si-page si-products-page">
     <ProjectTabPanel projectId={project.id} tab="products">
       {syncMessage && <Notice tone="info" title="库存同步进行中">{syncMessage}</Notice>}
@@ -965,7 +967,7 @@ export function ProductsPage() {
           {drawerSegment === "variants" && <section className="si-product-variant-section">
             {detail.variants === undefined ? <Notice tone="warn" title="当前运行环境未提供变体库存">请更新桌面应用后重试。</Notice> : drawerVariants.length ? <ProductVariantInventory variants={drawerVariants} /> : <DrawerState empty emptyTitle="暂无变体库存数据" />}
           </section>}
-          {drawerSegment === "history" && <HistoryContent projectId={id} row={selectedRow} variants={drawerVariants} selectedSku={selectedHistorySku || drawerVariants[0]?.sku || ""} onSelectedSkuChange={setSelectedHistorySku} defaultRange={query.filters?.price_changed_within ?? 90} loading={detailStockQuery.isLoading} error={detailStockQuery.error} onRetry={() => void detailStockQuery.refetch()} />}
+          {drawerSegment === "history" && <HistoryContent projectId={id} row={selectedRow} variants={drawerVariants} selectedSku={selectedHistorySku || drawerVariants[0]?.sku || ""} onSelectedSkuChange={setSelectedHistorySku} defaultRange={query.filters?.price_changed_within ?? 90} asOfDate={asOfDate} loading={detailStockQuery.isLoading} error={detailStockQuery.error} onRetry={() => void detailStockQuery.refetch()} />}
         </>}
       </DrawerState>
     </Drawer>
@@ -1032,7 +1034,7 @@ export function ProductsPage() {
         <DailyReportContent report={report ?? ""} />
       </DrawerState>
     </Drawer>
-    </div>
+    </div></InventoryAsOfDateProvider>
   </PageFrame>;
 }
 

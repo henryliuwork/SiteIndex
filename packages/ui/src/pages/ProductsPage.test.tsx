@@ -1071,4 +1071,30 @@ describe("产品页每日同步保护提示", () => {
     const table = await screen.findByRole("table");
     expect(table.querySelector(".si-product-main-cell img")?.getAttribute("src")).toBe("https://images.example.test/demo/manual.jpg");
   });
+
+  it("变体库存回退分支与历史抽屉回退分支统一渲染 InventoryHistoryCell 状态条", async () => {
+    const fallbackVariant = {
+      sku: "DEMO-VARIANT-ONLY",
+      title: "仅变体快照款",
+      stock_status: "in_stock" as const,
+      since: "2026-11-08",
+      days_in_status: 5,
+      price: 29,
+      history_30d: "i".repeat(25) + "o".repeat(5),
+      online_rate_30d: 25 / 30,
+    };
+    const detail: ProductFull = { product: parent, skus: [], details: null, seo: null, variants: [fallbackVariant] };
+    const mockApi = await renderProductsPage({ productManagement, stockRows: [parentStock], detail });
+    mockApi.inventory.skuTimeline = undefined;
+
+    fireEvent.click(await screen.findByRole("button", { name: "查看 DEMO001A 详情" }));
+    const drawer = await screen.findByRole("dialog");
+    fireEvent.click(await within(drawer).findByRole("button", { name: "变体库存" }));
+    const variantTable = await within(drawer).findByRole("table");
+    expect(variantTable.querySelector(".si-status-cells-text")).toBeNull();
+    expect(variantTable.querySelectorAll(".si-status-cells svg rect")).toHaveLength(30);
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "价格与库存监控" }));
+    await waitFor(() => expect(drawer.querySelectorAll(".si-product-history .si-status-cells svg rect")).toHaveLength(30));
+  });
 });

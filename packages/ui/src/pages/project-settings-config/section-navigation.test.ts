@@ -3,16 +3,26 @@ import { describe, expect, it, vi } from "vitest";
 import { configGroupForSection, configSectionGroups, configSectionIds, isConfigSectionId, scrollToConfigSection } from "./section-navigation";
 
 describe("项目配置区块导航", () => {
-  it("接受配置页的十三个稳定区块 ID（含合并后的 README）", () => {
-    expect(configSectionIds).toHaveLength(13);
-    expect(configSectionGroups).toHaveLength(5);
-    expect(configGroupForSection("readme")).toBe("basic-brand");
-    expect(configGroupForSection("blog-recognition")).toBe("sources-crawl");
-    expect(configGroupForSection("categories")).toBe("products-categories");
-    expect(configGroupForSection("integrations")).toBe("content-integrations");
+  it("接受配置页的十四个稳定区块 ID 并映射到七个横向分组", () => {
+    expect(configSectionIds).toHaveLength(14);
+    expect(configSectionGroups).toHaveLength(7);
+    expect(configGroupForSection("basic")).toBe("brand-info");
+    expect(configGroupForSection("brand")).toBe("brand-info");
+    expect(configGroupForSection("readme")).toBe("brand-info");
+    expect(configGroupForSection("source")).toBe("data-crawl");
+    expect(configGroupForSection("crawl")).toBe("data-crawl");
+    expect(configGroupForSection("sku-grouping")).toBe("content-processing");
+    expect(configGroupForSection("blog-recognition")).toBe("content-processing");
+    expect(configGroupForSection("watched-categories")).toBe("content-processing");
+    expect(configGroupForSection("categories")).toBe("content-processing");
+    expect(configGroupForSection("seo")).toBe("seo-config");
+    expect(configGroupForSection("edm")).toBe("edm-config");
+    expect(configGroupForSection("mcp")).toBe("mcp-config");
+    expect(configGroupForSection("integrations")).toBe("mcp-config");
     expect(configGroupForSection("files")).toBe("files");
     expect(isConfigSectionId("watched-categories")).toBe(true);
     expect(isConfigSectionId("categories")).toBe(true);
+    expect(isConfigSectionId("mcp")).toBe(true);
     expect(isConfigSectionId("files")).toBe(true);
     expect(isConfigSectionId("unknown")).toBe(false);
     expect(isConfigSectionId(null)).toBe(false);
@@ -33,7 +43,7 @@ describe("项目配置区块导航", () => {
     expect(scrollToConfigSection("watched-categories", root)).toBe(false);
   });
 
-  it("页面用按钮导航并从路由查询参数处理库存页入口", () => {
+  it("页面用顶部横向 Segmented 导航并从路由查询参数处理深链入口", () => {
     const source = readFileSync(new URL("../ProjectSettingsConfigPage.tsx", import.meta.url), "utf8");
     const inventorySource = readFileSync(new URL("../ProductsPage.tsx", import.meta.url), "utf8");
     const categoriesRoute = readFileSync(new URL("../project-settings-categories/route.tsx", import.meta.url), "utf8");
@@ -41,7 +51,9 @@ describe("项目配置区块导航", () => {
 
     expect(source).toContain("useSearchParams");
     expect(source).toContain('searchParams.get("section")');
-    expect(source).toContain('aria-label="项目设置分组"');
+    expect(source).toContain('ariaLabel="项目设置分组"');
+    expect(source).toContain('tabIdPrefix="config-group-tab"');
+    expect(source).toContain('panelIdPrefix="config-group-panel"');
     expect(source).not.toContain("<Tabs");
     expect(source).toContain("setActiveGroup(configGroupForSection(requestedSection))");
     expect(source).toContain("setPendingScrollSection(requestedSection)");
