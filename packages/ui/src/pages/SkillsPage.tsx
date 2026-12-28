@@ -4,8 +4,16 @@ import { useNavigate } from "react-router-dom";
 import { Copy, RefreshCw } from "lucide-react";
 import type { SkillInfo, SkillTargetStatus } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
-import { ApiErrorNotice, Button, Card, Chip, EmptyState, InfoTooltip, Notice, PageFrame, PageHeader, useToast } from "../components";
+import { ApiErrorNotice, Button, Card, Chip, EmptyState, InfoTooltip, Notice, PageFrame, PageHeader, Segmented, useToast } from "../components";
+import { SkillMarkdown } from "./skills/skill-markdown";
 import "./skills/page.css";
+
+type SkillBodyViewMode = "read" | "raw";
+
+const SKILL_VIEW_OPTIONS = [
+  { value: "read", label: "阅读模式" },
+  { value: "raw", label: "Raw 模式" },
+] as const;
 
 function statusLabel(status: SkillTargetStatus["status"], localNewer = false): string {
   if (localNewer) return "本地版本较新（不覆盖）";
@@ -38,6 +46,8 @@ export function SkillsPage() {
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [busyTarget, setBusyTarget] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [updatingAll, setUpdatingAll] = useState(false);
+  const [viewMode, setViewMode] = useState<SkillBodyViewMode>("read");
 
   const skillsQuery = useQuery({ queryKey: ["skills"], queryFn: () => api.skills.list() });
   const activeName = selectedName ?? skillsQuery.data?.[0]?.name ?? "";
@@ -53,8 +63,10 @@ export function SkillsPage() {
     enabled: Boolean(activeName),
   });
 
+  const isRetired = Boolean(activeSkill?.retired || detailQuery.data?.info.retired);
+
   const handleSyncAll = async () => {
-    if (syncing) return;
+    if (syncing || updatingAll) return;
     setSyncing(true);
     try {
       await api.skills.syncAllProjects();
@@ -64,6 +76,28 @@ export function SkillsPage() {
       toast.error("同步失败：" + apiErrorMessage(error, "请稍后重试"));
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleUpdateAll = async () => {
+    if (updatingAll || syncing || busyTarget !== null) return;
+    setUpdatingAll(true);
+    try {
+      await api.skills.syncAllProjects();
+      if (activeName && !isRetired) {
+        const extraOutdatedTargets = (targetsQuery.data ?? []).filter(
+          (target) => !target.target_id.startsWith("project:") && target.status === "outdated" && !target.local_newer,
+        );
+        for (const target of extraOutdatedTargets) {
+          await api.skills.install(activeName, target.target_id);
+        }
+      }
+      await queryClient.invalidateQueries({ queryKey: ["skills"] });
+      toast.success("已一键更新所有项目的技能");
+    } catch (error) {
+      toast.error("更新失败：" + apiErrorMessage(error, "请稍后重试"));
+    } finally {
+      setUpdatingAll(false);
     }
   };
 
@@ -77,7 +111,7 @@ export function SkillsPage() {
   };
 
   const handleInstall = async (target: SkillTargetStatus) => {
-    if (!activeName || busyTarget || activeSkill?.retired || target.local_newer) return;
+    if (!activeName || busyTarget || updatingAll || activeSkill?.retired || target.local_newer) return;
     if (target.status === "unknown_path") {
       navigate("/settings");
       return;
@@ -103,13 +137,18 @@ export function SkillsPage() {
   const installText = detail && !activeSkill?.retired
     ? `# ${detail.info.name} 安装说明\n\n在 SiteIndex 的 Skill 中心选择此 Skill，然后选择要安装的平台或项目。\n\n${(targetsQuery.data ?? []).map((target) => `- ${target.name}：${target.dir ?? "尚未配置目录"}（${statusLabel(target.status, target.local_newer)}）`).join("\n")}`
     : "";
-  const isRetired = Boolean(activeSkill?.retired || detail?.info.retired);
   const hasTargets = Boolean(targetsQuery.data?.length);
+  const hasOutdatedCurrentTarget = Boolean(
+    !isRetired && (targetsQuery.data ?? []).some((target) => target.status === "outdated" && !target.local_newer),
+  );
+  const hasUpdatableSkills = Boolean(
+    skillsQuery.data.some((skill) => !skill.retired && skill.has_update) || hasOutdatedCurrentTarget,
+  );
   const showEmptyTargetManageAction = !hasTargets && !targetsQuery.isLoading && !targetsQuery.isError && !isRetired;
-  const showTargetsHeaderActions = Boolean((!isRetired && detail) || !showEmptyTargetManageAction);
+  const showTargetsHeaderActions = Boolean(hasUpdatableSkills || (!isRetired && detail) || !showEmptyTargetManageAction);
 
   return (
-    <PageFrame kind="global" scroll="content" header={<PageHeader title="Skill 中心" meta={<>内置 {skillsQuery.data.length} 个 · {skillsQuery.data.filter((skill) => skill.has_update).length} 个待同步</>} actions={<Button variant="primary" disabled={syncing} icon={syncing ? <RefreshCw size={15} className="si-skills-spin" /> : undefined} onClick={() => void handleSyncAll()}>
+    <PageFrame kind="global" scroll="content" header={<PageHeader title="Skill 中心" meta={<>内置 {skillsQuery.data.length} 个 · {skillsQuery.data.filter((skill) => !skill.retired && skill.has_update).length} 个待同步</>} actions={<Button variant="primary" disabled={syncing || updatingAll} icon={syncing ? <RefreshCw size={15} className="si-skills-spin" /> : undefined} onClick={() => void handleSyncAll()}>
           {syncing ? "同步中…" : "同步到所有项目"}
         </Button>} />}>
     <div className="si-page si-skills-page">
@@ -135,6 +174,16 @@ export function SkillsPage() {
                 <InfoTooltip label="Skill 安装位置说明" content="新建和更新使用项目根目录的 .siteindex-skills/。仍会读取旧安装目录；不会自动迁移、覆盖或改写已有文件。" />
               </div>
               {showTargetsHeaderActions && <div className="si-skills-targets-actions">
+                {hasUpdatableSkills && (
+                  <Button
+                    variant="primary"
+                    disabled={updatingAll || syncing || busyTarget !== null}
+                    icon={updatingAll ? <RefreshCw size={14} className="si-skills-spin" /> : undefined}
+                    onClick={() => void handleUpdateAll()}
+                  >
+                    {updatingAll ? "更新中…" : "一键更新"}
+                  </Button>
+                )}
                 {!isRetired && detail && <Button onClick={() => void handleCopy(installText, "已复制安装说明")}>复制安装说明</Button>}
                 {!showEmptyTargetManageAction && <Button onClick={() => navigate("/settings")}>管理平台目录</Button>}
               </div>}
@@ -149,7 +198,7 @@ export function SkillsPage() {
                   <strong>{target.name}</strong>
                   <code>{target.dir ?? "[首次使用时确认路径]"}</code>
                   {isRetired ? <Chip tone="neutral">已退役 · 保留副本</Chip> : <Chip tone={targetTone(target)}>{statusLabel(target.status, target.local_newer)}</Chip>}
-                  {!isRetired && !target.local_newer && <Button disabled={busyTarget !== null} onClick={() => void handleInstall(target)}>{busyTarget === target.target_id ? "处理中…" : action}</Button>}
+                  {!isRetired && !target.local_newer && <Button disabled={busyTarget !== null || updatingAll} onClick={() => void handleInstall(target)}>{busyTarget === target.target_id ? "处理中…" : action}</Button>}
                 </div>;
               })}
             </div> : !targetsQuery.isLoading && !targetsQuery.isError && isRetired ? <Notice tone="info" className="si-skills-target-empty">没有发现已安装副本。</Notice> : showEmptyTargetManageAction && <Notice tone="info" className="si-skills-target-empty" action={<Button onClick={() => navigate("/settings")}>管理平台目录</Button>}>尚未检测到安装位置，可在软件设置中添加平台目录。</Notice>}
@@ -164,11 +213,31 @@ export function SkillsPage() {
                 {detail.info.description && <p>{detail.info.description}</p>}
               </div>
               <div className="si-skill-copy-actions">
-                <Button icon={<Copy size={14} />} onClick={() => void handleCopy(detail.body, "已复制全文")}>复制全文</Button>
+                <Segmented
+                  ariaLabel="技能说明视图"
+                  value={viewMode}
+                  onChange={setViewMode}
+                  options={SKILL_VIEW_OPTIONS}
+                />
               </div>
             </header>
             {activeSkill.retired && <Notice tone="info" title="此 Skill 已退役">SiteIndex 不会删除或更新已安装副本；如需继续使用，请由用户自行管理。</Notice>}
-            <pre className="si-skill-body" tabIndex={0} aria-label="技能说明正文"><code>{detail.body}</code></pre>
+            <div className="si-skill-body-wrap">
+              <div className="si-skill-body-copy">
+                <Button size="small" icon={<Copy size={14} />} onClick={() => void handleCopy(detail.body, "已复制技能说明")}>
+                  一键复制
+                </Button>
+              </div>
+              {viewMode === "read" ? (
+                <div className="si-skill-body is-reading" tabIndex={0} role="region" aria-label="技能说明正文">
+                  <SkillMarkdown content={detail.body} />
+                </div>
+              ) : (
+                <pre className="si-skill-body is-raw" tabIndex={0} aria-label="技能说明正文">
+                  <code>{detail.body}</code>
+                </pre>
+              )}
+            </div>
             <div className="si-skill-io-grid" aria-label="数据读写范围">
               <div><span>读取</span><code>{detail.info.reads.length ? detail.info.reads.join("\n") : "（无）"}</code></div>
               <div><span>写入</span><code>{detail.info.writes.length ? detail.info.writes.join("\n") : "（无）"}</code></div>

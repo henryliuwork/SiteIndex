@@ -291,36 +291,169 @@ export const settingsState: AppSettings = {
   ],
   conflict_patterns: ["*.conflict-*", "*.copy"],
 };
+const makeMockSkillInfo = (seed: Omit<SkillInfo, "has_update"> & { initial_has_update: boolean }): SkillInfo => {
+  const { initial_has_update: initialHasUpdate, ...rest } = seed;
+  return {
+    ...rest,
+    get has_update(): boolean {
+      if (rest.retired) return false;
+      const targets = mockSkillTargets?.[rest.name];
+      if (!targets) return initialHasUpdate;
+      return targets.some((target) => target.target_id.startsWith("project:") && target.status === "outdated");
+    },
+  };
+};
+
 export const mockSkills: SkillInfo[] = [
-  { name: "edm-builder", version: "1.1.0", description: "此 EDM Skill 已退役；已安装的副本保留，由用户自行管理。", has_update: false, retired: true, reads: [], writes: [] },
-  { name: "siteindex-data", version: "1.8.0", description: "基础数据规范、待办简报与 README 用户区块边界", has_update: false, reads: ["README.md", "AGENTS.md", "index/context-brief.md", "index/site.json"], writes: ["index/content/keywords.jsonl", "index/ledgers/sku_tags.csv", "index/ledgers/sku_media.csv", "index/ledgers/edm_campaigns.jsonl", "index/ledgers/outreach.jsonl"] },
-  { name: "seo-audit", version: "1.0.0", description: "全站技术与分类/商品落地页 SEO 诊断修复", has_update: false, reads: ["index/seo/pages.jsonl", "index/seo/issues.jsonl", "index/seo/links.jsonl", "index/catalog/categories.json", "index/catalog/product_details.jsonl"], writes: ["index/content/keywords.jsonl"] },
-  { name: "stock-report", version: "1.4.0", description: "库存日报、周报、趋势分析（只读）", has_update: false, reads: ["index/reports/daily/", "index/inventory/", "index/views/sku_stock.jsonl", "index/logs/runs.jsonl"], writes: [] },
-  { name: "blog-writer", version: "1.5.0", description: "已有博客更新改稿与计划关键词新博客草稿", has_update: true, reads: ["index/content/*", "index/seo/pages.jsonl", "index/seo/links.jsonl", "index/views/products.jsonl"], writes: ["index/content/keywords.jsonl"] },
-  { name: "link-prospect", version: "1.2.0", description: "外链与联盟合作核实及 outreach 去重台账", has_update: false, reads: ["index/site.json", "index/ledgers/outreach.jsonl"], writes: ["index/ledgers/outreach.jsonl"] },
-  { name: "sku-media-enrich", version: "2.0.0", description: "统一维护商品标签、折扣档位与 SKU 手动首图/待转换排查", has_update: false, reads: ["README.md", "index/catalog/skus.jsonl", "index/catalog/product_details.jsonl", "index/ledgers/sku_tags.csv", "index/ledgers/sku_media.csv", "index/views/products.jsonl"], writes: ["index/ledgers/sku_tags.csv", "index/ledgers/sku_media.csv"] },
-  { name: "page-design", version: "1.2.0", description: "基于三平台 Token v2、双视口截图与邮件安全样式制作视觉稿", has_update: false, reads: ["index/design/tokens.json", "index/design/brand.md", "index/design/screenshots/", "index/views/products.jsonl"], writes: [] },
+  makeMockSkillInfo({ name: "edm-builder", version: "1.1.0", description: "此 EDM Skill 已退役；已安装的副本保留，由用户自行管理。", initial_has_update: false, retired: true, reads: [], writes: [] }),
+  makeMockSkillInfo({ name: "siteindex-data", version: "1.8.0", description: "基础数据规范、待办简报与 README 用户区块边界", initial_has_update: false, reads: ["README.md", "AGENTS.md", "index/context-brief.md", "index/site.json"], writes: ["index/content/keywords.jsonl", "index/ledgers/sku_tags.csv", "index/ledgers/sku_media.csv", "index/ledgers/edm_campaigns.jsonl", "index/ledgers/outreach.jsonl"] }),
+  makeMockSkillInfo({ name: "siteindex-seo-audit", version: "1.0.0", description: "全站技术与分类/商品落地页 SEO 诊断修复", initial_has_update: false, reads: ["index/seo/pages.jsonl", "index/seo/issues.jsonl", "index/seo/links.jsonl", "index/catalog/categories.json", "index/catalog/product_details.jsonl"], writes: ["index/content/keywords.jsonl"] }),
+  makeMockSkillInfo({ name: "siteindex-stock-report", version: "1.4.0", description: "库存日报、周报、趋势分析（只读）", initial_has_update: false, reads: ["index/reports/daily/", "index/inventory/", "index/views/sku_stock.jsonl", "index/logs/runs.jsonl"], writes: [] }),
+  makeMockSkillInfo({ name: "siteindex-blog-writer", version: "1.5.0", description: "已有博客更新改稿与计划关键词新博客草稿", initial_has_update: true, reads: ["index/content/*", "index/seo/pages.jsonl", "index/seo/links.jsonl", "index/views/products.jsonl"], writes: ["index/content/keywords.jsonl"] }),
+  makeMockSkillInfo({ name: "siteindex-link-prospect", version: "1.2.0", description: "外链与联盟合作核实及 outreach 去重台账", initial_has_update: false, reads: ["index/site.json", "index/ledgers/outreach.jsonl"], writes: ["index/ledgers/outreach.jsonl"] }),
+  makeMockSkillInfo({ name: "siteindex-sku-media-enrich", version: "2.0.0", description: "统一维护商品标签、折扣档位与 SKU 手动首图/待转换排查", initial_has_update: true, reads: ["README.md", "index/catalog/skus.jsonl", "index/catalog/product_details.jsonl", "index/ledgers/sku_tags.csv", "index/ledgers/sku_media.csv", "index/views/products.jsonl"], writes: ["index/ledgers/sku_tags.csv", "index/ledgers/sku_media.csv"] }),
+  makeMockSkillInfo({ name: "siteindex-page-design", version: "1.2.0", description: "基于三平台 Token v2、双视口截图与邮件安全样式制作视觉稿", initial_has_update: false, reads: ["index/design/tokens.json", "index/design/brand.md", "index/design/screenshots/", "index/views/products.jsonl"], writes: [] }),
+  makeMockSkillInfo({ name: "siteindex-edm-plan", version: "1.4.0", description: "按项目 EDM 日历、在售商品数据与冷却期制定可审核计划", initial_has_update: false, reads: ["_site-index/workspace.json", "index/site.json", "index/views/products.jsonl", "index/inventory/latest.jsonl", "index/ledgers/sku_tags.csv", "index/ledgers/sku_media.csv", "index/ledgers/edm_campaigns.jsonl"], writes: ["index/ledgers/edm_campaigns.jsonl"] }),
+  makeMockSkillInfo({ name: "siteindex-edm-build", version: "1.5.0", description: "根据确认的选品资料、逐 SKU 图片来源与模板制作 EDM 草稿", initial_has_update: false, reads: ["_site-index/workspace.json", "index/design/brand.md", "index/design/tokens.json", "index/views/products.jsonl", "index/ledgers/sku_tags.csv"], writes: ["index/ledgers/edm_campaigns.jsonl"] }),
+  makeMockSkillInfo({ name: "siteindex-edm-mc-send", version: "1.1.3", description: "经人工审核和授权后创建 Mailchimp 草稿并回读校验", initial_has_update: false, reads: ["_site-index/workspace.json", "index/ledgers/edm_campaigns.jsonl"], writes: ["index/ledgers/edm_campaigns.jsonl"] }),
 ];
+
 export const mockSkillBodies: Record<string, string> = {
   "edm-builder": "# edm-builder 已退役\n\nSiteIndex 不会删除或更新已安装副本。如需继续使用，请由用户自行管理该目录。",
-  "siteindex-data": "# siteindex-data\n先阅读 README.md、AGENTS.md 与 index/context-brief.md，严格遵守台账写入边界。\nREADME 仅按用户要求更新「项目概况」「当前重点」「工作规则与偏好」三个用户维护区块，严禁修改自动区块。",
-  "seo-audit": "# seo-audit\n基于 index/seo/pages.jsonl、issues.jsonl 与 links.jsonl 诊断全站技术问题及分类/商品落地页 SEO。\n输出可执行修复清单与内链补强方案；确认目标页映射后更新 index/content/keywords.jsonl。",
-  "stock-report": "# stock-report\n先检查 runs.jsonl 最后一次 daily 是否成功。\n日报：结论 → 新到货/新缺货 → 需要行动。\n结合 sku_stock.jsonl 核对趋势，只读汇报，不修改项目数据。",
-  "blog-writer": "# blog-writer\n1. 区分已有博客更新改稿与计划关键词新博客草稿，先检查关键词蚕食与目标页。\n2. 生成大纲与内链计划，只使用数据文件中的真实在售 URL。\n3. 完成后登记或更新 index/content/keywords.jsonl。",
-  "link-prospect": "# link-prospect\n核实外链与联盟合作候选站点，排除 outreach.jsonl 中已联系域名。\n联系方式必须来自页面实际内容，核实后更新 index/ledgers/outreach.jsonl 去重台账。",
-  "sku-media-enrich": "# sku-media-enrich\n统一维护 sku_tags.csv（商品标签、EDM 优先级与 discount_tier）及 SKU 手动首图。\n先用 edm-media-gaps 排查缺图或待转换图片；核对唯一 SKU/handle 后通过 siteindex edm set-image 写入手动首图（默认整组子 SKU，仅当前变体时使用 --only-child）。\n写入后运行 siteindex views 重建视图。",
-  "page-design": "# page-design\n基于三平台 Token v2（tokens.json）、brand.md 与双视口截图制作页面及邮件安全样式视觉稿。\n颜色、字体、字号、间距与按钮遵照项目设计规范，超过 60 天时提醒重新提取。",
+  "siteindex-data": [
+    "# siteindex-data",
+    "",
+    "> 所有 SiteIndex 场景 Skill 必须首先遵循本规范，确保数据读取与台账写入边界一致。",
+    "",
+    "## 核心边界",
+    "- 先阅读 `README.md`、`AGENTS.md` 与 `index/context-brief.md`，严格遵守台账写入边界。",
+    "- README 仅按用户要求更新 **项目概况**、**本月重点与注意事项**、**工作规则与偏好** 三个用户维护区块，严禁修改自动区块。",
+    "",
+    "## 目录与文件约定",
+    "| 路径 | 类型 | 写入策略 |",
+    "| --- | --- | --- |",
+    "| `index/catalog/*` | 自动同步数据 | 只读，严禁手工覆盖 |",
+    "| `index/ledgers/*` | 业务维护台账 | 经 CLI 或规范校验后写入 |",
+    "| `README.md` | 项目说明文档 | 仅允许修改三个用户区块 |",
+    "",
+    "```bash",
+    "siteindex validate --project .",
+    "```",
+  ].join("\n"),
+  "siteindex-seo-audit": [
+    "# siteindex-seo-audit",
+    "",
+    "基于 `index/seo/pages.jsonl`、`issues.jsonl` 与 `links.jsonl` 诊断全站技术问题及分类/商品落地页 SEO。",
+    "",
+    "## 诊断流程",
+    "1. 汇总高优与中优技术问题（4xx、canonical 偏离、缺失标题或描述）。",
+    "2. 结合 `categories.json` 与 `product_details.jsonl` 输出可执行修复清单与内链补强方案。",
+    "3. 与用户确认目标页映射后更新 `index/content/keywords.jsonl`。",
+    "",
+    "| 严重级别 | 典型规则 | 处理优先级 |",
+    "| --- | --- | --- |",
+    "| **高** | `http_4xx` / `sitemap_broken` | 当周立即处理 |",
+    "| **中** | `canonical_other` / `desc_missing` | 结合落地页批量修补 |",
+  ].join("\n"),
+  "siteindex-stock-report": [
+    "# siteindex-stock-report",
+    "",
+    "> 只读分析技能：基于库存快照与事件日志输出日报或周报，不修改任何项目数据。",
+    "",
+    "## 汇报结构",
+    "1. 先检查 `runs.jsonl` 最后一次 `daily` 是否成功。",
+    "2. 日报顺序：**核心结论** → **新到货 / 新缺货** → **需要行动的重点分类**。",
+    "3. 结合 `sku_stock.jsonl` 核对 30 天在线率与连续缺货区间。",
+    "",
+    "```bash",
+    "siteindex status --project .",
+    "```",
+  ].join("\n"),
+  "siteindex-blog-writer": [
+    "# siteindex-blog-writer",
+    "",
+    "1. 区分**已有博客更新改稿**与**计划关键词新博客草稿**，先检查关键词蚕食与目标页。",
+    "2. 生成大纲与内链计划，只使用数据文件中的真实在售 URL。",
+    "3. 完成后登记或更新 `index/content/keywords.jsonl`。",
+    "",
+    "| 场景 | 输入数据 | 产出物 |",
+    "| --- | --- | --- |",
+    "| 旧文翻新 | `blog_index.jsonl` + `issues.jsonl` | 同 URL 审阅改稿与内链补齐 |",
+    "| 新文起草 | `keywords.jsonl` + `products.jsonl` | 新博客草稿与在售商品引用 |",
+  ].join("\n"),
+  "siteindex-link-prospect": [
+    "# siteindex-link-prospect",
+    "",
+    "核实外链与联盟合作候选站点，排除 `outreach.jsonl` 中已联系域名。",
+    "",
+    "- 联系方式必须来自页面实际公开内容，找不到时如实标记缺失，绝不猜测邮箱。",
+    "- 用户确认收录后更新 `index/ledgers/outreach.jsonl` 去重台账。",
+  ].join("\n"),
+  "siteindex-sku-media-enrich": [
+    "# siteindex-sku-media-enrich",
+    "",
+    "统一维护 `sku_tags.csv`（商品标签、EDM 优先级与 `discount_tier`）及 SKU 手动首图。",
+    "",
+    "## 首图与标签操作步骤",
+    "1. 先用 `edm-media-gaps` 排查缺图或待转换图片。",
+    "2. 核对唯一 SKU/handle 后通过 siteindex edm set-image 写入手动首图（默认整组子 SKU，仅当前变体时使用 `--only-child`）。",
+    "3. 写入后运行 `siteindex views` 重建视图。",
+    "",
+    "```bash",
+    "siteindex edm set-image --sku DEMO-001 --url https://images.example.test/cover.jpg --only-child",
+    "siteindex views",
+    "```",
+  ].join("\n"),
+  "siteindex-page-design": [
+    "# siteindex-page-design",
+    "",
+    "基于三平台 Token v2（`tokens.json`）、`brand.md` 与双视口截图制作页面及邮件安全样式视觉稿。",
+    "",
+    "- 颜色、字体、字号、间距与按钮严格遵照项目设计规范。",
+    "- 提取时间超过 60 天时主动提醒用户重新提取设计规范。",
+  ].join("\n"),
+  "siteindex-edm-plan": [
+    "# siteindex-edm-plan",
+    "",
+    "按项目已批准的 EDM 日历、在售正价商品与冷却期规则制定营销排期计划。",
+    "",
+    "- 默认按父商品/家族去重并保留子 SKU 追溯，过滤缺货、未知库存与冷却期内商品。",
+    "- 审核通过后登记活动计划到 `index/ledgers/edm_campaigns.jsonl`。",
+  ].join("\n"),
+  "siteindex-edm-build": [
+    "# siteindex-edm-build",
+    "",
+    "根据确认的选品方案、逐 SKU 图片来源偏好与邮件安全规范生成 EDM HTML 草稿。",
+    "",
+    "| 检查项 | 规范要求 |",
+    "| --- | --- |",
+    "| 价格展示 | 仅聚合有效正价，异价展示起价，禁止 `0.00` |",
+    "| 首图选择 | 遵循逐 SKU 显式来源偏好并过滤占位图 |",
+  ].join("\n"),
+  "siteindex-edm-mc-send": [
+    "# siteindex-edm-mc-send",
+    "",
+    "> 经人工审核与当次明确授权后，创建 Mailchimp 草稿并回读核验；实际发送由用户手动完成。",
+    "",
+    "1. 校验收件受众、发件人名称、回复邮箱与 UTM 参数。",
+    "2. 创建草稿后回读标题、预览文本与商品链接，确认一致后更新 `edm_campaigns.jsonl`。",
+  ].join("\n"),
 };
-export const mockSkillTargets: Record<string, SkillTargetStatus[]> = Object.fromEntries(mockSkills.map((skill) => [skill.name, skill.retired ? [
-  { target_id: "agents-dir", name: "Agents 通用目录", dir: `~/.agents/skills/${skill.name}`, status: "latest" },
-] : [
-  { target_id: "project:demo", name: "项目 Demo Store", dir: `D:/SiteIndex/projects/demo/_agent/skills/${skill.name}`, status: skill.has_update ? "outdated" : "latest" },
-  { target_id: "project:demo2", name: "项目 Demo 2", dir: `C:/synthetic/siteindex/demo2/.siteindex-skills/${skill.name}`, status: skill.name === "blog-writer" ? "latest" : skill.has_update ? "outdated" : "latest" },
-  { target_id: "claude-code", name: "Claude Code", dir: `~/.claude/skills/${skill.name}`, status: "latest" },
-  { target_id: "codex", name: "Codex", dir: skill.name === "stock-report" ? "~/.codex/skills/stock-report" : null, status: skill.name === "stock-report" ? "latest" : "not_installed", ...(skill.name === "stock-report" ? { local_newer: true } : {}) },
-  { target_id: "agents-dir", name: "Agents 通用目录", dir: `~/.agents/skills/${skill.name}`, status: "not_installed" },
-  { target_id: "qwenpaw", name: "qwenpaw", dir: `D:/qwenpaw/workspace/ops-agent/skills/${skill.name}`, status: "not_installed" },
-]]));
+
+export const mockSkillTargets: Record<string, SkillTargetStatus[]> = Object.fromEntries(mockSkills.map((skill) => {
+  const isOutdatedDemo = skill.name === "siteindex-blog-writer" || skill.name === "siteindex-sku-media-enrich";
+  const isStockReport = skill.name === "siteindex-stock-report";
+  return [skill.name, skill.retired ? [
+    { target_id: "agents-dir", name: "Agents 通用目录", dir: `~/.agents/skills/${skill.name}`, status: "latest" },
+  ] : [
+    { target_id: "project:demo", name: "项目 Demo Store", dir: `D:/SiteIndex/projects/demo/_agent/skills/${skill.name}`, status: isOutdatedDemo ? "outdated" : "latest" },
+    { target_id: "project:demo2", name: "项目 Demo 2", dir: `C:/synthetic/siteindex/demo2/.siteindex-skills/${skill.name}`, status: skill.name === "siteindex-sku-media-enrich" ? "outdated" : "latest" },
+    { target_id: "claude-code", name: "Claude Code", dir: `~/.claude/skills/${skill.name}`, status: "latest" },
+    { target_id: "codex", name: "Codex", dir: isStockReport ? `~/.codex/skills/${skill.name}` : null, status: isStockReport ? "latest" : "not_installed", ...(isStockReport ? { local_newer: true } : {}) },
+    { target_id: "agents-dir", name: "Agents 通用目录", dir: `~/.agents/skills/${skill.name}`, status: "not_installed" },
+    { target_id: "qwenpaw", name: "qwenpaw", dir: `D:/qwenpaw/workspace/ops-agent/skills/${skill.name}`, status: "not_installed" },
+  ]];
+}));
 export const folderRows: Record<MockProjectId, FolderRow[]> = {
   demo: [
     { name: "seo", description: "关键词研究、排名周报、站内优化记录", default: true, files: 24, modified_at: "2026-10-19T12:00:00+08:00" },

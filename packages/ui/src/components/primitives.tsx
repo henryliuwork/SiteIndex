@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import * as Checkbox from "@radix-ui/react-checkbox";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
@@ -300,31 +300,15 @@ export function Pagination({ page, pageSize, total, onPageChange, onPageSizeChan
   );
 }
 
-export const StatusCells = memo(function StatusCells({ history, label = "近 30 日库存" }: { history: string; label?: string }) {
-  const statuses: Record<string, { label: string; tone: string }> = {
-    i: { label: "有货", tone: "in" },
-    o: { label: "缺货", tone: "out" },
-    p: { label: "预售", tone: "preorder" },
-    u: { label: "未知", tone: "unknown" },
-    "-": { label: "未上架", tone: "not-listed" },
-  };
-  const cells = history.slice(-30).padStart(30, "-").split("");
-  const summary = cells.map((cell) => statuses[cell]?.label ?? "未知").join("、");
-  const colors: Record<string, string> = {
-    in: "var(--color-stock-in)", out: "var(--color-stock-out)", preorder: "var(--color-stock-preorder)",
-    unknown: "var(--color-stock-unknown)", "not-listed": "var(--color-stock-not-listed)",
-  };
-  const detail = cells.map((cell, index) => dateLabel(index, cells.length) + " · " + (statuses[cell]?.label ?? "未知")).join("；");
-  return <span className="si-status-cells" role="img" aria-label={label + "：" + summary} title={detail}>
-    <svg viewBox="0 0 178 16" width="178" height="16" shapeRendering="crispEdges" aria-hidden="true">
-      {cells.map((cell, index) => <rect key={index} x={index * 6} y="0" width="4" height="16" fill={colors[statuses[cell]?.tone ?? "unknown"] ?? colors.unknown} />)}
-    </svg>
-  </span>;
-});
-
-function dateLabel(index: number, length: number): string {
-  return `近 ${length} 日第 ${index + 1} 日`;
-}
+export {
+  StatusCells,
+  addUtcDays,
+  formatUtcIsoDate,
+  formatUtcMonthDay,
+  parseUtcCalendarDate,
+  resolveStatusCellsAnchorDate,
+  type StatusCellsProps,
+} from "./status-cells-trend";
 
 export function SearchInput({ value, onSearch, label = "搜索", placeholder = "搜索" }: { value: string; onSearch: (value: string) => void; label?: string; placeholder?: string }) {
   const [draft, setDraft] = useState(value);

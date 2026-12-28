@@ -24,6 +24,8 @@ describe("README concurrency and formal refresh", () => {
       <Link to="/other">离开</Link><Routes><Route path="/p/:id/readme" element={embedded ? <><nav><button aria-controls="other-section">其他分组</button></nav><ReadmeEditorPanel projectId="demo" projectPath="C:/demo" embedded /></> : <ReadmePage />} /><Route path="/other" element={<p>其他页面</p>} /></Routes>
     </MemoryRouter></ToastProvider></QueryClientProvider>);
     await screen.findByLabelText("项目概况");
+    expect(screen.queryByLabelText("README 自动区块")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "自动区块" })).toBeNull();
     return { mock, client };
   }
 
@@ -35,7 +37,7 @@ describe("README concurrency and formal refresh", () => {
     await mock.readme.saveUserBlocks("demo", { ...remote.user_blocks, focus: "Agent 新重点" });
     await act(async () => { await client.invalidateQueries({ queryKey: ["readme", "demo"] }); });
     expect((screen.getByLabelText("项目概况") as HTMLTextAreaElement).value).toBe("我的草稿");
-    await waitFor(() => expect((screen.getByLabelText("当前重点") as HTMLTextAreaElement).value).toBe("Agent 新重点"));
+    await waitFor(() => expect((screen.getByLabelText("本月重点与注意事项") as HTMLTextAreaElement).value).toBe("Agent 新重点"));
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await screen.findByText("README 保存失败，草稿已保留");
     expect(save).toHaveBeenLastCalledWith("demo", expect.anything(), { revision: remote.revision, dirty_paths: ["overview"], clear: [] });
@@ -52,7 +54,7 @@ describe("README concurrency and formal refresh", () => {
   it("sends only dirty blocks and explicit clears, then uses the readback revision", async () => {
     const { mock } = await setup();
     const save = vi.spyOn(mock.readme, "saveUserBlocks");
-    fireEvent.change(screen.getByLabelText("当前重点"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("本月重点与注意事项"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
     expect(save.mock.calls[0]?.[2]).toEqual({ revision: "0", dirty_paths: ["focus"], clear: ["focus"] });
@@ -109,7 +111,7 @@ describe("README concurrency and formal refresh", () => {
     expect(copied).toContain("README.md");
     expect(copied).toContain("siteindex-data");
     expect(copied).toContain("项目概况");
-    expect(copied).toContain("当前重点");
+    expect(copied).toContain("本月重点与注意事项");
     expect(copied).toContain("工作规则与偏好");
     expect(copied).toContain("<!-- siteindex:auto:... -->");
     expect(getSkill).not.toHaveBeenCalled();
@@ -138,7 +140,7 @@ describe("ReadmePage missing user sections", () => {
     </MemoryRouter></ToastProvider></QueryClientProvider>);
 
     expect(await screen.findByText("README 段落缺失")).toBeTruthy();
-    expect(screen.getByText(/缺少：当前重点。保存后会补齐标题并写入内容。/)).toBeTruthy();
+    expect(screen.getByText(/缺少：本月重点与注意事项。保存后会补齐标题并写入内容。/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.queryByText("README 段落缺失")).toBeNull());
