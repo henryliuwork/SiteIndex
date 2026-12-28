@@ -37,6 +37,19 @@
 .si-config-grouping details[open] > summary { padding-bottom: var(--gap-inline); }
 .si-config-grouping .si-config-grouping-examples { align-items: end; }
 .si-config-grouping-examples > .si-config-grid { flex: 1; }
+.si-config-grouping .si-search-input { height: var(--control-height-compact); }
+.si-config-grouping .si-config-feed-actions > select { width: auto; height: var(--control-height-compact); }
+.si-config-family-title { display: grid; gap: var(--gap-label-control); }
+.si-config-basis {
+  height: var(--control-height-compact); padding: var(--pad-chip-y) var(--pad-chip-x);
+  border: 1px solid var(--color-line); border-radius: var(--control-height-compact);
+  background: var(--color-surface); color: var(--color-ink-2); cursor: pointer;
+  font-size: var(--fs-caption); font-variant-numeric: tabular-nums; font-weight: 400;
+}
+.si-config-basis:hover, .si-config-basis[aria-pressed="true"] {
+  border-color: var(--color-brand); background: var(--color-brand-soft); color: var(--color-brand-strong);
+}
+.si-config-basis[aria-pressed="true"] { font-weight: 600; }
 .si-config-grouping-caveat { color: var(--color-warn); font-size: var(--fs-caption); font-weight: 400; line-height: var(--lh-caption); }
 .si-config-grouping-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap-group); padding: var(--space-3); border: 1px solid var(--color-line); border-radius: var(--radius-card); background: var(--color-subtle); color: var(--color-ink-2); font-size: var(--fs-body); }
 .si-config-grouping-preview-heading, .si-config-watched-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-group); color: var(--color-ink); font-size: var(--fs-body); }

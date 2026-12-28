@@ -1,7 +1,7 @@
-import type { SiteIndexApi, SkuFamilyReason, SkuGroupingConfig, SkuGroupingPreview, SkuGroupingRule, SkuRuleExample, SkuRuleSuggestionResult } from "@siteindex/shared";
+import type { SiteIndexApi, SkuFamilyBasis, SkuFamilyReason, SkuGroupingConfig, SkuGroupingPreview, SkuGroupingRule, SkuRuleExample, SkuRuleSuggestionResult } from "@siteindex/shared";
 import { groupingMode, usesSkuRule } from "../pages/project-settings-config/sku-grouping-preview";
 import { reply } from "./context";
-import { recommendedSkuGroupingPattern, trailingNumberPattern } from "../pages/project-settings-config/sku-grouping-presets";
+import { groupingExamplesError, recommendedSkuGroupingPattern, trailingNumberPattern } from "../pages/project-settings-config/sku-grouping-presets";
 import { simpleSkuGroupingSettingForRule, type SimpleSkuGroupingSetting } from "../pages/project-settings-config/sku-grouping-presets";
 
 const groupingPreview: SkuGroupingPreview = {
@@ -98,10 +98,34 @@ const variants: { sku: string; title: string; parent_sku?: string; item_group?: 
   { sku: "DEMO02-B", title: "示例帽 · 白色", item_group: "DEMO-F", same_page: "DEMO02" },
   { sku: "DEMO03-S", title: "示例手套 · 小号", same_page: "DEMO03" },
   { sku: "DEMO03-L", title: "示例手套 · 大号", same_page: "DEMO03" },
+  ...["露营灯", "登山杖", "防水袋", "折叠椅", "野餐垫", "保温壶"].flatMap((name, index) => [
+    { sku: "OUT" + index + "-RED", title: "户外系列" + name + " - 红色" },
+    { sku: "OUT" + index + "-BLUE", title: "户外系列" + name + " - 蓝色" },
+  ]),
   { sku: "ABC-RED-L", title: "示例外套 · 红色" },
   { sku: "10025", title: "示例套装" },
   { sku: "10025-1", title: "示例套装 · 一件装" },
 ];
+
+const mainTitle = (title: string) => title.split(/\s+[·–—-]\s+/)[0]!.trim();
+
+function titleParent(row: typeof variants[number], candidates: typeof variants) {
+  const title = mainTitle(row.title);
+  const peer = candidates.find(item => item.sku !== row.sku && mainTitle(item.title) === title && item.title !== row.title);
+  if (!peer) return;
+  // 两位序号可能共用首位数字，先排除变体后缀再比较型号。
+  const model = (sku: string) => sku.replace(/\d{2}[A-Za-z]{1,3}$/, "");
+  if (model(row.sku) === model(peer.sku) && model(row.sku).length >= row.sku.length / 2) return model(row.sku);
+  let length = 0;
+  while (length < row.sku.length && row.sku[length] === peer.sku[length]) length++;
+  const prefix = row.sku.slice(0, length).replace(/[-_./ ]+$/, "");
+  if (prefix.length >= 3 && prefix.length >= Math.min(row.sku.length, peer.sku.length) / 2
+    && !(/^\d/.test(row.sku.slice(length)) && /^\d/.test(peer.sku.slice(length)))) return prefix;
+}
+
+function legacyReason(basis: SkuFamilyBasis): basis is SkuFamilyReason {
+  return basis !== "manual" && basis !== "title_prefix";
+}
 
 function previewFamilies(config: SkuGroupingConfig): SkuGroupingPreview {
   const { rule } = config;
@@ -111,40 +135,55 @@ function previewFamilies(config: SkuGroupingConfig): SkuGroupingPreview {
   const key = (sku: string) => insensitive ? sku.toLowerCase() : sku;
   const source = rule.type === "regex" ? rule.parent_source ?? "derived" : "derived";
   const regex = applyRule && rule.type === "regex" ? new RegExp(rule.value, insensitive ? "i" : "") : null;
-  const by_reason = { parent_sku: 0, item_group: 0, same_page: 0, rule: 0 };
+  const manual = new Map((mode === "off" ? [] : config.examples ?? []).map(pair => [pair.child, pair.parent]));
+  const by_reason = { parent_sku: 0, manual: 0, item_group: 0, same_page: 0, title_prefix: 0, rule: 0 };
   const groups = new Map<string, SkuGroupingPreview["samples"][number]>();
   const skipped = new Map<string, string[]>();
   const conflicts: NonNullable<SkuGroupingPreview["conflicts"]> = [];
   const unmatched_samples: NonNullable<SkuGroupingPreview["unmatched_samples"]> = [];
-  for (const row of variants) {
-    const { sku, title } = row;
-    let reason: SkuFamilyReason = "rule";
-    if (mode === "auto") {
-      if (row.parent_sku) reason = "parent_sku";
-      else if (row.item_group) reason = "item_group";
-      else if (row.same_page) reason = "same_page";
-    }
+  function derive(sku: string) {
     let candidate: string | undefined;
     if (applyRule && rule.value) {
-      if (rule.type === "regex") candidate = regex?.exec(sku)?.[1];
+      if (rule.type === "regex") candidate = regex?.exec(sku)?.slice(1).find(Boolean);
       else if (rule.type === "suffix" && sku.endsWith(rule.value)) candidate = sku.slice(0, -rule.value.length);
       else if (rule.type === "separator" && sku.includes(rule.value)) candidate = sku.slice(0, sku.lastIndexOf(rule.value));
     }
     if (candidate === sku) candidate = undefined;
     const actual = candidate && variants.find(item => key(item.sku) === key(candidate!))?.sku;
-    const collision = reason === "rule" && actual && source === "derived";
-    const parent = reason !== "rule" ? row[reason] : collision ? undefined : actual || (source !== "feed" ? candidate : undefined);
-    if (collision && actual) skipped.set(actual, [...(skipped.get(actual) ?? []), sku]);
+    const collision = actual && source === "derived" ? actual : undefined;
+    return { candidate, collision, parent: collision ? undefined : actual || (source !== "feed" ? candidate : undefined) };
+  }
+  function explicit(row: typeof variants[number]): [SkuFamilyBasis, string] | undefined {
+    if (mode === "auto" && row.parent_sku) return ["parent_sku", row.parent_sku];
+    const parent = manual.get(row.sku);
+    if (parent) return ["manual", parent];
+    if (mode === "auto" && row.item_group) return ["item_group", row.item_group];
+    if (mode === "auto" && row.same_page) return ["same_page", row.same_page];
+  }
+  const remaining = variants.filter(row => !explicit(row) && !(mode === "rule" && derive(row.sku).parent));
+  for (const row of variants) {
+    const { sku, title } = row;
+    const ruleMatch = derive(sku);
+    const suggested = titleParent(row, remaining);
+    const titleMatch = config.use_title_prefix && mode !== "off" && remaining.includes(row) && suggested !== sku ? suggested : undefined;
+    const [reason, parent] = explicit(row) ?? (titleMatch ? ["title_prefix", titleMatch] : ["rule", ruleMatch.parent]);
+    const { candidate } = ruleMatch;
+    const collision = !parent && ruleMatch.collision;
+    if (collision) skipped.set(collision, [...(skipped.get(collision) ?? []), sku]);
     if (!parent) {
-      unmatched_samples.push({ sku, title, reason: mode === "off" ? "grouping_off" : collision ? "collision_skipped"
+      const suggestion = suggested || sku.split("-")[0];
+      unmatched_samples.push({ sku, title, suggested_parent: suggestion !== sku ? suggestion : undefined, reason: mode === "off" ? "grouping_off" : collision ? "collision_skipped"
         : applyRule ? "no_rule_match" : "single_product" });
       continue;
     }
     if (reason !== "rule" && candidate && key(parent) !== key(candidate)) {
-      conflicts.push({ sku, chosen_parent: parent, chosen_reason: reason, rule_parent: candidate });
+      conflicts.push({ sku, chosen_parent: parent, rule_parent: candidate, ...(legacyReason(reason) ? { chosen_reason: reason }
+        : { chosen_reason: "parent_sku" as const, chosen_basis: reason }) });
     }
     by_reason[reason]++;
-    const group = groups.get(key(parent)) ?? { parent, children: [], reason };
+    const group: SkuGroupingPreview["samples"][number] = groups.get(key(parent)) ?? {
+      parent, children: [], title: mainTitle(title), basis: reason, ...(legacyReason(reason) && { reason }),
+    };
     group.children.push(sku);
     groups.set(key(parent), group);
   }
@@ -156,27 +195,28 @@ function previewFamilies(config: SkuGroupingConfig): SkuGroupingPreview {
 }
 
 function suggestRule(examples: SkuRuleExample[]): SkuRuleSuggestionResult {
+  const error = groupingExamplesError(examples);
+  if (error || !examples.length) return { ok: false, reason: error || "请填写一组父子 SKU 示例。" };
+  const pairs = examples.filter(({ child, parent }) => child.startsWith(parent));
+  const manual_count = examples.length - pairs.length;
+  if (!pairs.length) return { ok: true, manual_only: true, manual_count, summary: "保存后将按示例直接归组，现有规则保持不变。" };
   const patterns = new Set<string>();
-  if (!examples.length) return { ok: false, reason: "请填写一组父子 SKU 示例。" };
-  for (const { parent, child } of examples) {
-    if (!parent.trim() || !child.trim()) return { ok: false, reason: "请填完整父 SKU 和子 SKU 示例。" };
-    if (!child.startsWith(parent) || parent === child) return { ok: false, reason: "子 SKU 必须以父 SKU 开头，并包含变体后缀。" };
-    const suffix = child.slice(parent.length);
-    patterns.add(suffix.replace(/\d+|[A-Za-z]+|[.*+?^$(){}|[\]\\]/g, part =>
-      /^\d/.test(part) ? "\\d{" + part.length + "}" : /^[A-Za-z]/.test(part) ? "[A-Za-z]{" + part.length + "}" : "\\" + part));
+  for (const { parent, child } of pairs) {
+    const suffix = child.slice(parent.length).replace(/\d+|[A-Za-z]+|[.*+?^$(){}|[\]\\]/g, part =>
+      /^\d/.test(part) ? "\\d{" + part.length + "}" : /^[A-Za-z]/.test(part) ? "[A-Za-z]{" + part.length + "}" : "\\" + part);
+    const anchor = parent.match(/[A-Za-z]+$/)?.[0] ?? (/\d$/.test(parent) ? "\\d" : "");
+    patterns.add("(" + (anchor ? ".*" + anchor : ".+?") + ")" + suffix);
   }
-  const suffix = patterns.size === 1 ? [...patterns][0] : "(?:" + [...patterns].join("|") + ")";
-  const candidates = ["^(.+?)", "^(.+)"].flatMap(prefix => {
-    const rule = { type: "regex", parent_source: "auto", value: prefix + suffix + "$" } as const;
-    const expression = new RegExp(rule.value);
-    if (!examples.every(({ parent, child }) => expression.exec(child)?.[1] === parent)) return [];
-    const preview = previewFamilies({ mode: "rule", enabled: true, rule });
-    const conflicts = previewFamilies({ mode: "auto", enabled: true, use_fallback_rule: true, rule }).conflicts!.length;
-    return [{ rule, preview, conflicts }];
-  });
-  const best = candidates.sort((a, b) => a.conflicts - b.conflicts || b.preview.children - a.preview.children)[0];
-  if (!best) return { ok: false, reason: "示例的父子关系不一致，请核对变体后缀。" };
-  return { ok: true, rule: best.rule, summary: "按示例匹配末尾变体后缀，保留分隔符和数字、字母的位数。", preview: best.preview };
+  const branches = [...patterns];
+  const value = "^" + (branches.length > 1 ? "(?:" + branches.join("|") + ")" : branches[0]) + "$";
+  const expression = new RegExp(value);
+  if (!pairs.every(({ parent, child }) => expression.exec(child)?.slice(1).find(Boolean) === parent)) {
+    return { ok: false, reason: "示例的父子关系不一致，请核对变体后缀。" };
+  }
+  const rule = { type: "regex", parent_source: "auto", value } as const;
+  return { ok: true, rule, manual_count, rule_branch_count: branches.length,
+    summary: "已识别 " + branches.length + " 种命名规律，另有 " + manual_count + " 组按示例指定。",
+    preview: previewFamilies({ mode: "rule", enabled: true, rule }) };
 }
 
 export function createSkuMock(): NonNullable<SiteIndexApi["sku"]> {

@@ -623,7 +623,7 @@ describe("合并后的产品管理表", () => {
     expect(parentRow.querySelector("td:nth-child(2)")?.getAttribute("style")).toContain("left:");
     expect(parentRow.querySelector(".si-product-main-copy")?.textContent).toBe("虚构组合商品");
     expect(parentRow.querySelector(".si-product-main-copy strong")?.getAttribute("title")).toBe("虚构组合商品");
-    expect(parentRow.querySelector(".si-product-main-copy code, .si-product-main-copy .si-chip")).toBeNull();
+    expect(within(parentRow).getByText("2 变体")).toBeTruthy();
     expect(parentRow.querySelector("td:nth-child(2)")?.textContent).not.toContain("DEMO001A");
     fireEvent.click(screen.getByRole("button", { name: "列设置" }));
     expect(screen.getByRole("checkbox", { name: "SKU" }).hasAttribute("disabled")).toBe(true);
@@ -636,11 +636,40 @@ describe("合并后的产品管理表", () => {
     fireEvent.click(screen.getByRole("button", { name: "显示子 SKU" }));
     await within(table).findByText("虚构组合商品子款", { selector: "strong" });
     const childRow = screen.getByText("虚构组合商品子款", { selector: "strong" }).closest("tr")!;
+    expect(within(childRow).getByText("父 DEMO001A")).toBeTruthy();
     expect(childRow.querySelector("td:first-child .si-product-sku.is-child")?.textContent).toBe("DEMO001A01");
     expect(childRow.querySelector("td:first-child")?.classList.contains("is-sticky-left")).toBe(true);
     expect(childRow.querySelector("td:first-child")?.getAttribute("style")).toContain("left: 0px");
     expect(childRow.querySelector("td:nth-child(2)")?.textContent).not.toContain("DEMO001A01");
     await waitFor(() => expect(mockApi.products.list).toHaveBeenLastCalledWith("demo", expect.objectContaining({ filters: expect.objectContaining({ parent_only: undefined }) })));
+  });
+
+  it("分组状态同步切换视角、透传查询并按行类型过滤单品", async () => {
+    const single = makeProduct({ handle: "solo", title: "独立款", product_id: "SOLO", row_kind: "single", skus: ["SOLO"] });
+    const api = await renderProductsPage({ products: [parent, single, child] });
+    await screen.findByText("独立款");
+    const select = within(document.querySelector<HTMLElement>(".si-products-filter-wide")!).getByRole("combobox", { name: "分组状态" });
+    for (const [role, label, expected] of [
+      ["parent", "聚合父商品", "2 变体"], ["child", "已归组子 SKU", "父 DEMO001A"], ["single", "未归组单品", "独立款"],
+    ] as const) {
+      fireEvent.click(select);
+      fireEvent.click(await screen.findByRole("option", { name: label }));
+      await waitFor(() => expect(api.products.list).toHaveBeenLastCalledWith("demo", expect.objectContaining({
+        filters: expect.objectContaining({ family_role: role, parent_only: role === "parent" || undefined }),
+      })));
+      expect(await screen.findByText(expected)).toBeTruthy();
+      expect(screen.getAllByRole("button", { name: /^查看 .* 详情$/ })).toHaveLength(1);
+      expect(screen.getByText("更多筛选 · 1")).toBeTruthy();
+    }
+  }, 15_000);
+
+  it("跨 handle 父商品概况沿用聚合标题、变体数和价格区间", async () => {
+    await renderProductsPage({ detail: { product: { ...child, variant_count: 1 }, skus: [], variants: [], details: null, seo: null } });
+    fireEvent.click(await screen.findByRole("button", { name: "查看 DEMO001A 详情" }));
+    const drawer = within(await screen.findByRole("dialog", { name: parent.title }));
+    expect(await drawer.findByText("变体 2")).toBeTruthy();
+    expect(drawer.getByText(parent.title, { selector: "strong" })).toBeTruthy();
+    expect(drawer.getByText("20.00–40.00")).toBeTruthy();
   });
 
   it("已下架归入库存状态列，名称列仍只显示图片与名称", async () => {
@@ -1020,8 +1049,12 @@ describe("合并后的产品管理表", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "SKU 父子规则预览与设置" }));
     const drawer = within(await screen.findByRole("dialog", { name: "SKU 父子规则预览" }));
     expect(drawer.getByText("自动识别")).toBeTruthy();
-    expect(await drawer.findByText("Feed 变体组")).toBeTruthy();
-    expect(drawer.getByText("Feed 分组")).toBeTruthy();
+    expect(await drawer.findAllByText("Feed 变体组")).toHaveLength(2);
+    expect(drawer.getByText("标题前缀识别")).toBeTruthy();
+    expect(drawer.getByText("示例与手动指定")).toBeTruthy();
+    expect(drawer.getByText("示例指定")).toBeTruthy();
+    expect(drawer.getByText("标题前缀")).toBeTruthy();
+    expect(drawer.getByText(/示例杯 · DEMO-A/)).toBeTruthy();
     expect(drawer.getAllByText("独立单品").length).toBeGreaterThan(0);
     expect(families).toHaveBeenCalledWith("demo", expect.objectContaining({ mode: "auto", enabled: false }));
     fireEvent.click(drawer.getByRole("button", { name: "前往项目设置" }));

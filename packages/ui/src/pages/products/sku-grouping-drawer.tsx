@@ -15,7 +15,7 @@ import {
   InfoTooltip,
 } from "../../components";
 import { modeLabels, ruleLabels } from "../project-settings-config/sku-grouping-presets";
-import { fetchSkuGroupingPreview, groupingMode, reasonItems, reasonLabels, unmatchedLabels, usesSkuRule, skuGroupingPreviewQueryKey } from "../project-settings-config/sku-grouping-preview";
+import { fetchSkuGroupingPreview, groupingMode, reasonItems, basisLabels, unmatchedLabels, usesSkuRule, skuGroupingPreviewQueryKey } from "../project-settings-config/sku-grouping-preview";
 
 export interface SkuGroupingRuleDrawerProps {
   open: boolean;
@@ -48,7 +48,7 @@ export function SkuGroupingRuleDrawer({
     staleTime: 60_000,
   });
   const preview = previewQuery.data;
-  const reasons = reasonItems(preview?.by_reason);
+  const reasons = reasonItems(preview?.by_reason && { manual: 0, title_prefix: 0, ...preview.by_reason });
 
   return (
     <Drawer
@@ -71,6 +71,8 @@ export function SkuGroupingRuleDrawer({
       <DrawerSection title="当前规则">
         <DrawerKeyValueList items={[
           { label: "识别方式", value: modeLabels[groupingMode(config)] },
+          { label: "标题前缀识别", value: groupingMode(config) !== "off" && config.use_title_prefix ? "已启用" : "未启用" },
+          { label: "示例与手动指定", value: (config.examples?.length ?? 0) + " 组" },
           ...(usesSkuRule(config) ? [{ label: ruleLabels[config.rule.type], value: <code>{config.rule.value}</code> }] : []),
         ]} />
       </DrawerSection>
@@ -106,12 +108,16 @@ export function SkuGroupingRuleDrawer({
               >
                 <DrawerList
                   ariaLabel="SKU 分组样例"
-                  items={preview.samples.slice(0, 6).map((sample) => ({
-                    key: sample.parent,
-                    primary: sample.parent,
-                    secondary: `${sample.children.slice(0, 4).join("、")}${sample.children.length > 4 ? " …" : ""}`,
-                    trailing: sample.reason ? <Chip tone="info">{reasonLabels[sample.reason]}</Chip> : undefined,
-                  }))}
+                  items={preview.samples.slice(0, 6).map(sample => {
+                    const basis = sample.basis ?? sample.reason;
+                    return {
+                      key: sample.parent,
+                      primary: sample.parent,
+                      secondary: [sample.title !== sample.parent && sample.title,
+                        sample.children.slice(0, 4).join("、") + (sample.children.length > 4 ? " …" : "")].filter(Boolean).join(" · "),
+                      trailing: basis && <Chip tone="info">{basisLabels[basis]}</Chip>,
+                    };
+                  })}
                 />
               </DrawerState>
             </DrawerSection>
@@ -126,7 +132,7 @@ export function SkuGroupingRuleDrawer({
               <DrawerSection title="识别依据冲突" meta={preview.conflicts.length + " 个"}>
                 <DrawerList ariaLabel="识别依据冲突" items={preview.conflicts.map(item => ({
                   key: item.sku, primary: item.sku,
-                  secondary: reasonLabels[item.chosen_reason] + " " + item.chosen_parent + " · 规则推断 " + item.rule_parent,
+                  secondary: basisLabels[item.chosen_basis ?? item.chosen_reason] + " " + item.chosen_parent + " · 规则推断 " + item.rule_parent,
                 }))} />
               </DrawerSection>
             )}
