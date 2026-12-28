@@ -1,6 +1,6 @@
 import type { ProductView, SkuGroupingRule, SkuRecord, SkuStockView, StockStatus } from "@siteindex/shared";
 import { compareKeys } from "../io/compare";
-import { resolveSkuFamilies, type SkuFamilyResult } from "../inventory/sku-families";
+import { deriveFamilyTitle, resolveSkuFamilies, type SkuFamilyResult } from "../inventory/sku-families";
 import { sanitizeProductImageUrl } from "./image-url";
 import { isValidPrice as positivePrice } from "./price";
 
@@ -66,12 +66,13 @@ function subsetProductRow(
   };
 }
 
-function parentProductRow(
+export function parentProductRow(
   parent: string,
   childSkus: readonly string[],
   productBySku: ReadonlyMap<string, ProductView>,
   skuById: ReadonlyMap<string, SkuRecord>,
   stockBySku: ReadonlyMap<string, SkuStockView>,
+  titleSource: "family" | "product" = "family",
 ): ProductView | null {
   const source = childSkus.flatMap((sku) => {
     const row = productBySku.get(sku);
@@ -104,6 +105,8 @@ function parentProductRow(
     .find((image) => image !== null) ?? null;
   return {
     ...source.row,
+    title: titleSource === "product" ? source.row.title
+      : skuById.get(parent)?.title || deriveFamilyTitle(records.map((record) => record.title), source.row.title),
     source: records.every((record) => record.source === "page") ? "page" : "feed",
     feed_image_url: feedImage,
     manual_image_url: manualImage,
@@ -139,6 +142,7 @@ export function groupProductRows(
   stockRows: readonly SkuStockView[],
   grouping: SkuGroupingRule | SkuFamilyResult,
   parentOnly: boolean,
+  titleSource: "family" | "product" = "family",
 ): ProductView[] {
   const activeSkus = skus.filter((sku) => sku.status === "active");
   const { groups, parentByChild } = "groups" in grouping ? grouping
@@ -168,7 +172,7 @@ export function groupProductRows(
   const parentRows = groups.flatMap(({ parent, children }) => {
     const hasRealParent = skuById.has(parent);
     const members = hasRealParent ? [parent, ...children] : children;
-    const row = parentProductRow(parent, members, productBySku, skuById, stockBySku);
+    const row = parentProductRow(parent, members, productBySku, skuById, stockBySku, titleSource);
     if (!row || !hasRealParent) return row ? [row] : [];
     const childStocks = children.map((sku) => stockBySku.get(sku));
     const status = groupedStockStatus(childStocks.map((stock) => stock?.stock_status ?? "unknown"));

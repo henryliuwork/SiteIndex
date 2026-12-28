@@ -114,7 +114,7 @@ import { sanitizeProductImageUrl } from "../products/image-url";
 import { productManagementSummary } from "../inventory/product-management-summary";
 import { buildSkuInventoryTimeline } from "../inventory/sku-timeline";
 import { collectShopifyProductsJson } from "../crawl/shopify-store-api";
-import { groupProductRows } from "../products/parent-view";
+import { groupProductRows, parentProductRow } from "../products/parent-view";
 import { runDaily } from "../jobs/daily";
 import { readDailyOutputTransactionOverlay, recoverDailyOutputTransaction } from "../jobs/daily-output-transaction";
 import { buildViews } from "../views/build";
@@ -1206,6 +1206,7 @@ function filterProducts(
   skuSourceBySku?: ReadonlyMap<string, "feed" | "page">,
 ): ProductView[] {
   return rows.filter((row) => {
+    if (filters?.family_role && (row.row_kind ?? "single") !== filters.family_role) return false;
     if (filters?.stock === "in" && row.stock_status !== "in_stock") return false;
     if (filters?.stock === "out" && row.stock_status !== "out_of_stock") return false;
     if (filters?.stock === "other" && (row.stock_status === "in_stock" || row.stock_status === "out_of_stock")) return false;
@@ -2721,11 +2722,12 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       }
       for (const group of families.groups) {
         if (!relatedParents.has(group.parent) && !relatedSkuIds.has(group.parent)) continue;
+        relatedParents.add(group.parent);
         relatedSkuIds.add(group.parent);
         for (const child of group.children) relatedSkuIds.add(child);
       }
       const mediaBySku = latestLedgerRows(snapshot.skuMedia.filter((row) => row.image_role === "main"), "sku");
-      const product = applyProductManualImage(found, mediaBySku, relatedParents.size === 1 ? [...relatedParents] : []);
+      let product = applyProductManualImage(found, mediaBySku, relatedParents.size === 1 ? [...relatedParents] : []);
       const stockBySku = new Map(snapshot.skuStock.map((row) => [row.sku, row]));
       const latestBySku = new Map(snapshot.latest.map((row) => [row.sku, row]));
       const skuById = new Map(snapshot.skus.map((row) => [row.sku, row]));
@@ -2762,6 +2764,22 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
           online_rate_30d: null,
         }];
       });
+      if (families.mode !== "off" && families.mode !== "legacy_off" && relatedParents.size === 1
+        && variants.some(({ sku }) => skuById.get(sku)?.handle !== handle)) {
+        const [parent] = relatedParents;
+        const productBySku = new Map<string, ProductView>();
+        for (const row of snapshot.products) {
+          for (const sku of row.skus) if (relatedSkuIds.has(sku)) productBySku.set(sku, row);
+        }
+        const summary = parentProductRow(parent!, variants.map(({ sku }) => sku), productBySku,
+          new Map(active.map((row) => [row.sku, row])), stockBySku);
+        if (summary) {
+          product = { ...product, title: summary.title, skus: summary.skus, variant_count: variants.length,
+            in_stock_variants: variants.filter((row) => row.stock_status === "in_stock").length,
+            price_min: summary.price_min, price_max: summary.price_max, compare_at_max: summary.compare_at_max,
+            tags: summary.tags, on_sale: summary.on_sale };
+        }
+      }
       return {
         product,
         skus: !activeSkuRows.length ? snapshot.skus.filter((row) => row.handle === handle)

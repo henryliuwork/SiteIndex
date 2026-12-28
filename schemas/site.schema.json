@@ -120,6 +120,20 @@
         "enabled": { "type": "boolean" },
         "mode": { "enum": ["auto", "rule", "off"] },
         "use_fallback_rule": { "type": "boolean" },
+        "use_title_prefix": { "type": "boolean" },
+        "examples": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["parent", "child"],
+            "properties": {
+              "parent": { "type": "string", "minLength": 1 },
+              "child": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
         "rule": {
           "if": {
             "properties": { "type": { "const": "regex" } },

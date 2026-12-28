@@ -73,7 +73,7 @@ export function deriveParentSku(sku: string, rule: NormalizedRule): string | nul
     parent = sku.slice(0, separatorIndex);
   } else if (rule.type === "regex") {
     const match = rule.expression.exec(sku);
-    parent = match?.[1];
+    parent = match?.slice(1).find((group) => Boolean(group?.trim()));
   }
   const caseInsensitive = rule.type === "regex" && rule.caseInsensitive;
   if (!parent?.trim() || (caseInsensitive ? parent.toLowerCase() === sku.toLowerCase() : parent === sku)) return null;
@@ -81,7 +81,7 @@ export function deriveParentSku(sku: string, rule: NormalizedRule): string | nul
 }
 
 /**
- * Groups feed SKUs using the same suffix, last-separator and first-regex-capture
+ * Groups feed SKUs using the same suffix, last-separator and first-nonempty-capture
  * semantics as the project settings preview. Derived mode treats a feed SKU
  * as a collision; explicit feed mode groups only parents present in the feed.
  */

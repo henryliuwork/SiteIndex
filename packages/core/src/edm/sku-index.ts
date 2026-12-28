@@ -308,7 +308,8 @@ function exportRows(input: EdmSkuIndexInput): ExportRow[] {
     ...row, parent_sku: row.parent_sku ?? stockBySku.get(row.sku)?.parent_sku,
   }));
   const families = resolveSkuFamilies(records, input.grouping);
-  const products = groupProductRows(input.products, activeSkus, input.stock, families, true);
+  // 导出的标题与原商品链接对应，保留既有索引格式。
+  const products = groupProductRows(input.products, activeSkus, input.stock, families, true, "product");
   const rows: ExportRow[] = [];
   const seen = new Set<string>();
 
