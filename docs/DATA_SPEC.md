@@ -145,7 +145,7 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 | `integrations.sales` / `gsc` / `mailchimp` | object | | 预留，MVP 不使用 |
 | `readme.disabled_blocks` | string[] | | 用户删掉的自动区块 |
 
-#### 4.1.1 `sku_grouping` 父子 SKU 识别（v1.3.0）
+#### 4.1.1 `sku_grouping` 父子 SKU 识别（v1.4.0）
 
 新建项目默认写入 `"sku_grouping": { "mode": "auto", "use_title_prefix": true, "enabled": true, "rule": { "type": "separator", "value": "-" } }`。保留规则不代表自动启用它。
 
@@ -153,34 +153,47 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 |---|---|---|
 | `mode` | 可选枚举 | `"auto"` 自动识别，`"rule"` 按 SKU 规则分组，`"off"` 不分组（包括显式父子关系和手动示例）。指定时优先于 `enabled`。 |
 | `use_fallback_rule` | 可选布尔值 | 仅在 `mode: "auto"` 且值为 `true` 时对剩余 SKU 启用第 6 级命名规则。 |
-| `use_title_prefix` | 可选布尔值 | 为 `true` 时，结合商品标题前半段与 SKU 前缀或变体特征识别家族。旧配置缺省按 `false` 读取。 |
+| `use_title_prefix` | 可选布尔值 | 为 `true` 时，结合商品标题主干、SKU 前缀和变体证据识别家族。旧配置缺省按 `false` 读取。 |
 | `examples` | 可选对象数组 | 持久化父子示例，每项为 `{ parent, child }`，两者均为非空字符串。单行多子 SKU 按父子对展开，最多保存 500 对。用于显式手动绑定和多套命名规则合成。 |
 | `enabled` | 必填布尔值 | 保留旧开关。保存新模式时，自动识别和按规则分组写 `true`，不分组写 `false`。 |
 | `rule` | 必填对象 | 保留 `type` 和 `value`。即使暂不使用命名规则，也保留原规则及其选项。 |
 
 **自动识别**按下表顺序处理在售（`status: "active"`）SKU。每个子 SKU 只归入首个命中的家族，后续依据不能改写已确定的父项。
 
+**页面发现分流**适用于所有模式。`source: "page"` 记录可以作为 Feed 子 SKU 的父项，也可按当前模式支持的显式 `parent_sku` 或手动示例绑定。系统不把它当作候选子项参与 Feed 变体组、同商品页、标题前缀或命名规则匹配。仍独立展示的页面商品标为「页面发现产品，暂不处理」，预览用 `page_discovered` 单独计数，`page_discovered_samples` 最多返回 200 条 SKU 与标题。两字段在无此类商品时可省略。`unmatched` 只统计 Feed 未归组项。
+
 | 优先级 | 识别依据 | 如何确定父 SKU |
 |---|---|---|
 | 1 | 显式父项 `parent_sku` | 使用非空且不同于自身的 `parent_sku`。有同名在售 SKU 时使用实际父项，否则使用虚拟父项。 |
 | 2 | 示例指定 `manual` | 将 `examples` 中的在售子项 `child` 直接归入 `parent`，无需命中前缀或命名规则。 |
-| 3 | Feed 变体组 `item_group` | Feed 的 `item_group_id` 存入 `product_id`。至少两个 SKU 共享该值时，以组 ID 为父键。有同名在售父项时，单个子 SKU 也可归入该父项。 |
-| 4 | 同商品页 `same_page` | 至少两个不同 SKU 的标准化商品页 URL 相同。取最长公共前缀并去掉末尾分隔符，若不足 3 个字符，依次回退到 `handle`、`product_id`。 |
+| 3 | Feed 变体组 `item_group` | 依次检查组 ID、可配置子码和 Feed 变体属性，见下文。字段提取见 §5.1。 |
+| 4 | 同商品页 `same_page` | 至少两个不同 SKU 的标准化商品页 URL 相同。优先用通过词界检查的公共主干，否则依次回退到 `handle`、`product_id`。 |
 | 5 | 标题前缀 `title_prefix` | 仅在 `use_title_prefix: true` 且通过下述共同匹配检查时归组。优先用组内真实父项，其次用不与外部在售 SKU 冲突的有效公共 SKU 前缀，再依次尝试首个成员的 `handle`、`product_id`。 |
 | 6 | 命名规则 `rule` | 仅对剩余 SKU 应用已启用的补充规则。`suffix` 去掉指定后缀，`separator` 取最后一个分隔符之前的部分，`regex` 取首个非空捕获组。 |
 
 **按 SKU 规则**（`mode: "rule"`）只依次执行示例指定 → 命名规则 → 可选的标题前缀补充识别。此模式的命名规则不受 `use_fallback_rule` 控制。
 
-**示例与规则合成**要求父子 SKU 不同，同一子 SKU 只能指定一个父项。生成规则时，按父项尾部和子项后缀特征，将可由父 SKU 前缀派生的示例合成为单条或多分支正则。无前缀规律的特例仍按 `manual` 绑定。若全部为特例，返回 `manual_only: true`，保留已有规则。
+**Feed 变体组**按以下顺序处理尚未归组的 Feed 记录。
 
-**同商品页**使用 `productPageUrlKey`，去掉片段、路径末尾多余的斜杠、常见变体参数（如 `variant`、`color`）和追踪参数（如 `utm_*`），保留并排序 `route`、`product_id` 等路由参数。
+1. **组 ID**。至少两个 SKU 共享非空 `product_id` 时，以该值为父键。仅一个在售变体时，组 ID 须与子 SKU 不同，且满足以下任一条件：有同名在售父项，或组 ID 长度至少为 3 且在目录历史中出现过（含 `superseded_by_feed`），或组 ID 长度至少为 3 且是子 SKU 的前缀（忽略大小写）。历史父键只用于识别，不恢复已移除的商品。
+2. **可配置子码**。父码由 2–8 个字母、2–5 位数字和 `CP` 组成。子码在父码后接 1–3 位数字和可选的 1–3 个字母，或接 `-` / `_` 和 1–6 个字母或数字。满足下列任一条件即可归组：目录中已有该父码，至少两个子码共享该父码，或尾码为两位数字加 1–2 个字母。无尾码的 `*CP` 主款本身不按此规则拆分。
+3. **变体属性**。至少两个同分类、同主标题的 SKU 各有 `variant_title` 或 `attributes` 中的 `color`、`size`、`material`、`pattern` 之一，且公共主干通过词界检查时，以该主干归组。
 
-**标题共同匹配**先提取末尾括号或分隔符前的相同主干（至少 6 个字符，含至少 2 个英文词或 4 个汉字，覆盖原标题的 55% 以上）。对剩余项按词或汉字边界提取公共前缀（至少 12 个字符，含至少 3 个英文词或 6 个汉字，覆盖各标题的 65% 以上）。仅品牌、品类或标题开头相同不足以归组，还须满足以下条件之一。
+**公共 SKU 主干的词界检查**忽略大小写求最长公共前缀。若前缀在任一成员的连续数字中间截断，退回整个未取全的数字段，再去掉末尾分隔符。用作推导父键的主干至少 3 个字符，长度须达到最短子码的 50% 且短于最短子码。纯字母主干后接数字型号，或至少两个成员的剩余型号均以 `CP` 结尾时，拒绝用该主干归组。
 
-- 公共 SKU 前缀去除末尾分隔符后至少 3 个字符，且长度不低于最短 SKU 的 50%。
-- 有显式分隔的标题主干至少含 3 个英文词或 6 个汉字，公共 SKU 前缀以至少两个字母或数字开头，分类相同且非空，并能通过不同的 `variant_title`、`attributes` 或颜色、尺码、包装数量等变体后缀区分成员。
+- `DMBF125CP01B` 和 `DMBF125CP02G` 的变体序号须整段去掉，父键为 `DMBF125CP`。
+- `DMBF125CP` 和 `DMBF176CP` 是两个主款。公共前缀退回到纯字母部分后不再推导父键，禁止按残缺型号或相似标题合并。
 
-两种情况均须排除不同数字型号的误并。若公共 SKU 前缀仅为字母、长度不足最短 SKU 的 60%，且各 SKU 余段均为至少两位的纯数字，则拒绝按标题归组。
+**同商品页**使用 `productPageUrlKey`，去掉片段、路径末尾多余的斜杠、追踪参数（如 `utm_*`）和变体参数（如 `variant`、`color`、`variation_id`、`child_id`、`simple_id`、`oid`、`v`、`sku`、`selected_*`、`super_attribute[...]`），保留并排序 `route`、`product_id` 等路由参数。
+
+**标题共同匹配**先提取末尾括号或分隔符前的相同主干（至少 6 个字符，含至少 2 个英文词或 4 个汉字，覆盖原标题的 55% 以上）。对剩余项按词或汉字边界提取公共前缀（至少 12 个字符，含至少 3 个英文词或 6 个汉字，覆盖各标题的 65% 以上）。
+
+- 两种匹配都要求分类一致，且成员能通过非空、互异的 `variant_title`、变体属性组合或标题差异尾段区分。若依据尾段，每个尾段都须含颜色、尺码、包装数量、容量或尺寸等变体词。多个 `*CP` 主款不得按标题合并。
+- 无显式分隔时，公共 SKU 主干必须通过词界检查。有显式分隔时，若标题主干至少含 3 个英文词或 6 个汉字，SKU 公共前缀以至少两个字母或数字开头，可在前缀偏短时另选父键，仍须排除纯字母前缀后接数字型号的情形。
+
+**示例与规则合成**要求父子 SKU 不同，同一子 SKU 只能指定一个父项。生成规则时，按父码结构和变体尾码合成正则。传入 `existing_rule` 时，保留能匹配当前 Feed 且与新示例、已识别归属不冲突的有效正则分支，再合并新分支。无前缀规律的特例仍按 `manual` 绑定。若全部为特例，返回 `manual_only: true`，保留已有规则。
+
+**自动模式补充规则**仅在 `use_fallback_rule: true` 时处理剩余 Feed SKU。若推导父键在目录及历史中均不存在，至少要有两个子项共享该父键，孤立单品保持独立。即便命中多项，也不得将多个 `*CP` 主款截到同一段残缺的数字型号。这两项限制仅适用于 `auto`，`rule` 模式沿用原命名规则行为。
 
 **命名规则与预览**在两种模式下共用相同的正则选项。`parent_source` 可选 `auto`（优先唯一同名在售父项，否则可推导虚拟父项）、`feed`（必须有实际父项）或 `derived`（默认，推导虚拟父项，遇同名在售 SKU 跳过）。预览按子 SKU 统计 `by_reason`，分组样例优先读 `basis`，兼容旧字段 `reason`。命名规则推断与已定父项不同时保留原归属，在 `conflicts` 中列出差异，与同名跳过的 `collisions` 分开记录。识别结果不回写 `catalog/skus.jsonl`。
 
@@ -220,6 +233,17 @@ workspace 布局使用 `_site-index/` 替代上图的 `index/`；`_site-index/ed
 - `product_type_raw`、`description`（≤300 字纯文本）、`highlights`（≤8 条）、`attributes`（color/size/material/pattern/gender/age_group/condition/shipping_weight）、`custom_labels`（custom_label_0..4）为可选增强字段
 - **价格有效性（v0.10.3）**：Magento 等平台的 configurable 父 SKU 在 feed/页面中常无真实价格（`price <= 0` 或缺失）。构建产品视图与父 SKU 聚合行时仅纳入有效正价（`price > 0`），完整聚合与展示规则见 §5.16；不得将占位零价当作真实售价。
 - **移除原因兼容（v0.10.4）**：`removed_reason` 的合法值包括 `feed_absent_404`、`feed_absent_aged`、`superseded_by_feed`。daily 写入的 `superseded_by_feed` 表示页面发现记录已被 feed 记录取代；产品/EDM 场景与 MCP 读取校验须与共享枚举一致，不得将该合法值判为整份 SKU 文件无效或返回伪空结果。
+
+**Feed 解析与父级字段（v1.4.0）**
+
+| Feed 信号 | `catalog/skus.jsonl` 写入规则 |
+|---|---|
+| 显式父码 | 依次读取 `parent_sku`、`configurable_sku`、`master_sku`。去除首尾空白后，非空且不同于自身 SKU 才写入 `parent_sku`。 |
+| 变体组 ID | 依次读取 `item_group_id`、`item_groupid`、`itemgroupid`、`group_id`、`parent_id`、`parent_item_id`，缺失时回退到显式父码。组 ID 写入 `product_id`，单个在售变体也保留。 |
+| Shopify 复合 ID | 仍无组 ID 时，从 `shopify_<两位国家码>_<product_id>_<variant_id>` 中提取数字商品 ID 作为组 ID，保留变体自身的 SKU。 |
+| 共享 `<g:canonical_link>` | 仅对仍无组 ID 的记录，按规范化后的 canonical URL 聚合。至少两条记录共享时统一 `handle`，用通过词界检查的公共 SKU 主干作为 `product_id`，否则用该 `handle`。仍无分组依据时保留 Feed 的 `id` 作为 `product_id`。 |
+
+`source` 为可选来源标记。页面发现记录写 `source: "page"`，Feed 记录可省略该字段。后续 `daily` 同步到对应 Feed 变体时，同 SKU 原位更新并移除页面标记。若 SKU 不同但商品页、`handle` 或父级标识匹配，旧页面记录标为 `status: "removed"`、`removed_reason: "superseded_by_feed"`。在售商品只读取接替它的 Feed 记录。
 
 ### 5.2 `catalog/product_details.jsonl`（★handle · 每周 · 产品页）
 `handle`★ `short_description` `highlights` `specs` `faqs` `warranty_note` `rating` `review_count` `breadcrumbs` `gallery` `related_handles` `badges` `shipping_note` `last_crawled`✓
