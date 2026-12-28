@@ -271,8 +271,10 @@ export async function validateProjectFiles(projectPath: string, options: Validat
   const allSpecs = specsFor(paths);
   const siteFile = path.join(project, paths.site);
   let timezone = "UTC";
+  let siteConfig: Partial<SiteConfig> | null = null;
   try {
-    const config = JSON.parse(await readFile(siteFile, "utf8")) as Partial<SiteConfig>;
+    const config = JSON.parse(await readDataText(siteFile, options.readOverrides)) as Partial<SiteConfig>;
+    siteConfig = config;
     if (typeof config.timezone === "string") timezone = config.timezone;
   } catch { /* the site file check below records a missing or malformed configuration */ }
   const selected = options.selectedPath ? insideProject(project, options.selectedPath).relative : "";
@@ -408,10 +410,20 @@ export async function validateProjectFiles(projectPath: string, options: Validat
     if (starts !== ends) firstRule(checks, paths.readme, "readme_markers", "README 自动区块标记未成对。", allSpecs);
   }
   const runs = validRows.get(paths.runs) ?? [];
-  const successfulDaily = runs.filter((row) => row.job === "daily" && row.status === "ok")
-    .map((row) => Date.parse(String(row.finished_at ?? row.started_at ?? ""))).filter(Number.isFinite).sort((a, b) => b - a)[0];
-  if (successfulDaily !== undefined && (options.now ?? new Date()).getTime() - successfulDaily > 36 * 60 * 60 * 1000) {
-    firstRule(checks, paths.runs, "stale", "最近一次成功 daily 超过 36 小时。", allSpecs);
+  const rawFeedUrl = siteConfig?.crawl?.feed_url;
+  const feedUrls = typeof rawFeedUrl === "string" ? [rawFeedUrl] : Array.isArray(rawFeedUrl) ? rawFeedUrl : [];
+  const hasConfiguredFeed = feedUrls.some((item) => typeof item === "string" && item.trim().length > 0 && item.trim().toLowerCase() !== "todo");
+  const shouldCheckDailyStale = siteConfig?.schedule?.daily?.enabled !== false
+    && (hasConfiguredFeed || Boolean(siteConfig?.crawl?.auto_collect_products));
+  if (shouldCheckDailyStale) {
+    const completedDaily = runs
+      .filter((row) => row.job === "daily" && (row.status === "ok" || row.status === "partial" || row.status === "skipped"))
+      .map((row) => Date.parse(String(row.finished_at ?? row.started_at ?? "")))
+      .filter(Number.isFinite)
+      .sort((a, b) => b - a)[0];
+    if (completedDaily !== undefined && (options.now ?? new Date()).getTime() - completedDaily > 36 * 60 * 60 * 1000) {
+      firstRule(checks, paths.runs, "stale", "最近一次成功 daily 超过 36 小时。", allSpecs);
+    }
   }
   const gitignorePath = path.posix.join(path.posix.dirname(paths.readme), ".gitignore");
   if (layout === "workspace" && (!selected || selected === gitignorePath)) {

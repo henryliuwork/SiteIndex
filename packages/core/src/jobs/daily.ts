@@ -15,6 +15,7 @@ import {
   recoverDailyOutputTransaction,
 } from "./daily-output-transaction";
 import { verifyMissingStock } from "./stock-verifier";
+import { productPageUrlKey } from "../products/url-identity";
 
 type StockStatus = "in_stock" | "out_of_stock" | "preorder" | "unknown";
 type EventType = "stock_change" | "price_change" | "new_sku" | "removed_sku" | "restored_sku" | "feed_anomaly";
@@ -350,9 +351,27 @@ async function runDailyWithinLock(project: string, snapshot: readonly DailySnaps
 
   const activeFeed = new Set([...skus].filter(([, row]) => row.status === "active" && row.source !== "page").map(([sku]) => sku));
   const incomingUrls = new Set([...snapBy.values()].map((row) => catalogUrlKey(row.url)).filter((url): url is string => !!url));
-  const supersededPageSkus = [...skus].filter(([, row]) => row.status === "active" && row.source === "page"
-    && !snapBy.has(String(row.sku)) && !!catalogUrlKey(row.url) && incomingUrls.has(catalogUrlKey(row.url)!))
-    .map(([sku]) => sku).sort(compareKeys);
+  const incomingPageUrlKeys = new Set([...snapBy.values()].map((row) => productPageUrlKey(row.url)).filter((url): url is string => !!url));
+  const incomingHandles = new Set([...snapBy.values()]
+    .map((row) => String(row.handle ?? "").trim().toLowerCase())
+    .filter((handle) => handle.length > 0));
+  const incomingGroupIds = new Set([...snapBy.values()].flatMap((row) => [
+    String(row.product_id ?? "").trim(),
+    String(row.parent_sku ?? "").trim(),
+  ]).filter((id) => id.length > 0));
+  const supersededPageSkus = [...skus].filter(([, row]) => {
+    if (row.status !== "active" || row.source !== "page" || snapBy.has(String(row.sku))) return false;
+    const exactUrl = catalogUrlKey(row.url);
+    if (exactUrl && incomingUrls.has(exactUrl)) return true;
+    const pageUrl = productPageUrlKey(row.url);
+    if (pageUrl && incomingPageUrlKeys.has(pageUrl)) return true;
+    const handle = String(row.handle ?? "").trim().toLowerCase();
+    if (handle && incomingHandles.has(handle)) return true;
+    const rowSku = String(row.sku ?? "").trim();
+    const rowProductId = String(row.product_id ?? "").trim();
+    if ((rowSku && incomingGroupIds.has(rowSku)) || (rowProductId && incomingGroupIds.has(rowProductId))) return true;
+    return false;
+  }).map(([sku]) => sku).sort(compareKeys);
   const gone = [...activeFeed].filter((sku) => !snapBy.has(sku)).sort(compareKeys);
   const previousRunDate = [...activeFeed].map((sku) => String(skus.get(sku)?.last_seen ?? "")).sort(compareKeys).at(-1);
   const seenLast = [...activeFeed].filter((sku) => skus.get(sku)?.last_seen === previousRunDate);

@@ -84,13 +84,13 @@ describe("README automatic blocks", () => {
     const api = service(projectPath);
     const readmePath = path.join(projectPath, PATHS.readme);
     const before = await readFile(readmePath, "utf8");
-    await writeFile(readmePath, before.replace(/## 当前重点\r?\n[^\r\n]*\r?\n/, ""), "utf8");
+    await writeFile(readmePath, before.replace(/## (?:本月重点与注意事项|当前重点)\r?\n[^\r\n]*\r?\n/, ""), "utf8");
     const blocks = { overview: "Synthetic overview", focus: "Synthetic focus", rules: "Synthetic rules" };
     expect((await api.readme.get("synthetic")).missing_user_blocks).toEqual(["focus"]);
 
     await api.readme.saveUserBlocks("synthetic", blocks);
     const saved = await readFile(readmePath, "utf8");
-    expect(saved).toContain("## 当前重点\nSynthetic focus\n");
+    expect(saved).toContain("## 本月重点与注意事项\nSynthetic focus\n");
     expect(parseReadmeAutoBlocks(saved)).toHaveLength(5);
     expect((await api.readme.get("synthetic")).user_blocks).toEqual(blocks);
     expect((await api.readme.get("synthetic")).missing_user_blocks).toBeUndefined();
@@ -179,8 +179,12 @@ describe("README automatic blocks", () => {
     expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/edm-builder/SKILL.md`);
     expect(blocks["task-routing"]).toContain("按 campaign_id 区分 draft/scheduled/sent");
     expect(blocks["task-routing"]).toContain("（含 README 用户维护区块编辑边界）");
-    expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/seo-audit/SKILL.md`);
-    expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/sku-media-enrich/SKILL.md`);
+    expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/siteindex-seo-audit/SKILL.md`);
+    expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/siteindex-sku-media-enrich/SKILL.md`);
+    expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/siteindex-stock-report/SKILL.md`);
+    expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/siteindex-blog-writer/SKILL.md`);
+    expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/siteindex-link-prospect/SKILL.md`);
+    expect(blocks["task-routing"]).toContain(`${PATHS.skillsDir}/siteindex-page-design/SKILL.md`);
     expect(blocks["task-routing"]).not.toContain("project-readme/SKILL.md");
     expect(blocks["task-routing"]).not.toContain("siteindex-edm-manual-image/SKILL.md");
     expect(blocks["data-guide"]).toContain(`| \`${PATHS.keywords}\` |`);

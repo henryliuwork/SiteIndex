@@ -221,7 +221,8 @@ function parseTabularItems(source: string): FeedItem[] {
 /** 解析 Google Merchant Center RSS、Atom 或带空格表头的 CSV/TSV。 */
 export function parseFeed(data: string | Uint8Array): FeedItem[] {
   const source = (typeof data === "string" ? data : new TextDecoder().decode(data)).replace(/^\uFEFF/, "");
-  if (source.trimStart().startsWith("<")) return parseXmlItems(source);
+  const trimmed = source.trimStart();
+  if (trimmed.startsWith("<")) return parseXmlItems(trimmed);
   return parseTabularItems(source);
 }
 
@@ -554,9 +555,22 @@ function maybeGunzip(data: Uint8Array): Uint8Array {
   }
 }
 
+const DEFAULT_FEED_USER_AGENT = "SiteOpsBot/1.0";
+const COMPAT_FEED_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 SiteIndex/1.1";
+const FEED_ACCEPT_HEADER = "application/rss+xml, application/atom+xml, application/xml, text/xml, text/tab-separated-values, text/csv;q=0.9, */*;q=0.8";
+
+function textPrefix(data: Uint8Array): string {
+  return new TextDecoder().decode(data.subarray(0, 4096)).replace(/^\uFEFF/, "").trimStart();
+}
+
 function looksLikeHtml(data: Uint8Array): boolean {
-  const prefix = new TextDecoder().decode(data.subarray(0, 4096)).replace(/^\uFEFF/, "").trimStart();
+  const prefix = textPrefix(data).replace(/^(?:<\?xml\b[^>]*\?>\s*)*/i, "");
   return /^(?:<!doctype\s+html\b|<html\b)/i.test(prefix);
+}
+
+function looksLikeXmlFeed(data: Uint8Array): boolean {
+  if (looksLikeHtml(data)) return false;
+  return /^(?:<\?xml\b|<rss\b|<feed\b|<rdf(?::|\b)|<products\b|<catalog\b)/i.test(textPrefix(data));
 }
 
 async function loadSource(source: string, userAgent: string): Promise<Uint8Array> {
@@ -564,16 +578,25 @@ async function loadSource(source: string, userAgent: string): Promise<Uint8Array
   let contentType = "";
   let response: Response | null = null;
   if (/^https?:\/\//i.test(source)) {
-    response = await fetch(source, { headers: { "user-agent": userAgent } });
+    response = await fetch(source, { headers: { "user-agent": userAgent, accept: FEED_ACCEPT_HEADER } });
+    if ((response.status === 403 || response.status === 406) && userAgent === DEFAULT_FEED_USER_AGENT) {
+      await response.body?.cancel().catch(() => undefined);
+      response = await fetch(source, { headers: { "user-agent": COMPAT_FEED_USER_AGENT, accept: FEED_ACCEPT_HEADER } });
+    }
+    if (response && !response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new FeedError("FEED_FETCH_FAILED", `Feed 返回 HTTP ${response.status}: ${source}`);
+    }
     contentType = response.headers.get("content-type") ?? "";
     data = new Uint8Array(await response.arrayBuffer());
-    if (/^text\/html(?:\s*;|$)/i.test(contentType.trim())) throw new FeedError("FEED_FETCH_FAILED", HTML_FEED_MESSAGE);
   } else {
     data = await readFile(path.resolve(source));
   }
   data = maybeGunzip(data);
-  if (looksLikeHtml(data)) throw new FeedError("FEED_FETCH_FAILED", HTML_FEED_MESSAGE);
-  if (response && !response.ok) throw new FeedError("FEED_FETCH_FAILED", `Feed 返回 HTTP ${response.status}: ${source}`);
+  const isHtmlContentType = /^text\/html(?:\s*;|$)/i.test(contentType.trim());
+  if (looksLikeHtml(data) || (isHtmlContentType && !looksLikeXmlFeed(data))) {
+    throw new FeedError("FEED_FETCH_FAILED", HTML_FEED_MESSAGE);
+  }
   return data;
 }
 

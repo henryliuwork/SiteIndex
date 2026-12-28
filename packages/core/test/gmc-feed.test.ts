@@ -91,7 +91,7 @@ describe("GMC feed parser", () => {
   });
 
   it.each([
-    ["HTML content type", "text/html; charset=utf-8", "<rss><channel/></rss>"],
+    ["HTML content type", "text/html; charset=utf-8", "<div>login required</div>"],
     ["HTML document body", "application/octet-stream", "  <!doctype html><html><body>login</body></html>"],
     ["HTML root element", "application/octet-stream", "\uFEFF  <html><body>login</body></html>"],
   ])("rejects a website response returned as %s", async (_label, contentType, body) => {

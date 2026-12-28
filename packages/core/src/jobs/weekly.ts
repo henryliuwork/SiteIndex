@@ -13,6 +13,7 @@ import { readJsonl, writeJsonl } from "../io/jsonl";
 import { resolveProjectLayoutOrLegacy } from "../io/project-layout";
 import { categorySlug, categorySlugForUrl } from "./category-url-rule";
 import { sanitizeProductImageUrl } from "../products/image-url";
+import { productPageUrlKey } from "../products/url-identity";
 import type { StockStatus } from "@siteindex/shared";
 
 type HtmlNode = { type: string; name?: string; data?: string; attribs?: Record<string, string>; children?: HtmlNode[] };
@@ -450,6 +451,16 @@ function makeIssues(rows: Parsed[], oldIssues: SeoIssue[], config: SiteConfig, d
   const titleMap = new Map<string, SeoPage[]>(), descMap = new Map<string, SeoPage[]>();
   const titleRange = config.seo?.title_range ?? DEFAULT_TITLE_RANGE;
   const descriptionRange = config.seo?.description_range ?? DEFAULT_DESCRIPTION_RANGE;
+  const maxUrlLength = typeof config.seo?.max_url_length === "number"
+    && Number.isFinite(config.seo.max_url_length)
+    && config.seo.max_url_length >= 40
+    ? Math.floor(config.seo.max_url_length)
+    : 2048;
+  const blogThinWords = typeof config.seo?.thin_content_words === "number"
+    && Number.isFinite(config.seo.thin_content_words)
+    && config.seo.thin_content_words >= 50
+    ? Math.floor(config.seo.thin_content_words)
+    : 300;
   for (const row of rows) {
     const { page } = row;
     if (page.title) titleMap.set(page.title.toLowerCase(), [...(titleMap.get(page.title.toLowerCase()) ?? []), page]);
@@ -458,7 +469,7 @@ function makeIssues(rows: Parsed[], oldIssues: SeoIssue[], config: SiteConfig, d
     if (page.status_code >= 500) add(page.url, "http_5xx", "high", "HTTP " + page.status_code);
     if ((page.redirect_chain?.length ?? 0) >= 2) add(page.url, "redirect_chain", "mid", "Redirect chain has at least two hops");
     if (/noindex/i.test((page.robots_meta ?? "") + " " + (page.x_robots_tag ?? ""))) add(page.url, "noindex", "low", "Page is marked noindex");
-    if (page.url.length > 2048) add(page.url, "url_too_long", "low", "URL length " + page.url.length + " exceeds 2048 characters");
+    if (page.url.length > maxUrlLength) add(page.url, "url_too_long", "low", "URL length " + page.url.length + " exceeds " + maxUrlLength + " characters");
     if (row.hreflangProblems.length) add(page.url, "hreflang_invalid", "mid", row.hreflangProblems.join("; "));
     if (page.canonical_status === "other") add(page.url, "canonical_other", "mid", "Canonical points to " + page.canonical);
     if (page.canonical_status === "missing") add(page.url, "canonical_missing", "low", "Canonical link is missing");
@@ -483,8 +494,8 @@ function makeIssues(rows: Parsed[], oldIssues: SeoIssue[], config: SiteConfig, d
     if (page.page_type === "blog" && !types.some((type) => ["article", "blogposting", "newsarticle"].includes(type))) add(page.url, "schema_missing", "mid", "Article schema is missing");
     if (page.schema_errors?.length) add(page.url, "schema_error", "mid", page.schema_errors.join("; "));
     if ((page.images_missing_alt ?? 0) > 0) add(page.url, "img_alt_missing", "low", "Images missing alt: " + page.images_missing_alt);
-    if ((page.page_type === "blog" && (page.word_count ?? 0) < 300) || (page.page_type === "collection" && (page.word_count ?? 0) < 50)) {
-      add(page.url, "thin_content", "low", page.page_type === "blog" ? "Blog post has fewer than 300 words" : "Category introduction has fewer than 50 words");
+    if ((page.page_type === "blog" && (page.word_count ?? 0) < blogThinWords) || (page.page_type === "collection" && (page.word_count ?? 0) < 50)) {
+      add(page.url, "thin_content", "low", page.page_type === "blog" ? "Blog post has fewer than " + blogThinWords + " words" : "Category introduction has fewer than 50 words");
     }
   }
   for (const page of rows.map((row) => row.page)) {
@@ -958,9 +969,18 @@ function reconcilePageCatalog(
   const nextBySku = new Map(skuRows.map((row) => [String(row.sku ?? ""), { ...row }]));
   const stockBySku = new Map(latestRows.map((row) => [String(row.sku ?? ""), { ...row }]));
   const activeRows = [...nextBySku.values()].filter((row) => row.status === "active");
-  const feedSkus = new Set(activeRows.filter((row) => row.source !== "page").map((row) => String(row.sku ?? "")));
-  const feedUrls = new Set(activeRows.filter((row) => row.source !== "page")
+  const activeFeedRows = activeRows.filter((row) => row.source !== "page");
+  const feedSkus = new Set(activeFeedRows.map((row) => String(row.sku ?? "").trim()).filter(Boolean));
+  const feedUrls = new Set(activeFeedRows
     .map((row) => catalogUrlKey(String(row.url ?? ""))).filter((url): url is string => !!url));
+  const feedPageUrlKeys = new Set(activeFeedRows
+    .map((row) => productPageUrlKey(row.url)).filter((url): url is string => !!url));
+  const feedHandles = new Set(activeFeedRows
+    .map((row) => String(row.handle ?? "").trim().toLowerCase()).filter(Boolean));
+  const feedGroupIds = new Set(activeFeedRows.flatMap((row) => [
+    String(row.product_id ?? "").trim(),
+    String(row.parent_sku ?? "").trim(),
+  ]).filter(Boolean));
   const detailsByHandle = new Map(details.map((detail) => [detail.handle, detail]));
   const observations = rows.flatMap((row) => {
     const observation = pageCatalogObservation(row, date, currency, detailsByHandle.get(urlSlug(row.page.url))?.gallery ?? []);
@@ -974,8 +994,17 @@ function reconcilePageCatalog(
   const pageSkuFields = ["product_id", "handle", "title", "url", "category", "categories", "category_source", "price", "compare_at_price", "currency", "image_url"] as const;
   for (const observation of observations) {
     const urlKey = catalogUrlKey(observation.url);
+    const pageUrlKey = productPageUrlKey(observation.url);
+    const observationHandle = (observation.record?.handle ?? urlSlug(observation.url)).trim().toLowerCase();
+    const observationProductId = observation.record?.product_id?.trim() ?? "";
     const sku = observation.sku;
-    if ((sku && feedSkus.has(sku)) || (urlKey && feedUrls.has(urlKey))) continue;
+    if ((sku && (feedSkus.has(sku) || feedGroupIds.has(sku)))
+      || (observationProductId && feedGroupIds.has(observationProductId))
+      || (urlKey && feedUrls.has(urlKey))
+      || (pageUrlKey && feedPageUrlKeys.has(pageUrlKey))
+      || (observationHandle && feedHandles.has(observationHandle))) {
+      continue;
+    }
 
     const existingBySku = sku ? nextBySku.get(sku) : undefined;
     const existingByUrl = urlKey ? activeRows.find((item) => catalogUrlKey(String(item.url ?? "")) === urlKey) : undefined;
