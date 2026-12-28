@@ -8,7 +8,7 @@ import { CSV_HEADERS, pathsFor } from "../src/paths";
 describe("shared IPC method contract", () => {
   it("tracks API methods awaiting IPC handlers", () => {
     expect(PENDING_HANDLERS).toEqual([
-      "inventory.skuTimeline", "seo.indexHistory",
+      "inventory.skuTimeline", "sku.previewFamilies", "sku.suggestRule", "seo.indexHistory",
       "agentActivity.list", "agentActivity.append",
       "gsc.status", "gsc.connect", "gsc.disconnect", "gsc.listProperties", "gsc.selectProperty", "gsc.sync",
       "mcpServers.list", "mcpServers.getJson", "mcpServers.upsertJson", "mcpServers.remove", "mcpServers.test",
@@ -29,7 +29,9 @@ describe("shared IPC method contract", () => {
     const legacyApi: Pick<SiteIndexApi, "sku"> = {};
 
     expect(legacyApi.sku).toBeUndefined();
-    expect(API_INVOKE_METHODS.filter((method) => method === "sku.previewGrouping")).toHaveLength(1);
+    expect(API_INVOKE_METHODS.filter((method) => method.startsWith("sku."))).toEqual([
+      "sku.previewGrouping", "sku.previewFamilies", "sku.suggestRule",
+    ]);
     expect(PENDING_HANDLERS).not.toContain("sku.previewGrouping");
     for (const method of PENDING_HANDLERS) {
       expect((API_INVOKE_METHODS as readonly string[]).includes(method)).toBe(true);

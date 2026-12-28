@@ -53,16 +53,21 @@ sku_grouping?: {
   enabled: boolean;            // 旧字段，保留
   rule: SkuGroupingRule;       // 旧字段，保留
   mode?: "auto" | "rule" | "off";   // 新增
+  use_fallback_rule?: boolean; // 自动识别时是否启用补充规则
 };
 ```
 
-模式解析（`resolveGroupingMode`）：
-1. 有 `mode` → 按其执行。
-2. 无 `mode`，且 `enabled === true` → `rule`（**与现在逐字节一致**）。
-3. 无 `mode`，且 `enabled === false` → `off`（尊重用户的显式关闭）。
-4. 完全没有 `sku_grouping` 配置 → `auto`。（**待用户确认，见 §8**）
+**新建项目**默认写入 `mode: "auto", enabled: true`，同时保留必填的 `rule` 字段。
 
-`auto` 模式 = E1 → E2 → E3；若用户同时保存了规则，则追加 E4 作为补充。`rule` 模式 = 只用 E4（旧行为）。`off` = 不分组。
+**磁盘既有项目**由 `resolveGroupingMode` 按以下规则解析，读取时不补写配置。
+
+1. 已有 `mode` 时按该模式执行。
+2. 无 `mode` 且 `enabled === true` 时解析为 `"rule"`，输出与 v1.1.0 逐字节一致。
+3. 无 `mode` 且 `enabled === false`，或旧文件完全没有 `sku_grouping` 时，沿用旧行为。仅在原有条件下保留显式 `parent_sku` 关系，不自动启用 E2–E4。设置页检测到结构化变体时，提示可一键切换到 `"auto"`，由用户确认后保存。
+
+既有项目不得因升级隐式改变持久化快照。`fixtures/expected/` 保持逐字节不变，历史黄金测试必须原样通过。
+
+`auto` 按 E1 → E2 → E3 识别，仅在 `use_fallback_rule === true` 时追加 E4。`rule` 只用 E4。显式 `off` 不分组。
 
 ### 4.2 界面（「内容处理」父子 SKU 卡片，替换现有预设体系）
 
@@ -90,8 +95,8 @@ sku_grouping?: {
 按 `docs/WORKSTREAMS.md` 的目录归属拆分。**契约 PR 必须最先合并**。
 
 **PR-0 `[contract]`（`packages/shared/`，先合并）**
-- `SiteConfig.sku_grouping.mode`。
-- `SkuGroupingPreview` 新增可选：`by_reason`（各依据的子 SKU 数）、`unmatched_samples`（含原因）、`conflicts`。
+- `SiteConfig.sku_grouping` 新增可选字段 `mode` 和 `use_fallback_rule`。
+- `SkuGroupingPreview` 新增可选字段 `mode`、`by_reason`（各依据的子 SKU 数）、`samples[].reason`、`unmatched_samples`（含原因）、`conflicts`。
 - 新增可选 API：`sku.previewFamilies(id, config)`（按给定的 mode+规则预览，不落盘）、`sku.suggestRule(id, examples)`（规则助手）。同步 `ipc-methods.ts`（含 `PENDING_HANDLERS`）。
 - **必须同时更新** `packages/shared/test/ipc-methods.test.ts` 中的待接入清单断言——上一版就因漏改这一处，契约 PR 的 CI 先红过一次。
 
@@ -112,7 +117,7 @@ sku_grouping?: {
 
 | 风险 | 控制 |
 |---|---|
-| 默认 `auto` 会改变未配置项目的产品/库存/EDM 展示与候选 | EDM、产品、库存各加回归用例；`v0104-edm-trustworthiness` 等既有测试必须全绿；发布说明单独写明 |
+| 误将新建项目的 `auto` 默认值应用于未配置的旧项目 | 按 §4.1 区分新建与读取。EDM、产品、库存各加回归用例，`v0104-edm-trustworthiness` 等既有测试必须全绿，发布说明单独写明 |
 | 旧项目行为被改 | `enabled: true` + 规则 → 仍为 `rule`，输出与现在**逐字节一致**；以 `fixtures/expected/` 与现有分组测试为准，不得改黄金文件 |
 | E3「同页多 SKU」误判（例如不同商品共用落地页） | E3 只在没有 E1/E2 时启用；预览里单独统计并可点开样例；允许用户切到 `rule` 或 `off` |
 | 性能 | 1 万 SKU 的解析 < 1 秒，加基准测试；解析结果在一次查询内只算一遍 |
@@ -127,9 +132,9 @@ sku_grouping?: {
 5. 同一份 SKU 数据，产品页、库存页、EDM 家族、媒体、待办得到相同的父子划分（一个跨模块一致性测试）。
 6. `pnpm check:docs`、`node packages/desktop/scripts/security-scan.mjs` 通过；仓库内无真实数据。
 
-## 8. 需要用户确认的两点（Codex 开工前由 Lead 转达结论）
+## 8. 默认模式与待确认事项
 
-1. **未配置父子 SKU 的项目，默认是否直接按「自动识别」？** 方案默认：是。理由：自动模式只使用 Feed / 采集里已有的结构信息，误判面小，且正是当前「配置麻烦」的症结。代价是这些项目的产品、EDM 展示会变化。若选择「否」，则默认仍为关闭，仅在设置里提示可一键开启。
+1. **默认模式已确定。** 仅新建项目默认自动识别，既有项目按 §4.1 保持原行为。
 2. **是否需要「手动指定某个父子关系」？** 方案默认：本轮不做，放 backlog；若你有大量命名毫无规律、结构信息又缺失的项目，建议在本方案落地后追加。
 
 ## 9. 给执行者的注意事项（上一版的教训）
@@ -140,5 +145,3 @@ sku_grouping?: {
 - CI 上偶发 `Test timed out in 5000ms`，且每次超时的用例不同时，先重跑失败 job，不要为此改产品代码。
 - Windows PowerShell 5.1：不要用 `&&`；`gh` 的 `--jq` 含反斜杠时改用 `ConvertFrom-Json`；多行正文用 here-string 管道给 `--body-file -`。
 - 不放宽任何检查阈值，不新增样式例外；未经确认不改共享组件之外的页面。
-</parameter>
-</invoke>

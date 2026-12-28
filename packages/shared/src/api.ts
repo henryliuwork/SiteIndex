@@ -36,9 +36,13 @@ import type {
   SeoPage,
   Severity,
   SiteConfig,
+  SkuFamilyReason,
+  SkuGroupingConfig,
+  SkuGroupingMode,
   SkuGroupingRule,
   SkuRecord,
   SkuStockView,
+  SkuUnmatchedReason,
   StockStatus,
   ValidationReport,
 } from "./models";
@@ -277,14 +281,37 @@ export interface SkuGroupingCollision {
   children: string[];
 }
 
-/** 父子 SKU 规则预览；counts 仅描述按规则识别出的父/子 SKU，不代表父 SKU 库存。 */
+/** 父子 SKU 分组预览，计数仅描述识别出的父子关系，不代表父 SKU 库存。 */
 export interface SkuGroupingPreview {
   parents: number;
   children: number;
-  samples: { parent: string; children: string[] }[];
+  mode?: SkuGroupingMode;
+  /** 各识别依据命中的子 SKU 数。 */
+  by_reason?: Partial<Record<SkuFamilyReason, number>>;
+  samples: { parent: string; children: string[]; reason?: SkuFamilyReason }[];
   unmatched: number;
+  unmatched_samples?: { sku: string; title?: string; reason: SkuUnmatchedReason }[];
+  conflicts?: {
+    sku: string;
+    chosen_parent: string;
+    chosen_reason: SkuFamilyReason;
+    rule_parent: string;
+  }[];
   /** 仅报告被现有真实 SKU 阻止的候选分组，不改变归组行为。 */
   collisions?: SkuGroupingCollision[];
+}
+
+export interface SkuRuleExample {
+  parent: string;
+  child: string;
+}
+
+export interface SkuRuleSuggestionResult {
+  ok: boolean;
+  rule?: SkuGroupingRule;
+  summary?: string;
+  reason?: string;
+  preview?: SkuGroupingPreview;
 }
 
 export interface Kpi {
@@ -1140,9 +1167,12 @@ export interface SiteIndexApi {
     /** Returns daily or period-aggregated stock timeline for a SKU across 30/60/90/180/365 days or all history. */
     skuTimeline?(id: ProjectId, sku: string, range: InventoryTimelineRange): Promise<InventorySkuTimeline>;
   };
-  /** v0.2.0 新增能力尚未由 UI / Desktop 实现，保持命名空间可选以兼容旧 bridge 与 mock。 */
+  /** 保持命名空间可选以兼容旧 bridge 与 mock。 */
   sku?: {
     previewGrouping(id: ProjectId, rule: SkuGroupingRule): Promise<SkuGroupingPreview>;
+    /** 按给定配置预览父子关系，不写入项目。 */
+    previewFamilies?(id: ProjectId, config: SkuGroupingConfig): Promise<SkuGroupingPreview>;
+    suggestRule?(id: ProjectId, examples: SkuRuleExample[]): Promise<SkuRuleSuggestionResult>;
   };
   products: {
     list(id: ProjectId, q: ListQuery<ProductFilters>): Promise<PageResult<ProductView>>;

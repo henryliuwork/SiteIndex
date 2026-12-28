@@ -61,6 +61,8 @@ export const API_INVOKE_METHODS = [
   "products.deleteTag",
   "products.exportCsv",
   "sku.previewGrouping",
+  "sku.previewFamilies",
+  "sku.suggestRule",
   "seo.summary",
   "seo.listIssues",
   "seo.pageBrief",
@@ -152,6 +154,8 @@ export const API_EVENT_METHODS = [
 
 export const PENDING_HANDLERS: readonly string[] = [
   "inventory.skuTimeline",
+  "sku.previewFamilies",
+  "sku.suggestRule",
   "seo.indexHistory",
   "agentActivity.list",
   "agentActivity.append",
