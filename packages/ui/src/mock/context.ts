@@ -200,6 +200,11 @@ for (let index = 0; index < fixtures.generatedSkuCount; index += 1) {
   recordsByProject[projectId].push(record);
   const stockHistory = realFixture && localIndex === 7 ? "i".repeat(12) + "o".repeat(18) : makeHistory(index, status);
   const stockView = rowFromSku(record, stockHistory, seedStock?.since ?? dateBefore((index % 75) + 1));
+  // 匿名化会抹去 SKU 后缀，沿用合成商品的成员关系，让库存与产品视图使用同一父键。
+  if (realFixture) {
+    const family = fixtures.products.find(product => product.skus.length > 1 && product.skus.includes(sku));
+    if (family) stockView.parent_sku = family.product_id;
+  }
   if (realFixture && localIndex === 7) { stockView.since = dateBefore(18); stockView.days_in_status = 18; }
   rowsByProject[projectId].push(stockView);
   if (localIndex % 19 === 0 || localIndex % 31 === 0) todaySkus[projectId].add(sku);

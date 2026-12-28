@@ -29,6 +29,10 @@ const priceOptions = [
   { value: "none", label: "全部价格" }, { value: "30", label: "近 30 天" }, { value: "60", label: "近 60 天" },
   { value: "90", label: "近 90 天" }, { value: "all", label: "有历史变动" },
 ] as const;
+const familyRoleOptions = [
+  { value: "all", label: "全部分组" }, { value: "parent", label: "聚合父商品" },
+  { value: "child", label: "已归组子 SKU" }, { value: "single", label: "未归组单品" },
+] as const;
 const sourceOptions = [
   { value: "all", label: "全部来源" }, { value: "feed", label: "Feed" }, { value: "page", label: "页面发现" },
 ] as const;
@@ -65,6 +69,10 @@ function productColumns(onOpen: (row: ProductManagementRow) => void, onOpenUrl: 
       return <span className="si-product-main-cell">
         <ProductThumbnail src={product.manual_image_url ?? product.feed_image_url ?? product.image_url} />
         <span className="si-product-main-copy"><strong title={product.title}>{product.title}</strong></span>
+        {row.original.kind === "parent" && (product.variant_count ?? 0) > 0 && <Chip tone="info">{product.variant_count} 变体</Chip>}
+        {row.original.kind === "child" && product.parent_sku && <Chip className="si-product-family">
+          <span title={product.parent_sku}>父 {product.parent_sku}</span>
+        </Chip>}
       </span>;
     }, enableSorting: true },
     { id: "stock_status", accessorFn: (row) => resolveRowStockStatus(row), header: "库存状态", meta: { width: 108, grow: 0, minWidth: 100, align: "start", text: "single" }, cell: ({ row }) => {
@@ -157,8 +165,9 @@ function ProductVariantInventory({ variants }: { variants: DrawerVariant[] }) {
   return <DataTable tableId="products.variant-stock" rows={sortedVariants} total={variants.length} columns={columns} query={query} onQueryChange={setQuery} getRowId={(row) => row.sku} height={380} rowHeight={52} showColumnSettings={false} showPagination={false} emptyTitle="暂无变体库存数据" emptyDescription="Core 尚未返回该产品的变体库存。" />;
 }
 
-function ProductOverview({ detail, row, tags, isSaving, onAddTag, onCreateAndAddTag, onRemoveTag, onOpenUrl }: {
+function ProductOverview({ detail, row, drawerVariants, tags, isSaving, onAddTag, onCreateAndAddTag, onRemoveTag, onOpenUrl }: {
   detail: ProductFull;
+  drawerVariants: DrawerVariant[];
   row: ProductManagementRow;
   tags: string[];
   isSaving: boolean;
@@ -170,22 +179,23 @@ function ProductOverview({ detail, row, tags, isSaving, onAddTag, onCreateAndAdd
   const [existingTag, setExistingTag] = useState("");
   const [newTag, setNewTag] = useState("");
   const product = detail.product;
+  const title = row.kind === "parent" ? row.product.title || product.title : product.title;
   const image = product.manual_image_url ?? product.feed_image_url ?? product.image_url ?? detail.details?.gallery[0] ?? null;
   const schemas = detail.seo?.schema_types ?? [];
   const resolvedStatus = resolveRowStockStatus(row);
   return <div className="si-product-detail">
     <div className="si-product-overview-hero">
-      <ProductPreview src={image} alt={product.title} />
+      <ProductPreview src={image} alt={title} />
       <div className="si-product-overview-head">
         <div className="si-product-detail-title">
           <span className="si-product-overview-category">{product.category || "未分类"}</span>
           <Button size="small" variant="quiet" icon={<ExternalLink size={12} />} onClick={() => onOpenUrl(product.url)}>打开商品页</Button>
         </div>
-        <strong className="si-product-hero-title">{product.title}</strong>
+        <strong className="si-product-hero-title">{title}</strong>
         <p className="si-product-detail-handle">
           <span>SKU {row.sku ?? product.handle}</span>
           <span>Handle {product.handle}</span>
-          <span>变体 {product.variant_count ?? "—"}</span>
+          <span>变体 {row.kind === "parent" ? (row.product.variant_count ?? drawerVariants.length) : (product.variant_count ?? "—")}</span>
         </p>
       </div>
     </div>
@@ -612,8 +622,8 @@ export function ProductsPage() {
   const erpColumns = useMemo(erpResultColumns, []);
   const parentOnly = Boolean(query.filters?.parent_only);
   const productListQuery = useQuery({
-    queryKey: ["products-merged", id, parentOnly, query.filters?.tag, query.filters?.source],
-    queryFn: () => api.products.list(id, { page: 1, pageSize: 0, filters: { parent_only: parentOnly || undefined, tag: query.filters?.tag, source: query.filters?.source } }),
+    queryKey: ["products-merged", id, parentOnly, query.filters?.tag, query.filters?.source, query.filters?.family_role],
+    queryFn: () => api.products.list(id, { page: 1, pageSize: 0, filters: { parent_only: parentOnly || undefined, tag: query.filters?.tag, source: query.filters?.source, family_role: query.filters?.family_role } }),
     placeholderData: (previous) => previous,
   });
   const inventoryListQuery = useQuery({
@@ -710,11 +720,12 @@ export function ProductsPage() {
   const productRows = productListQuery.data?.rows ?? [];
   const needsInventoryMatch = Boolean((query.filters?.status && query.filters.status !== "out_of_stock") || query.filters?.watched_only || query.filters?.price_changed_within || summaryMetric);
   const mergedRows = useMemo(() => mergeProductAndStockRows(productRows, allStockRows, needsInventoryMatch)
+    .filter((row) => !query.filters?.family_role || row.kind === query.filters.family_role)
     .filter((row) => !query.filters?.category || row.product.categories.includes(query.filters.category) || row.product.category === query.filters.category || row.stock?.category === query.filters.category)
     .filter((row) => query.filters?.status !== "out_of_stock" || resolveRowStockStatus(row) === "out_of_stock")
     .filter((row) => matchesProductManagementSearch(row, query.search ?? "")),
-  [allStockRows, needsInventoryMatch, productRows, query.filters?.category, query.filters?.status, query.search]);
-  const filteredStockMismatch = Boolean(summaryMetric && !query.search && !query.filters?.category && !query.filters?.tag
+  [allStockRows, needsInventoryMatch, productRows, query.filters?.family_role, query.filters?.category, query.filters?.status, query.search]);
+  const filteredStockMismatch = Boolean(summaryMetric && !query.filters?.family_role && !query.search && !query.filters?.category && !query.filters?.tag
     && productListQuery.data && inventoryListQuery.data
     && !productListQuery.isFetching && !inventoryListQuery.isFetching
     && !matchesFilteredStockRows(mergedRows, allStockRows));
@@ -774,7 +785,7 @@ export function ProductsPage() {
 
   const onSearch = (search: string) => setQuery((current) => ({ ...current, page: 1, search: search || undefined }));
   const onFilter = <K extends keyof ProductManagementFilters>(key: K, value: ProductManagementFilters[K] | undefined) => setQuery((current) => ({ ...current, page: 1, filters: { ...current.filters, [key]: value } }));
-  const secondaryFilterCount = [query.filters?.price_changed_within, query.filters?.source, query.filters?.tag].filter((value) => value !== undefined).length;
+  const secondaryFilterCount = [query.filters?.price_changed_within, query.filters?.source, query.filters?.tag, query.filters?.family_role].filter((value) => value !== undefined).length;
   const onTableQueryChange = (next: ProductManagementQuery) => setQuery((current) => ({ ...next, search: current.search, filters: current.filters }));
   const onViewChange = (value: "parent" | "child") => {
     if (summaryMetric) {
@@ -783,8 +794,17 @@ export function ProductsPage() {
       setSearchParams(next);
     }
     writeParentSkuPreference(id, value === "parent");
-    onFilter("parent_only", value === "parent");
+    setQuery(current => ({ ...current, page: 1, filters: {
+      ...current.filters, parent_only: value === "parent",
+      family_role: current.filters?.family_role === "single" ? "single" : undefined,
+    } }));
   };
+  const familyRoleFilter = <Select ariaLabel="分组状态" value={query.filters?.family_role ?? "all"} options={familyRoleOptions}
+    onValueChange={value => {
+      const role = familyRoleOptions.find(option => option.value === value)?.value;
+      if ((role === "parent" && !parentOnly) || (role === "child" && parentOnly)) onViewChange(role);
+      onFilter("family_role", role === "all" ? undefined : role);
+    }} />;
   const onSummaryToggle = (metric: SummaryMetric) => {
     setQuery(initialQuery());
     const next = new URLSearchParams(searchParams);
@@ -905,6 +925,7 @@ export function ProductsPage() {
                 <Select ariaLabel="分类" value={query.filters?.category ?? "all"} onValueChange={(value) => onFilter("category", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部分类" }, ...categoryOptions.map((value) => ({ value, label: value }))]} />
                 <Select ariaLabel="价格变动" value={query.filters?.price_changed_within?.toString() ?? "none"} onValueChange={(value) => onFilter("price_changed_within", value === "none" ? undefined : value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={priceOptions} />
                 <Select ariaLabel="商品来源" value={query.filters?.source ?? "all"} onValueChange={(value) => onFilter("source", !value || value === "all" ? undefined : value as ProductFilters["source"])} options={sourceOptions} />
+                {familyRoleFilter}
                 <Select ariaLabel="标签" value={query.filters?.tag ?? "all"} onValueChange={(value) => onFilter("tag", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部标签" }, ...(tagsQuery.data ?? []).map((item) => ({ value: item.tag, label: item.tag }))]} />
                 <FilterCheckbox label="仅关注分类" checked={Boolean(query.filters?.watched_only)} onCheckedChange={(checked) => onFilter("watched_only", checked || undefined)} />
               </FilterBar>
@@ -917,6 +938,7 @@ export function ProductsPage() {
                   <FilterGroup>
                     <FilterField label="价格变动"><Select ariaLabel="价格变动" value={query.filters?.price_changed_within?.toString() ?? "none"} onValueChange={(value) => onFilter("price_changed_within", value === "none" ? undefined : value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={priceOptions} /></FilterField>
                     <FilterField label="商品来源"><Select ariaLabel="商品来源" value={query.filters?.source ?? "all"} onValueChange={(value) => onFilter("source", !value || value === "all" ? undefined : value as ProductFilters["source"])} options={sourceOptions} /></FilterField>
+                    <FilterField label="分组状态">{familyRoleFilter}</FilterField>
                     <FilterField label="标签"><Select ariaLabel="标签" value={query.filters?.tag ?? "all"} onValueChange={(value) => onFilter("tag", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部标签" }, ...(tagsQuery.data ?? []).map((item) => ({ value: item.tag, label: item.tag }))]} /></FilterField>
                   </FilterGroup>
                 </FilterPopover>
@@ -958,7 +980,7 @@ export function ProductsPage() {
         emptyTitle="没有找到该产品的详情"
       >
         {detail && selectedRow && <>
-          {drawerSegment === "overview" && <ProductOverview detail={detail} row={selectedRow} tags={(tagsQuery.data ?? []).map((item) => item.tag)} isSaving={isSavingTags}
+          {drawerSegment === "overview" && <ProductOverview detail={detail} row={selectedRow} drawerVariants={drawerVariants} tags={(tagsQuery.data ?? []).map((item) => item.tag)} isSaving={isSavingTags}
             onAddTag={(name) => void updateTags([...detail.product.tags, name])}
             onCreateAndAddTag={(name) => void createAndAddTag(name)}
             onRemoveTag={(name) => void updateTags(detail.product.tags.filter((tagName) => tagName !== name))}

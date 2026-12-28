@@ -1,4 +1,4 @@
-import type { SkuGroupingRule } from "@siteindex/shared";
+import type { SkuGroupingRule, SkuRuleExample } from "@siteindex/shared";
 
 export const trailingNumberPattern = "^(.+?)\\d{1,3}$";
 export const recommendedSkuGroupingPattern = "^(.+[A-Za-z])\\d{2}[A-Za-z]{0,3}$";
@@ -31,6 +31,31 @@ export function simpleSkuGroupingValueError(kind: SimpleSkuGroupingKind, value: 
   if (!value.trim()) return kind === "letter-suffix" ? "请输入父 SKU 末尾字母。" : "请输入分隔符。";
   if (value !== value.trim()) return "请移除首尾空格。";
   if (kind === "letter-suffix" && !/^[A-Za-z]+$/.test(value)) return "末尾标记只支持英文字母，例如 CP。";
+  return null;
+}
+
+export function expandExamples(rows: SkuRuleExample[]): SkuRuleExample[] {
+  return rows.flatMap(({ parent, child }) => parent.trim()
+    ? child.split(/[\s,，、]+/).filter(Boolean).map(sku => ({ parent: parent.trim(), child: sku }))
+    : []);
+}
+
+export function parseExamplePaste(text: string): SkuRuleExample[] {
+  return text.split(/\r?\n/).filter(line => line.trim()).map((line, index) => {
+    const match = /^([^\s,，、:：]+?)\s*(?:->|[:：,，、]|\s)\s*(.+)$/.exec(line.trim());
+    if (!match || !/[^\s,，、]/.test(match[2]!)) throw new Error("请核对第 " + (index + 1) + " 行的父、子 SKU。");
+    return { parent: match[1]!, child: match[2]! };
+  });
+}
+
+export function groupingExamplesError(examples: SkuRuleExample[]): string | null {
+  if (examples.length > 500) return "最多支持 500 组父子 SKU 示例。";
+  const parents = new Map<string, string>();
+  for (const { parent, child } of examples) {
+    if (parent === child) return "父 SKU 和子 SKU 不能相同。";
+    if (parents.has(child) && parents.get(child) !== parent) return "同一子 SKU 不能指定多个父 SKU。";
+    parents.set(child, parent);
+  }
   return null;
 }
 

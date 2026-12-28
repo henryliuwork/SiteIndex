@@ -64,16 +64,24 @@ describe("家族预览与示例推断", () => {
       expect(result.rule).toMatchObject({ type: "regex", parent_source: "auto" });
       expect(new RegExp(result.rule!.value).exec(child)?.[1]).toBe(parent);
       expect(result.preview?.mode).toBe("rule");
-      if (parent === "10025") expect(result.preview?.samples).toContainEqual({ parent, children: [child], reason: "rule" });
+      if (parent === "10025") expect(result.preview?.samples).toContainEqual(expect.objectContaining({ parent, children: [child], reason: "rule", title: "示例套装" }));
       if (parent === "Demo") expect(new RegExp(result.rule!.value).test("DemoXAb12")).toBe(false);
     },
   );
 
-  it("多组示例须同时成立，拒绝非前缀和歧义示例", async () => {
+  it("多分支同时还原父项，保留手动特例并拒绝歧义示例", async () => {
     const pair = { parent: "DEMO", child: "DEMO01B" };
     const inferred = await mock.suggestRule!("demo", [pair, { parent: "ABC", child: "ABC02A" }]);
     expect(inferred.rule?.value).toContain("\\d{2}[A-Za-z]{1}");
-    for (const other of [{ parent: "ABC", child: "XYZ" }, { parent: "DEMO0", child: pair.child }, { parent: "ABC", child: "ABC" }]) {
+    const manual = { parent: "ABC", child: "XYZ" };
+    const otherPair = { parent: "HB-100", child: "HB-100-RED" };
+    const mixed = await mock.suggestRule!("demo", [pair, otherPair, manual]);
+    expect(mixed).toMatchObject({ ok: true, manual_count: 1, rule_branch_count: 2 });
+    for (const example of [pair, otherPair]) {
+      expect(new RegExp(mixed.rule!.value).exec(example.child)?.slice(1).find(Boolean)).toBe(example.parent);
+    }
+    expect(await mock.suggestRule!("demo", [manual])).toMatchObject({ ok: true, manual_only: true });
+    for (const other of [{ parent: "DEMO0", child: pair.child }, { parent: "ABC", child: "ABC" }]) {
       expect(await mock.suggestRule!("demo", [pair, other])).toMatchObject({ ok: false, reason: expect.any(String) });
     }
   });

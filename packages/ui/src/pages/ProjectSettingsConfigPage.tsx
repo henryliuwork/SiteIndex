@@ -7,7 +7,7 @@ import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectDataQueries, invalidateProjectSummary, projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Chip, Notice, InfoTooltip, PageFrame, ProjectHeader, ProjectTabPanel, WorkspaceUpdateDialog, ErpConnectionPanel, useToast } from "../components";
 import { SkuGroupingEditor } from "./project-settings-config/sku-grouping-editor";
-import { groupingRuleError } from "./project-settings-config/sku-grouping-presets";
+import { groupingExamplesError, groupingRuleError } from "./project-settings-config/sku-grouping-presets";
 import { configGroupForSection, configSectionGroups, configSectionsForGroup, isConfigSectionId, scrollToConfigSection, type ConfigGroupId, type ConfigSectionId } from "./project-settings-config/section-navigation";
 import { invalidateInventoryForCategoryChange } from "./project-settings-config/inventory-cache";
 import { didBlogRecognitionConfigChange, markBlogRecognitionConfigUpdated } from "./content/blog-recognition";
@@ -271,8 +271,8 @@ export function ProjectSettingsConfigPage() {
   const discountTiersError = discountTiersDirty ? discountTiersValidation.error : null;
 
   const loadedConfig = useRef<SiteConfig | null>(null);
-  const skuRuleError = draft?.sku_grouping && draft.sku_grouping.rule !== loadedConfig.current?.sku_grouping?.rule
-    ? groupingRuleError(draft.sku_grouping.rule) : null;
+  const skuRuleError = groupingExamplesError(draft?.sku_grouping?.examples ?? []) ?? (draft?.sku_grouping && draft.sku_grouping.rule !== loadedConfig.current?.sku_grouping?.rule
+    ? groupingRuleError(draft.sku_grouping.rule) : null);
 
   const categoryPreviewQuery = useQuery({
     queryKey: ["category-preview", id],
@@ -457,6 +457,8 @@ export function ProjectSettingsConfigPage() {
         const expected = config.sku_grouping;
         if (!actual?.rule || actual.enabled !== expected.enabled || actual.mode !== expected.mode
           || actual.use_fallback_rule !== expected.use_fallback_rule
+          || (actual.use_title_prefix ?? false) !== (expected.use_title_prefix ?? false)
+          || JSON.stringify(actual.examples ?? []) !== JSON.stringify(expected.examples ?? [])
           || Object.entries(expected.rule).some(([key, value]) => Reflect.get(actual.rule, key) !== value)) {
           throw new Error("父子 SKU 配置回读不一致，请重新载入确认。");
         }
@@ -862,7 +864,7 @@ export function ProjectSettingsConfigPage() {
                     id="sku-grouping"
                     title="父子 SKU 聚合规则"
                     span2
-                    tooltip={<InfoTooltip label="父子 SKU 聚合规则说明" content="自动识别依次使用父 SKU 字段、Feed 变体组和同商品页信息。预览不改写原始 SKU，也不代表父 SKU 库存或在线率。" />}
+                    tooltip={<InfoTooltip label="父子 SKU 聚合规则说明" content="自动识别使用父 SKU 字段、Feed 变体组和同商品页信息，可结合标题前缀与变体特征共同识别。多组示例可手动指定归属，预览不会改写原始 SKU。" />}
                   >
                     <SkuGroupingEditor
                       key={id}

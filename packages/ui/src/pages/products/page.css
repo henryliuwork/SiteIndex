@@ -24,11 +24,19 @@ flex: none; min-width: 0;
 width: 100%; gap: var(--space-2); padding: 0;
 }
 
-@media (max-width: 1360px) {
 .si-products-table-frame > .si-data-table > .si-table-toolbar > .si-table-toolbar-content { flex: 1 1 0; min-width: 0; }
+.si-products-toolbar .si-table-toolbar-left { flex: 1 1 0; }
+.si-products-toolbar .si-search-input { flex: 1 1 0; min-width: 0; max-width: var(--table-search-width); }
+.si-products-filter-conditions .si-select-trigger { min-width: 0; width: 9em; }
+.si-products-filter-conditions .si-select-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.si-products-filter-conditions .si-select-trigger > svg { flex: none; }
+.si-products-filter-wide .si-select-trigger[aria-label="分组状态"] { width: 11em; }
+
+@media (max-width: 1620px) {
 .si-products-filter-wide { display: none; }
-.si-products-filter-narrow { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; gap: var(--gap-inline); }
+.si-products-filter-narrow { display: flex; min-width: 0; flex: none; align-items: center; gap: var(--gap-inline); }
 .si-products-filter-narrow > .si-products-filter-conditions { flex: none; }
+.si-products-filter-narrow .si-select-trigger { width: 8em; }
 }
 
 .si-products-grouping-preview {
@@ -84,12 +92,15 @@ height: 52px;
 }
 
 .si-product-main-cell {
-display: flex; min-width: 220px; align-items: center; gap: var(--space-2);
+display: flex; min-width: 0; align-items: center; gap: var(--gap-inline);
 }
 
 .si-product-main-cell > img, .si-product-thumb-placeholder {
 display: grid; width: 36px; height: 36px; flex: none; place-items: center; overflow: hidden; border-radius: 5px; background: var(--color-neutral-soft); color: var(--color-faint); object-fit: cover;
 }
+
+.si-product-family { max-width: 50%; }
+.si-product-family > span { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 
 .si-product-main-copy {
 min-width: 0; flex: 1;

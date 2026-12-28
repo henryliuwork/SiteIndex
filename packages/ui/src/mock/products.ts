@@ -32,16 +32,51 @@ function mockProductRows(id: string): ProductView[] {
   return [...base.map((product, index): ProductView => ({ ...product, source: product.source ?? (index === 1 ? "page" : "feed") })), ...generated];
 }
 
+function familyRows(id: string, parentOnly: boolean): ProductView[] {
+  const rows = mockProductRows(id);
+  const key = projectKey(id);
+  const config = projectConfigs[key].sku_grouping;
+  if (!isSkuGroupingActive(config)) return rows.map(row => ({ ...row, row_kind: "single", parent_sku: null }));
+  const stocks = new Map(rowsByProject[key].map(stock => [stock.sku, stock]));
+  const manual = new Map(config?.examples?.map(({ child, parent }) => [child, parent]));
+  const groups = new Map<string, ProductView[]>();
+  const result: ProductView[] = [];
+  for (const row of rows) {
+    if (!row.skus.length) result.push({ ...row, row_kind: "single" });
+    for (const sku of row.skus) {
+      const stock = stocks.get(sku);
+      const parent = manual.get(sku) ?? stock?.parent_sku;
+      const child: ProductView = { ...row, skus: [sku], parent_sku: parent ?? null, row_kind: parent ? "child" : "single" };
+      if (!parent || !parentOnly) result.push(child);
+      else {
+        const children = groups.get(parent) ?? [];
+        children.push(child);
+        groups.set(parent, children);
+      }
+    }
+  }
+  for (const [parent, children] of groups) {
+    const skus = children.flatMap(child => child.skus);
+    const prices = skus.map(sku => stocks.get(sku)?.price).filter((price): price is number => !!price && price > 0);
+    const inStock = skus.filter(sku => stocks.get(sku)?.stock_status === "in_stock").length;
+    result.push({ ...children[0]!, row_kind: "parent", parent_sku: null, product_id: parent, skus,
+      variant_count: skus.length, in_stock_variants: inStock, stock_status: inStock ? "in_stock" : "out_of_stock",
+      price_min: prices.length ? Math.min(...prices) : null, price_max: prices.length ? Math.max(...prices) : null });
+  }
+  return result;
+}
+
 export function createProductsMock(): SiteIndexApi["products"] {
   return {
     list: (id, query: ListQuery<ProductFilters>) => reply(() => selectRows(
-      mockProductRows(id), query,
+      familyRows(id, Boolean(query.filters?.parent_only)), query,
       (row) => [row.handle, row.title, row.product_id, row.skus, row.category, row.categories, row.tags].join(" "),
       (row, filters) => {
         const stock = filters.stock as ProductFilters["stock"];
         const tag = filters.tag?.trim().toLowerCase();
         const category = filters.category as string | undefined;
         return (!stock || (stock === "in" ? row.stock_status === "in_stock" : stock === "out" ? row.stock_status === "out_of_stock" : row.stock_status === "preorder" || row.stock_status === "unknown"))
+          && (!filters.family_role || row.row_kind === filters.family_role)
           && (!filters.source || (row.source ?? "feed") === filters.source)
           && (!tag || row.tags.some((value) => value.trim().toLowerCase() === tag))
           && (!category || row.category === category || row.categories.includes(category));
@@ -49,12 +84,12 @@ export function createProductsMock(): SiteIndexApi["products"] {
       "handle", (row) => row.handle,
     )),
     get: (id, handle) => reply<ProductFull>(() => {
-      const rows = mockProductRows(id);
-      const product = rows.find((row) => row.handle === handle);
+      const product = familyRows(id, true).find(row => row.handle === handle && row.row_kind === "parent")
+        ?? mockProductRows(id).find(row => row.handle === handle);
       if (!product) throw { code: "UNKNOWN", message: "找不到指定产品", detail: handle };
       const key = projectKey(id);
-      const skus = recordsByProject[key].filter((row) => row.handle === product.handle);
       const skuIds = new Set(product.skus);
+      const skus = recordsByProject[key].filter(row => skuIds.has(row.sku));
       const variants = rowsByProject[key].filter((row) => skuIds.has(row.sku)).sort((left, right) => left.sku < right.sku ? -1 : left.sku > right.sku ? 1 : 0).map((row) => ({
         sku: row.sku,
         title: row.title,

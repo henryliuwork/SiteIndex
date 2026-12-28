@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { SiteIndexApi, SkuGroupingPreview, SkuGroupingRule } from "@siteindex/shared";
-import { fetchSkuGroupingPreview, groupingMode, isSkuGroupingActive, skuGroupingPreviewQueryKey } from "./sku-grouping-preview";
+import { expandExamples, parseExamplePaste } from "./sku-grouping-presets";
+import { basisLabels, reasonItems, fetchSkuGroupingPreview, groupingMode, isSkuGroupingActive, skuGroupingPreviewQueryKey } from "./sku-grouping-preview";
 
 const result: SkuGroupingPreview = {
   parents: 2,
@@ -12,6 +13,18 @@ const result: SkuGroupingPreview = {
 };
 
 describe("SKU 分组预览 IPC", () => {
+  it("旧版返回四项，新增依据即使为零也保留", () => {
+    expect(reasonItems({ rule: 1 })).toHaveLength(4);
+    expect(reasonItems({ manual: 0, title_prefix: 2 }).map(item => item.label)).toEqual(Object.values(basisLabels));
+    expect(reasonItems(undefined)).toEqual([]);
+  });
+
+  it("解析多种粘贴分隔符与单行多子项，跳过未填完整的编辑行", () => {
+    expect(expandExamples([...parseExamplePaste("A\tA1\nB B1\nC -> C1\nD,D1\nE: E1, E2、E3 E4"), { parent: "", child: "X" }]))
+      .toEqual(["A1", "B1", "C1", "D1", "E1", "E2", "E3", "E4"].map(child => ({ parent: child[0], child })));
+    expect(() => parseExamplePaste("A A1\nB")).toThrow("第 2 行");
+  });
+
   it("将项目与完整规则纳入查询 key", () => {
     const suffixRule: SkuGroupingRule = { type: "suffix", value: "-G" };
     const separatorRule: SkuGroupingRule = { type: "separator", value: "-" };
