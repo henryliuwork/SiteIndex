@@ -200,14 +200,16 @@ export function buildSkuInventoryTimeline(params: {
   skus: readonly SkuRecord[];
   events: readonly InventoryEvent[];
   skuStock: readonly SkuStockView[];
+  childSkus?: readonly string[];
   asOfDate?: string;
   observedDates?: readonly string[];
 }): InventorySkuTimeline {
   const { sku, range, latest, skus, events, skuStock } = params;
   const stockRow = skuStock.find((row) => row.sku === sku);
-  const childSkusFromStock = skuStock.filter((row) => !row.is_parent && row.parent_sku === sku).map((row) => row.sku);
-  const childSkusFromRecords = skus.filter((row) => row.parent_sku === sku && row.sku !== sku).map((row) => row.sku);
-  const childSkus = [...new Set([...childSkusFromStock, ...childSkusFromRecords])];
+  const childSkus = params.childSkus ?? [...new Set([
+    ...skuStock.filter((row) => !row.is_parent && row.parent_sku === sku).map((row) => row.sku),
+    ...skus.filter((row) => row.parent_sku === sku && row.sku !== sku).map((row) => row.sku),
+  ])];
   const targetSkus = childSkus.length > 0 ? childSkus : [sku];
 
   const latestBySku = new Map(latest.map((row) => [row.sku, row]));

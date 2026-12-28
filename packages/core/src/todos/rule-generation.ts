@@ -17,7 +17,8 @@ import {
   type TodoRuleSourceReference,
 } from "@siteindex/shared";
 import { compareKeys } from "../io/compare";
-import { groupSkuIds, SkuGroupingRuleError } from "../inventory/sku-grouping";
+import { resolveSkuFamilies } from "../inventory/sku-families";
+import { SkuGroupingRuleError } from "../inventory/sku-grouping";
 
 export interface TodoRuleSnapshot<T> {
   status: TodoRuleScanStatus;
@@ -36,7 +37,8 @@ export interface TodoRuleGenerationInput {
   /** Null is allowed only when every source is not_run. */
   observed_at: ISODateTime | null;
   seo_issues: TodoRuleSnapshot<Pick<SeoIssue, "url" | "rule" | "severity" | "detail" | "status">>;
-  skus: TodoRuleSnapshot<Pick<SkuRecord, "sku" | "status" | "last_seen">>;
+  skus: TodoRuleSnapshot<Pick<SkuRecord, "sku" | "status" | "last_seen">
+    & Partial<Pick<SkuRecord, "parent_sku" | "product_id" | "handle" | "url">>>;
   inventory_latest: TodoRuleSnapshot<Pick<InventoryLatest, "sku" | "stock_status">>;
   inventory_events: TodoRuleSnapshot<Pick<InventoryEvent, "date" | "sku" | "type">>;
   site: TodoRuleSnapshot<Pick<SiteConfig, "sku_grouping">>;
@@ -304,11 +306,11 @@ export function generateTodoRuleFindings(input: TodoRuleGenerationInput): TodoRu
   if (siteSnapshotUsable && !siteConfig) hasUntrustedEvidence = true;
   if (
     siteSnapshotUsable &&
-    siteConfig?.sku_grouping?.enabled &&
+    siteConfig?.sku_grouping &&
     (input.skus.status === "complete" || input.skus.status === "partial")
   ) {
     try {
-      const grouping = groupSkuIds([...uniqueSkus.bySku.keys()], siteConfig.sku_grouping.rule);
+      const grouping = resolveSkuFamilies([...uniqueSkus.bySku.values()], siteConfig.sku_grouping);
       for (const collision of grouping.collisions) {
         const skuSources = [collision.parent, ...collision.children]
           .map((sku) => sourceFor("skus", sku, input.skus))

@@ -115,8 +115,11 @@
       "required": ["mode"]
     },
     "sku_grouping": {
-      "description": "向后兼容旧分组配置；仅校验 regex 新增的 case_insensitive 字段。",
+      "description": "父子 SKU 识别方式与可选补充规则，兼容旧配置。",
       "properties": {
+        "enabled": { "type": "boolean" },
+        "mode": { "enum": ["auto", "rule", "off"] },
+        "use_fallback_rule": { "type": "boolean" },
         "rule": {
           "if": {
             "properties": { "type": { "const": "regex" } },

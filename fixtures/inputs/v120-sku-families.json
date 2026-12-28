@@ -1,0 +1,17 @@
+[
+  { "sku": "DEMO-A", "product_id": "DEMO-GMC" },
+  { "sku": "DEMO-B", "product_id": "DEMO-GMC" },
+  { "sku": "DEMO-REAL", "price": 0 },
+  { "sku": "RED", "product_id": "DEMO-REAL", "price": 25 },
+  { "sku": "BLUE", "product_id": "DEMO-REAL", "price": 35 },
+  { "sku": "DEMO001CP01B", "product_id": "DEMO-GMC", "parent_sku": "DEMO-EXPLICIT" },
+  { "sku": "DEMO-VAR", "parent_sku": "DEMO-EXPLICIT" },
+  { "sku": "PAGE_A", "url": "https://shop.example.test/page/?variant=1" },
+  { "sku": "PAGE_B", "url": "https://shop.example.test/page?color=blue" },
+  { "sku": "A1", "handle": "demo-page", "url": "https://shop.example.test/other?size=s" },
+  { "sku": "B2", "url": "https://shop.example.test/other" },
+  { "sku": "DEMO002CP01A" },
+  { "sku": "DEMO002CP02B" },
+  { "sku": "SINGLE" },
+  { "sku": "REMOVED", "status": "removed", "parent_sku": "DEMO-EXPLICIT" }
+]

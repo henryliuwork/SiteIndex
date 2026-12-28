@@ -11,7 +11,7 @@ import type {
   ScenarioQueryResult,
   ScenarioResultMetadata,
   ScenarioSource,
-  SkuGroupingRule,
+  SkuGroupingConfig,
   SkuRecord,
   SkuStockView,
 } from "@siteindex/shared";
@@ -19,7 +19,8 @@ import { JOB_NAMES } from "@siteindex/shared";
 import { compareKeys } from "../io/compare";
 import { parseJsonl, type JsonRecord } from "../io/jsonl";
 import { pathsForProject } from "../io/project-layout";
-import { groupSkuIds, SkuGroupingRuleError } from "../inventory/sku-grouping";
+import { isSkuGroupingConfig, resolveGroupingMode, resolveSkuFamilies } from "../inventory/sku-families";
+import { SkuGroupingRuleError } from "../inventory/sku-grouping";
 
 type SourceState = "ok" | "missing" | "invalid" | "unreadable";
 
@@ -41,7 +42,7 @@ interface DailyCollection {
   anomalies: ScenarioAnomaly[];
 }
 
-interface GroupingConfig extends SourceRows<SkuGroupingRule> {
+interface GroupingConfig extends SourceRows<SkuGroupingConfig> {
   mode: "enabled" | "disabled" | "unconfigured";
 }
 
@@ -252,36 +253,12 @@ async function readGroupingConfig(projectPath: string, relativePath: string): Pr
 
   const rawGrouping = config.sku_grouping;
   if (rawGrouping === undefined) return { field, source: source(field, label), state: "ok", rows: [], mode: "unconfigured" };
-  if (!isObject(rawGrouping) || typeof rawGrouping.enabled !== "boolean") {
+  if (!isSkuGroupingConfig(rawGrouping)) {
     return { field, source: source(field, label), state: "invalid", rows: null, mode: "unconfigured" };
   }
-  if (!rawGrouping.enabled) return { field, source: source(field, label), state: "ok", rows: [], mode: "disabled" };
-
-  const rule = rawGrouping.rule;
-  if (!isObject(rule)
-    || (rule.type !== "suffix" && rule.type !== "separator" && rule.type !== "regex")
-    || typeof rule.value !== "string"
-    || !rule.value.trim()) {
-    return { field, source: source(field, label), state: "invalid", rows: null, mode: "enabled" };
-  }
-  if (rule.type === "regex" && rule.parent_source !== undefined && rule.parent_source !== "derived" && rule.parent_source !== "feed" && rule.parent_source !== "auto") {
-    return { field, source: source(field, label), state: "invalid", rows: null, mode: "enabled" };
-  }
-  if (rule.type === "regex" && rule.case_insensitive !== undefined && typeof rule.case_insensitive !== "boolean") {
-    return { field, source: source(field, label), state: "invalid", rows: null, mode: "enabled" };
-  }
-  const parsedRule: SkuGroupingRule = rule.type === "regex"
-    ? { type: "regex", value: rule.value,
-      ...(rule.parent_source ? { parent_source: rule.parent_source as "derived" | "feed" | "auto" } : {}),
-      ...(typeof rule.case_insensitive === "boolean" ? { case_insensitive: rule.case_insensitive } : {}) }
-    : { type: rule.type, value: rule.value };
-  return {
-    field,
-    source: source(field, label),
-    state: "ok",
-    rows: [parsedRule],
-    mode: "enabled",
-  };
+  const mode = resolveGroupingMode(rawGrouping);
+  return { field, source: source(field, label), state: "ok", rows: [rawGrouping],
+    mode: mode === "off" || mode === "legacy_off" ? "disabled" : "enabled" };
 }
 
 function anomaly(code: string, severity: ScenarioAnomaly["severity"], message: string, field?: string): ScenarioAnomaly {
@@ -497,25 +474,9 @@ export async function readProductGroupFamily(projectPath: string, sku: string): 
   }
 
   const found = findSku(skus.rows, sku);
-  if (!found.row) return result<ProductGroupFamily>(null, sources, collection, {
-    ...(found.missingField ? { missingFields: [found.missingField] } : {}),
-    ...(found.anomaly ? { anomalies: [found.anomaly] } : {}),
-  });
-  if (found.row.status !== "active") return result<ProductGroupFamily>(null, sources, collection, {
-    missingFields: ["catalog.skus.active_sku"],
-    anomalies: [anomaly("SKU_NOT_ACTIVE", "warning", "该 SKU 已不在当前 active feed 中，无法确认现行分组关系。", "catalog.skus.active_sku")],
-  });
-
-  if (grouping.mode === "unconfigured") return withFamilyMembers(emptyFamily(sku), [{ sku, role: "single" }], stock, sources, collection, {
-    anomalies: [anomaly("SKU_GROUPING_NOT_CONFIGURED", "warning", "项目未配置 SKU 分组规则；当前 SKU 按独立商品处理。", "site.sku_grouping")],
-  });
-  if (grouping.mode === "disabled") return withFamilyMembers(emptyFamily(sku), [{ sku, role: "single" }], stock, sources, collection, {
-    anomalies: [anomaly("SKU_GROUPING_DISABLED", "warning", "项目已关闭 SKU 分组；当前 SKU 按独立商品处理。", "site.sku_grouping")],
-  });
-
   let groupingResult;
   try {
-    groupingResult = groupSkuIds(skus.rows.filter((row) => row.status === "active").map((row) => row.sku), grouping.rows[0]!);
+    groupingResult = resolveSkuFamilies(skus.rows, grouping.rows[0]);
   } catch (error) {
     if (!(error instanceof SkuGroupingRuleError)) throw error;
     return result<ProductGroupFamily>(null, sources, collection, {
@@ -525,6 +486,20 @@ export async function readProductGroupFamily(projectPath: string, sku: string): 
 
   const normalParent = groupingResult.groups.find((group) => group.parent === sku);
   const normalChild = groupingResult.groups.find((group) => group.children.includes(sku));
+  if (!found.row && (!normalParent || !found.missingField)) return result<ProductGroupFamily>(null, sources, collection, {
+    ...(found.missingField ? { missingFields: [found.missingField] } : {}),
+    ...(found.anomaly ? { anomalies: [found.anomaly] } : {}),
+  });
+  if (found.row && found.row.status !== "active") return result<ProductGroupFamily>(null, sources, collection, {
+    missingFields: ["catalog.skus.active_sku"],
+    anomalies: [anomaly("SKU_NOT_ACTIVE", "warning", "该 SKU 已不在当前 active feed 中，无法确认现行分组关系。", "catalog.skus.active_sku")],
+  });
+  if (!normalParent && !normalChild && grouping.mode !== "enabled") {
+    const warning = grouping.mode === "unconfigured"
+      ? anomaly("SKU_GROUPING_NOT_CONFIGURED", "warning", "项目未配置 SKU 分组规则；当前 SKU 按独立商品处理。", "site.sku_grouping")
+      : anomaly("SKU_GROUPING_DISABLED", "warning", "项目已关闭 SKU 分组；当前 SKU 按独立商品处理。", "site.sku_grouping");
+    return withFamilyMembers(emptyFamily(sku), [{ sku, role: "single" }], stock, sources, collection, { anomalies: [warning] });
+  }
   const collisions = groupingResult.collisions.filter((group) => group.parent === sku || group.children.includes(sku));
   if (collisions.length > 1 || (collisions.length > 0 && (normalChild || normalParent))) return result<ProductGroupFamily>(null, sources, collection, {
     anomalies: [anomaly("SKU_FAMILY_AMBIGUOUS", "unreliable", "该 SKU 同时命中多个分组关系，无法用单一家族结果准确表达。", "site.sku_grouping")],
@@ -548,7 +523,7 @@ export async function readProductGroupFamily(projectPath: string, sku: string): 
     child_skus: [...normalParent.children],
     collision,
   }, [
-    { sku, role: "parent" },
+    ...(found.row ? [{ sku, role: "parent" as const }] : []),
     ...normalParent.children.map((child) => ({ sku: child, role: "child" as const })),
   ], stock, sources, collection);
   if (collision) return withFamilyMembers({

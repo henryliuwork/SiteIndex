@@ -6,6 +6,7 @@ import type {
   ProductView,
   ProductDetails,
   EdmImageSource,
+  SkuGroupingConfig,
   SkuRecord,
   SkuStockView,
   StockStatus,
@@ -13,11 +14,11 @@ import type {
 import { pathsFor } from "@siteindex/shared";
 import type { CsvRow } from "../io/csv";
 import { compareKeys } from "../io/compare";
-import { groupExplicitProductRows, groupProductRows } from "../products/parent-view";
+import { groupProductRows } from "../products/parent-view";
 import type { SiteIndexError } from "@siteindex/shared";
 import { currencyMinorDigits } from "./currency";
 import { isValidPrice } from "../products/price";
-import { edmFamilies } from "./families";
+import { resolveSkuFamilies } from "../inventory/sku-families";
 import { productSourceImage, sanitizeProductImageUrl } from "../products/image-url";
 
 const GENERATED_MARKER = "<!-- siteindex:generated:edm-sku-index:v1 -->";
@@ -34,7 +35,7 @@ export interface EdmSkuIndexInput {
   skuTags: readonly CsvRow[];
   siteCurrency: string;
   discountTiers?: readonly number[];
-  grouping?: { enabled: boolean; rule: Parameters<typeof groupProductRows>[3] };
+  grouping?: SkuGroupingConfig;
 }
 
 export interface RenderedEdmSkuIndex {
@@ -302,10 +303,12 @@ function exportRows(input: EdmSkuIndexInput): ExportRow[] {
   const activeSkus = input.skus.filter((sku) => sku.status === "active");
   const activeBySku = new Map(activeSkus.map((sku) => [sku.sku, sku]));
   const stockBySku = new Map(input.stock.map((row) => [row.sku, row]));
-  const families = edmFamilies(activeSkus, input.grouping);
-  const familyStock = input.stock.map((row) => ({ ...row, parent_sku:
-    families.find((group) => group.children.includes(row.sku))?.parent ?? row.parent_sku }));
-  const products = groupExplicitProductRows(input.products, activeSkus, familyStock, true);
+  // 旧导出输入可能仅在库存视图里保留显式父项。
+  const records = input.grouping ? activeSkus : activeSkus.map((row) => ({
+    ...row, parent_sku: row.parent_sku ?? stockBySku.get(row.sku)?.parent_sku,
+  }));
+  const families = resolveSkuFamilies(records, input.grouping);
+  const products = groupProductRows(input.products, activeSkus, input.stock, families, true);
   const rows: ExportRow[] = [];
   const seen = new Set<string>();
 

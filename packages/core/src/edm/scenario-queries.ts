@@ -15,7 +15,7 @@ import type {
   ScenarioQueryResult,
   ScenarioResultMetadata,
   ScenarioSource,
-  SkuGroupingRule,
+  SkuGroupingConfig,
   SkuRecord,
   InventoryLatest,
   ProductDetails,
@@ -26,7 +26,7 @@ import { parseCsv, type CsvRow } from "../io/csv";
 import { compareKeys } from "../io/compare";
 import { parseJsonl, type JsonRecord } from "../io/jsonl";
 import { pathsForProject } from "../io/project-layout";
-import { edmFamilies } from "./families";
+import { isSkuGroupingConfig, resolveSkuFamilies } from "../inventory/sku-families";
 import { isValidPrice } from "../products/price";
 import { sanitizeProductImageUrl } from "../products/image-url";
 import { normalizeEdmImageSourceUrl, normalizeEdmImageUrl, normalizeEdmProductUrl, resolveEdmImages } from "./sku-index";
@@ -47,7 +47,7 @@ interface SiteEdmSettings {
   timezone: string;
   cooldownDays: number;
   discountTiers: readonly number[] | null;
-  grouping: { enabled: boolean; rule: SkuGroupingRule } | null;
+  grouping: SkuGroupingConfig | null;
 }
 
 interface SiteSource extends Omit<SourceRows<SiteEdmSettings>, "rows"> {
@@ -235,17 +235,8 @@ async function readSiteSource(projectPath: string, relativePath: string): Promis
     }
     let grouping: SiteEdmSettings["grouping"] = null;
     if (value.sku_grouping !== undefined) {
-      if (!object(value.sku_grouping) || typeof value.sku_grouping.enabled !== "boolean") throw new Error("invalid grouping");
-      const rawRule = value.sku_grouping.rule;
-      if (!object(rawRule) || (rawRule.type !== "suffix" && rawRule.type !== "separator" && rawRule.type !== "regex")
-        || typeof rawRule.value !== "string" || !rawRule.value.trim()) throw new Error("invalid grouping rule");
-      if (rawRule.type === "regex" && rawRule.parent_source !== undefined && rawRule.parent_source !== "derived" && rawRule.parent_source !== "feed" && rawRule.parent_source !== "auto") throw new Error("invalid parent source");
-      if (rawRule.type === "regex" && rawRule.case_insensitive !== undefined && typeof rawRule.case_insensitive !== "boolean") throw new Error("invalid case sensitivity");
-      grouping = { enabled: value.sku_grouping.enabled, rule: rawRule.type === "regex"
-        ? { type: "regex", value: rawRule.value,
-          ...(rawRule.parent_source ? { parent_source: rawRule.parent_source as "derived" | "feed" | "auto" } : {}),
-          ...(typeof rawRule.case_insensitive === "boolean" ? { case_insensitive: rawRule.case_insensitive } : {}) }
-        : { type: rawRule.type, value: rawRule.value } };
+      if (!isSkuGroupingConfig(value.sku_grouping)) throw new Error("invalid grouping");
+      grouping = value.sku_grouping;
     }
     return {
       field, source, state: "ok",
@@ -405,7 +396,7 @@ function candidateRows(sources: EdmSources, parentOnly: boolean, extras: Scenari
   const base = baseCandidateRows(sources, featuredThrough);
   if (!parentOnly) return base;
   try {
-    const grouping = { groups: edmFamilies(skus, sources.site.rows?.grouping) };
+    const grouping = resolveSkuFamilies(skus, sources.site.rows?.grouping);
     const bySku = new Map(base.map((row) => [row.candidate.sku, row]));
     const records = new Map(skus.map((row) => [row.sku, row]));
     const media = ledgerBySku(sources.media.rows, "sku");
