@@ -51,19 +51,20 @@ it("resolves structured evidence before optional rules and explains each decisio
     { parent: "DEMO-EXPLICIT", children: ["DEMO-VAR", "DEMO001CP01B"], reason: "parent_sku" },
     { parent: "DEMO-GMC", children: ["DEMO-A", "DEMO-B"], reason: "item_group" },
     { parent: "DEMO-REAL", children: ["BLUE", "RED"], reason: "item_group" },
-    { parent: "DEMO002CP", children: ["DEMO002CP01A", "DEMO002CP02B"], reason: "rule" },
+    { parent: "DEMO002CP", children: ["DEMO002CP01A", "DEMO002CP02B"], reason: "item_group" },
     { parent: "PAGE", children: ["PAGE_A", "PAGE_B"], reason: "same_page" },
     { parent: "demo-page", children: ["A1", "B2"], reason: "same_page" },
   ]);
   expect(previewSkuFamilies(rows, auto)).toEqual({
     mode: "auto", parents: 6, children: 12, unmatched: 1, collisions: [],
     samples: result.groups.map((group) => ({ ...group, basis: group.reason })),
-    by_reason: { parent_sku: 2, item_group: 4, same_page: 4, rule: 2 },
+    by_reason: { parent_sku: 2, item_group: 6, same_page: 4, rule: 0 },
     conflicts: [{ sku: "DEMO001CP01B", chosen_parent: "DEMO-EXPLICIT", chosen_reason: "parent_sku", rule_parent: "DEMO001CP" }],
     unmatched_samples: [{ sku: "SINGLE", title: "SINGLE", reason: "no_rule_match" }],
   });
   const plain = resolveSkuFamilies(rows, { ...auto, use_fallback_rule: false });
-  expect(plain.unmatched).toEqual(["DEMO002CP01A", "DEMO002CP02B", "SINGLE"]);
+  expect(plain.groups).toEqual(result.groups);
+  expect(plain.unmatched).toEqual(["SINGLE"]);
   expect(plain.unmatchedSamples.every((sample) => sample.reason === "single_product")).toBe(true);
   expect(plain.conflicts).toEqual([]);
 });

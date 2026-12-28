@@ -1386,7 +1386,7 @@ function projectTodoItems(findings: readonly TodoRuleFinding[], states: readonly
 }
 
 const STOCK_STATUS_VALUES: readonly StockStatus[] = ["in_stock", "out_of_stock", "preorder", "unknown"];
-const INSPECTED_FEED_FIELDS = ["title", "link", "price", "availability", "image_link", "brand", "product_type"] as const;
+const INSPECTED_FEED_FIELDS = ["title", "link", "price", "availability", "image_link", "brand", "product_type", "item_group_id"] as const;
 
 function feedBaseUrl(feedUrls: readonly string[]): string {
   for (const feedUrl of feedUrls) {
@@ -2608,7 +2608,7 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         throw error;
       }
     },
-    suggestRule: async (id, examples) => suggestSkuGroupingRule((await load(resolve(id))).skus, examples),
+    suggestRule: async (id, examples, options) => suggestSkuGroupingRule((await load(resolve(id))).skus, examples, options),
     previewGrouping: async (id, rule: SkuGroupingRule): Promise<SkuGroupingPreview> => {
       const snapshot = await load(resolve(id));
       try {

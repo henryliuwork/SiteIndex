@@ -1,11 +1,11 @@
 import type {
   SkuFamilyBasis, SkuFamilyReason, SkuGroupingConfig, SkuGroupingMode, SkuGroupingPreview, SkuGroupingRule,
-  SkuRecord, SkuRuleExample, SkuRuleSuggestionResult, SkuUnmatchedReason,
+  SkuRecord, SkuRuleExample, SkuRuleSuggestionOptions, SkuRuleSuggestionResult, SkuUnmatchedReason,
 } from "@siteindex/shared";
 import { compareKeys } from "../io/compare";
 import { productPageUrlKey } from "../products/url-identity";
 import { deriveParentSku, groupSkuIds, normalizeRule, SkuGroupingRuleError, type SkuGroup, type SkuGroupingResult } from "./sku-grouping";
-import { deriveFamilyTitle, groupByTitle, splitFamilyTitle, type FamilyRecord } from "./sku-family-title";
+import { deriveFamilyTitle, groupByTitle, isPlausibleVariantStem, safeCommonSkuStem, splitFamilyTitle, type FamilyRecord } from "./sku-family-title";
 export { deriveFamilyTitle };
 
 type Mode = SkuGroupingMode | "legacy_off";
@@ -15,6 +15,7 @@ export interface SkuFamilyResult extends SkuGroupingResult {
   mode: Mode;
   groups: Family[];
   reasonByChild: Map<string, SkuFamilyBasis>;
+  pageDiscovered: { sku: string; title: string }[];
   unmatchedSamples: { sku: string; title: string; reason: SkuUnmatchedReason }[];
   byReason: Record<SkuFamilyBasis, number>;
   conflicts: NonNullable<SkuGroupingPreview["conflicts"]>;
@@ -60,20 +61,22 @@ function legacyReason(reason: SkuFamilyBasis): reason is SkuFamilyReason {
   return reason !== "manual" && reason !== "title_prefix";
 }
 
-function commonPrefix(values: string[]): string {
-  let prefix = values[0] ?? "";
-  for (const value of values) {
-    let i = 0;
-    while (i < prefix.length && prefix[i] === value[i]) i++;
-    prefix = prefix.slice(0, i);
-  }
-  return prefix;
+function attributeGroup(row: FamilyRecord) {
+  const a = row.attributes;
+  if (!row.variant_title?.trim() && ![a?.color, a?.size, a?.material, a?.pattern].some((v) => v?.trim())) return;
+  const title = row.title?.trim().replace(/\s+/gu, " ").toLowerCase();
+  if (title) return JSON.stringify([row.category?.trim() || "uncategorized", splitFamilyTitle(title)?.stem ?? title]);
 }
+
+const configurableChild = /^([A-Za-z]{2,8}\d{2,5}CP)(?:\d{1,3}[A-Za-z]{0,3}|[-_][A-Za-z0-9]{1,6})$/i;
 
 export function resolveSkuFamilies(records: readonly FamilyRecord[], config?: SkuGroupingConfig | null): SkuFamilyResult {
   const mode = resolveGroupingMode(config);
+  const allKnownSkus = new Set(records.map((row) => row.sku));
   const active = new Map(records.filter((row) => row.status === "active").map((row) => [row.sku, row]));
   const ids = [...active.keys()].sort(compareKeys);
+  const isPage = (sku: string) => active.get(sku)?.source === "page";
+  const feedIds = ids.filter((sku) => !isPage(sku));
   const groups = new Map<string, Family>();
   const parentByChild = new Map<string, string>();
   const reasonByChild = new Map<string, SkuFamilyBasis>();
@@ -98,7 +101,7 @@ export function resolveSkuFamilies(records: readonly FamilyRecord[], config?: Sk
   const available = (sku: string) => !parentByChild.has(sku) && !groups.has(sku);
   function buckets(keyOf: (row: FamilyRecord) => string | null | undefined) {
     const result = new Map<string, string[]>();
-    for (const sku of ids) {
+    for (const sku of feedIds) {
       if (!available(sku)) continue;
       const key = keyOf(active.get(sku)!);
       if (!key) continue;
@@ -125,14 +128,34 @@ export function resolveSkuFamilies(records: readonly FamilyRecord[], config?: Sk
   }
   if (mode === "auto") {
     for (const [parent, members] of buckets((row) => row.product_id?.trim())) {
-      if (members.length >= 2 || (active.has(parent) && members[0] !== parent)) add(parent, members, "item_group");
+      const first = members[0]!;
+      if (members.length >= 2 || (first !== parent && (active.has(parent) || (parent.length >= 3
+        && (allKnownSkus.has(parent) || first.toLowerCase().startsWith(parent.toLowerCase())))))) {
+        add(parent, members, "item_group");
+      }
+    }
+    const cpGroups = buckets(({ sku }) => configurableChild.exec(sku)?.[1]?.toLowerCase());
+    if (cpGroups.size) {
+      const known = new Map([...allKnownSkus].map((sku) => [sku.toLowerCase(), sku]));
+      for (const [key, members] of cpGroups) {
+        const first = members[0]!;
+        const parent = known.get(key) ?? first.slice(0, key.length);
+        if (members.length >= 2 || allKnownSkus.has(parent) || /^\d{2}[A-Za-z]{1,2}$/.test(first.slice(key.length))) {
+          add(parent, members, "item_group");
+        }
+      }
+    }
+    for (const members of buckets(attributeGroup).values()) {
+      if (members.length < 2) continue;
+      const stem = safeCommonSkuStem(members);
+      if (isPlausibleVariantStem(stem, members)) add(stem, members, "item_group");
     }
     for (const members of buckets((row) => productPageUrlKey(row.url)).values()) {
       if (members.length < 2) continue;
-      const prefix = commonPrefix(members).replace(/[-_./\s]+$/u, "");
+      const prefix = safeCommonSkuStem(members);
       const first = active.get(members[0]!)!;
-      const parent = prefix.length >= 3 ? prefix : first.handle?.trim() || first.product_id?.trim();
-      if (parent) add(parent, members, "same_page");
+      const parent = isPlausibleVariantStem(prefix, members) ? prefix : first.handle?.trim() || first.product_id?.trim();
+      if (parent) add(members.find((sku) => sku.toLowerCase() === parent.toLowerCase()) ?? parent, members, "same_page");
     }
     if (config?.use_title_prefix === true) matchTitles();
   }
@@ -140,7 +163,7 @@ export function resolveSkuFamilies(records: readonly FamilyRecord[], config?: Sk
     try {
       const rule = normalizeRule(config!.rule);
       ruleUsed = true;
-      for (const sku of ids) {
+      for (const sku of feedIds) {
         const chosen = parentByChild.get(sku);
         if (!chosen) continue;
         const candidate = deriveParentSku(sku, rule);
@@ -156,18 +179,24 @@ export function resolveSkuFamilies(records: readonly FamilyRecord[], config?: Sk
     }
   }
   if (ruleUsed) {
-    // 手动指定的真实父项仍可供 feed 规则查找，但不能被规则重新当作子项。
-    const manualParents = new Set([...groups.values()].filter((group) => group.reason === "manual").map((group) => group.parent));
-    const result = groupSkuIds(ids.filter((sku) => available(sku) || manualParents.has(sku)), config!.rule);
+    // 页面商品与手动指定的真实父项可供规则查找，不参与子码匹配。
+    const lookupPages = config!.rule.type === "regex" && (config!.rule.parent_source === "auto" || config!.rule.parent_source === "feed");
+    const parentOnly = ids.filter((sku) => (lookupPages && isPage(sku) && !parentByChild.has(sku)) || groups.get(sku)?.reason === "manual");
+    const result = groupSkuIds(feedIds.filter(available), config!.rule, parentOnly);
     for (const group of result.groups) {
-      add(group.parent, manualParents.size ? group.children.filter((sku) => !manualParents.has(sku)) : group.children, "rule");
+      if (mode === "auto" && group.children.length < 2 && !allKnownSkus.has(group.parent)) continue;
+      // 补充正则也不能把多个 CP 主款截成同一个残缺的数字型号。
+      if (mode === "auto" && /\d$/.test(group.parent) && group.children.filter((sku) =>
+        sku.toLowerCase().startsWith(group.parent.toLowerCase()) && /^\d.*CP$/i.test(sku.slice(group.parent.length))).length >= 2) continue;
+      add(group.parent, group.children, "rule");
     }
     collisions = result.collisions;
     // 旧规则的 unmatched 包含真实父行，计数与顺序必须保持不变。
-    if (mode === "rule" && !byReason.manual && !config?.use_title_prefix) unmatched = result.unmatched;
+    if (mode === "rule" && ids.length === feedIds.length && !byReason.manual && !config?.use_title_prefix) unmatched = result.unmatched;
   }
   if (mode === "rule" && config?.use_title_prefix === true) matchTitles();
-  unmatched ??= ids.filter(available);
+  unmatched ??= feedIds.filter(available);
+  const pageDiscovered = ids.filter((sku) => isPage(sku) && available(sku)).map((sku) => ({ sku, title: active.get(sku)!.title ?? "" }));
   const skipped = new Set(collisions.flatMap(({ parent, children }) => [parent, ...children]));
   const unmatchedSamples = unmatched.map((sku) => {
     const reason: SkuUnmatchedReason = mode === "off" ? "grouping_off" : skipped.has(sku) ? "collision_skipped"
@@ -180,11 +209,14 @@ export function resolveSkuFamilies(records: readonly FamilyRecord[], config?: Sk
     if (mode === "rule") Object.defineProperty(group, "reason", { enumerable: false });
     if (mode !== "rule" || byReason.manual || group.reason === "title_prefix") group.children.sort(compareKeys);
   }
-  return { mode, groups: sorted, parentByChild, reasonByChild, byReason, conflicts, collisions, unmatched, unmatchedSamples };
+  return { mode, groups: sorted, parentByChild, reasonByChild, byReason, conflicts, collisions, unmatched, unmatchedSamples, pageDiscovered };
 }
 
 export function previewSkuFamilies(records: readonly SkuRecord[], config: SkuGroupingConfig): SkuGroupingPreview {
-  const result = resolveSkuFamilies(records, config);
+  return familyPreview(records, resolveSkuFamilies(records, config));
+}
+
+function familyPreview(records: readonly SkuRecord[], result: SkuFamilyResult): SkuGroupingPreview {
   const { parent_sku, item_group, same_page, rule, manual, title_prefix } = result.byReason;
   const active = new Map(records.filter((row) => row.status === "active").map((row) => [row.sku, row.title]));
   const parents = new Set(result.groups.map(({ parent }) => parent));
@@ -200,13 +232,15 @@ export function previewSkuFamilies(records: readonly SkuRecord[], config: SkuGro
     }
   }
   function suggestParent(sku: string, title: string) {
+    const safe = (key: string) => key.length >= 3 && key !== sku &&
+      (!sku.toLowerCase().startsWith(key.toLowerCase()) || safeCommonSkuStem([key, sku]) === key);
     for (let i = sku.length - 1; i >= 3; i--) {
       const key = sku.slice(0, i);
-      if (parents.has(key) || active.has(key)) return key;
+      if ((parents.has(key) || active.has(key)) && safe(key)) return key;
     }
     const value = normalize(title);
     const key = titleParents.get(splitFamilyTitle(value)?.stem ?? value);
-    return key !== sku ? key : undefined;
+    return key && safe(key) ? key : undefined;
   }
   return {
     mode: result.mode === "legacy_off" ? "off" : result.mode,
@@ -218,6 +252,9 @@ export function previewSkuFamilies(records: readonly SkuRecord[], config: SkuGro
         ...(title && title !== parent && !children.includes(title) ? { title } : {}) };
     }),
     unmatched: result.unmatched.length,
+    ...(result.pageDiscovered.length ? {
+      page_discovered: result.pageDiscovered.length, page_discovered_samples: result.pageDiscovered.slice(0, 200),
+    } : {}),
     unmatched_samples: result.unmatchedSamples.slice(0, 200).map((sample) => {
       const suggested_parent = suggestParent(sample.sku, sample.title);
       return suggested_parent ? { ...sample, suggested_parent } : sample;
@@ -252,16 +289,19 @@ function suffixPattern(pairs: readonly SkuRuleExample[]): string {
   return patterns.length === 1 ? patterns[0]! : "(?:" + patterns.join("|") + ")";
 }
 
+const parentShapes = [/^[A-Za-z]{2,8}\d{2,5}CP$/i, /^[A-Za-z]{2,8}-\d{2,5}$/, /^[A-Za-z]{2,8}\d{2,5}$/];
+
 function clusterKey({ parent, child }: SkuRuleExample) {
   const tail = parent.match(/[A-Za-z]+$/)?.[0];
   const anchor = tail ? (tail === parent ? "letters" : "end:" + tail.toLowerCase()) : /\d$/.test(parent) ? "digits" : "other";
   const suffix = child.slice(parent.length);
   const separator = suffix.match(/^[^A-Za-z\d]+/)?.[0] ?? "";
-  return JSON.stringify([anchor, separator, /^\d/.test(suffix.slice(separator.length)) ? "digits" : "letters"]);
+  return JSON.stringify([anchor, parentShapes.findIndex((shape) => shape.test(parent)), separator,
+    /^\d/.test(suffix.slice(separator.length)) ? "digits" : "letters"]);
 }
 
 function selectBranch(cluster: SkuRuleExample[], pairs: SkuRuleExample[], ids: string[],
-  structure: SkuFamilyResult, insensitive: boolean): string | undefined {
+  structure: SkuFamilyResult, insensitive: boolean, allKnownSkus: Set<string>): string | undefined {
   const suffix = suffixPattern(cluster);
   const tail = cluster[0]!.parent.match(/[A-Za-z]+$/)?.[0];
   const captures = ["(.+?)", "(.+)"];
@@ -272,6 +312,8 @@ function selectBranch(cluster: SkuRuleExample[], pairs: SkuRuleExample[], ids: s
   } else if (cluster.every(({ parent }) => /^[A-Za-z]+$/.test(parent))) {
     captures.unshift("([A-Za-z]+)");
   }
+  const shape = parentShapes.find((pattern) => pattern.test(cluster[0]!.parent));
+  if (shape) captures.unshift("(" + shape.source.slice(1, -1) + ")");
   let best: { branch: string; score: number[] } | undefined;
   for (const capture of captures) {
     const branch = capture + suffix;
@@ -289,15 +331,51 @@ function selectBranch(cluster: SkuRuleExample[], pairs: SkuRuleExample[], ids: s
       const chosen = structure.parentByChild.get(child);
       if (chosen && chosen !== parent) conflicts++;
     }
-    const singles = result.groups.filter((group) => group.children.length === 1).length;
-    const score = [result.collisions.length, conflicts, singles - result.parentByChild.size, singles];
+    const singles = result.groups.filter((group) => group.children.length === 1 && !allKnownSkus.has(group.parent)).length;
+    const score = [result.collisions.length, conflicts, singles, shape && capture !== captures[0] ? 1 : 0, -result.parentByChild.size];
     const difference = best ? score.findIndex((value, i) => value !== best!.score[i]) : -1;
     if (!best || (difference >= 0 && score[difference]! < best.score[difference]!)) best = { branch, score };
   }
   return best?.branch;
 }
 
-export function suggestSkuGroupingRule(records: readonly SkuRecord[], examples: readonly SkuRuleExample[]): SkuRuleSuggestionResult {
+// 仅拆最外层非捕获组，保留后缀里的选择、字符集和转义竖线。
+function existingBranches(value: string): string[] {
+  if (!value.startsWith("^") || !value.endsWith("$")) return [];
+  const body = value.slice(1, -1);
+  if (!body.startsWith("(?:") || !body.endsWith(")")) return [body];
+  const branches: string[] = [];
+  let start = 3;
+  let depth = 0;
+  let inClass = false;
+  for (let i = start; i < body.length - 1; i++) {
+    const c = body[i];
+    if (c === "\\") { i++; continue; }
+    if (c === "[") inClass = true;
+    if (c === "]") inClass = false;
+    if (inClass) continue;
+    if (c === "(") depth++;
+    if (c === ")" && --depth < 0) return [body];
+    if (c === "|" && !depth) {
+      branches.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  return [...branches, body.slice(start, -1)];
+}
+
+function validExistingRule(rule?: SkuGroupingRule) {
+  if (!rule) return;
+  try {
+    normalizeRule(rule);
+    return rule;
+  } catch (error) {
+    if (!(error instanceof SkuGroupingRuleError)) throw error;
+  }
+}
+
+export function suggestSkuGroupingRule(records: readonly SkuRecord[], examples: readonly SkuRuleExample[],
+  options?: SkuRuleSuggestionOptions): SkuRuleSuggestionResult {
   if (examples.length > 500) return { ok: false, reason: "最多支持 500 组父子 SKU 示例。" };
   if (!examples.length || examples.some(({ parent, child }) => {
     const tokens = childTokens(child);
@@ -315,7 +393,9 @@ export function suggestSkuGroupingRule(records: readonly SkuRecord[], examples: 
     summary: "已记录 " + manual_count + " 组手动指定父子映射（无前缀派生规律，保存配置后直接按示例归组）。",
   };
 
-  const insensitive = prefixPairs.some(({ parent, child }) => !child.startsWith(parent));
+  const existing = validExistingRule(options?.existing_rule);
+  const insensitive = prefixPairs.some(({ parent, child }) => !child.startsWith(parent))
+    || (existing?.type === "regex" && existing.case_insensitive === true);
   const clusters = new Map<string, SkuRuleExample[]>();
   for (const pair of prefixPairs) {
     const key = clusterKey(pair);
@@ -323,23 +403,50 @@ export function suggestSkuGroupingRule(records: readonly SkuRecord[], examples: 
     cluster.push(pair);
     clusters.set(key, cluster);
   }
-  const structure = resolveSkuFamilies(records, { enabled: true, mode: "auto", rule: { type: "separator", value: "-" } });
-  const ids = records.filter((row) => row.status === "active").map((row) => row.sku);
-  const branches: string[] = [];
+  const structure = resolveSkuFamilies(records, { enabled: true, mode: "auto", use_title_prefix: options?.use_title_prefix,
+    rule: { type: "separator", value: "-" } });
+  const ids = records.filter((row) => row.status === "active" && row.source !== "page").map((row) => row.sku);
+  const allKnownSkus = new Set(records.map((row) => row.sku));
+  const retained = existing?.type === "regex" ? existingBranches(existing.value).filter((branch) => {
+    const candidate = { ...existing, value: "^" + branch + "$", case_insensitive: insensitive };
+    const normalized = normalizeRule(candidate);
+    const matches = (a: string, b: string) => insensitive ? a.toLowerCase() === b.toLowerCase() : a === b;
+    for (const { parent, child } of prefixPairs) {
+      const guess = deriveParentSku(child, normalized);
+      if (guess && !matches(guess, parent)) return false;
+    }
+    const result = groupSkuIds(ids, candidate);
+    if (!result.groups.length) return false;
+    for (const [child, parent] of result.parentByChild) {
+      const chosen = structure.parentByChild.get(child);
+      if (chosen && !matches(chosen, parent)) return false;
+    }
+    return true;
+  }) : [];
+  const combined = new Set(retained);
   const failure = { ok: false, reason: "示例之间的规律不一致，无法用同一条规则准确还原所有父 SKU。" };
   for (const cluster of clusters.values()) {
-    const branch = selectBranch(cluster, prefixPairs, ids, structure, insensitive);
+    const branch = selectBranch(cluster, prefixPairs, ids, structure, insensitive, allKnownSkus);
     if (!branch) return failure;
-    branches.push(branch);
+    combined.add(branch);
   }
+  const branches = [...combined];
   const expression = branches.length === 1 ? branches[0] : "(?:" + branches.join("|") + ")";
   const rule: SkuGroupingRule = { type: "regex", value: "^" + expression + "$", parent_source: "auto",
     ...(insensitive ? { case_insensitive: true } : {}) };
   // 不带手动映射单独验证正则，避免示例绑定掩盖错误捕获。
   const restored = groupSkuIds(prefixPairs.flatMap(({ parent, child }) => [parent, child]), rule);
   if (prefixPairs.some(({ parent, child }) => restored.parentByChild.get(child) !== parent)) return failure;
-  const preview = previewSkuFamilies(records, { enabled: true, mode: "rule", rule, examples: pairs });
-  const summary = "生成 " + branches.length + " 个规则分支，保留 " + manual_count + " 组手动特例。匹配 "
-    + preview.parents + " 个父 SKU、" + preview.children + " 个子 SKU。";
-  return { ok: true, rule, manual_count, rule_branch_count: branches.length, summary, preview };
+  const mode = options?.mode === "auto" ? "auto" : "rule";
+  const config: SkuGroupingConfig = { enabled: true, mode, use_fallback_rule: mode === "auto",
+    use_title_prefix: options?.use_title_prefix, rule };
+  const before = existing ? resolveSkuFamilies(records, { ...config, rule: existing }) : mode === "auto" ? structure : undefined;
+  const after = resolveSkuFamilies(records, { ...config, examples: pairs });
+  const preview = familyPreview(records, after);
+  const added_children = [...after.parentByChild.keys()].filter((sku) => !before?.parentByChild.has(sku)).length;
+  const summary = (mode === "auto" ? "自动识别" : "按 SKU 规则") + "预览，共 " + branches.length
+    + " 个规则分支，保留 " + new Set(retained).size + " 个旧分支和 " + manual_count + " 组手动特例。匹配 "
+    + preview.parents + " 个父 SKU、" + preview.children + " 个子 SKU，新增归组 " + added_children + " 个子 SKU。";
+  return { ok: true, rule, manual_count, rule_branch_count: branches.length, summary, preview, added_children,
+    ...(retained.length ? { preserved_existing_rule: true } : {}) };
 }

@@ -85,13 +85,13 @@ export function deriveParentSku(sku: string, rule: NormalizedRule): string | nul
  * semantics as the project settings preview. Derived mode treats a feed SKU
  * as a collision; explicit feed mode groups only parents present in the feed.
  */
-export function groupSkuIds(skus: readonly string[], inputRule: SkuGroupingRule): SkuGroupingResult {
+export function groupSkuIds(skus: readonly string[], inputRule: SkuGroupingRule, parentOnly: readonly string[] = []): SkuGroupingResult {
   const rule = normalizeRule(inputRule);
   const uniqueSkus = [...new Set(skus)].sort(compareKeys);
   const caseInsensitive = rule.type === "regex" && rule.caseInsensitive;
   const keyFor = (sku: string) => caseInsensitive ? sku.toLowerCase() : sku;
   const feedSkusByKey = new Map<string, string[]>();
-  for (const sku of uniqueSkus) {
+  for (const sku of [...uniqueSkus, ...parentOnly]) {
     const key = keyFor(sku);
     const rows = feedSkusByKey.get(key) ?? [];
     rows.push(sku);

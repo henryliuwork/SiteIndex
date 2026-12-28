@@ -2,14 +2,45 @@ import type { SkuRecord } from "@siteindex/shared";
 import { compareKeys } from "../io/compare";
 
 export type FamilyRecord = Pick<SkuRecord, "sku" | "status"> & Partial<Pick<SkuRecord,
-  "title" | "parent_sku" | "product_id" | "url" | "handle" | "category" | "variant_title" | "attributes">>;
+  "title" | "parent_sku" | "product_id" | "url" | "handle" | "category" | "variant_title" | "attributes" | "source">>;
+
+export function safeCommonSkuStem(skus: readonly string[]): string {
+  const first = skus[0];
+  if (!first) return "";
+  const key = first.toLowerCase();
+  let len = first.length;
+  for (const sku of skus) {
+    const other = sku.toLowerCase();
+    let i = 0;
+    while (i < len && key[i] === other[i]) i++;
+    len = i;
+  }
+  // 型号或变体序号只能整段保留，不能在共同的首位数字处截断。
+  if (len && /\d/.test(first[len - 1]!) && skus.some((sku) => sku.length > len && /\d/.test(sku[len]!))) {
+    while (len && /\d/.test(first[len - 1]!)) len--;
+  }
+  return first.slice(0, len).replace(/[-_./\s]+$/u, "");
+}
+
+export function isPlausibleVariantStem(stem: string, skus: readonly string[]): boolean {
+  const shortest = Math.min(...skus.map((sku) => sku.length));
+  if (stem.length < 3 || stem.length >= shortest || stem.length < shortest * 0.5) return false;
+  const letters = /^[A-Za-z]+$/.test(stem);
+  let parents = 0;
+  for (const sku of skus) {
+    const rest = sku.slice(stem.length).replace(/^[-_./]/, "");
+    if (letters && /^\d/.test(rest)) return false;
+    if (/.+CP$/i.test(rest) && ++parents >= 2) return false;
+  }
+  return true;
+}
 
 const clean = (text: string) => /  |[^\S ]/u.test(text) ? text.trim().replace(/\s+/gu, " ") : text.trim();
 const bracket = /(?:\(([^()]+)\)|\[([^\[\]]+)\]|（([^（）]+)）)$/u;
 const separator = / [-–—|/:] |, /gu;
 const twoWords = /[a-z][^a-z]+[a-z]/i;
 const threeWords = /[a-z][^a-z]+[a-z]+[^a-z]+[a-z]/i;
-const longTail = /(?:[a-z]+[^a-z]+){5}[a-z]/i;
+const longTail = /(?:\S+\s+){4}\S/u;
 const han = (text: string) => text.match(/\p{Script=Han}/gu)?.length ?? 0;
 
 export function splitFamilyTitle(title: string) {
@@ -32,17 +63,17 @@ export function deriveFamilyTitle(titles: readonly string[], fallback: string): 
     splitFamilyTitle(clean(title))?.stem.toLowerCase() === stem.toLowerCase()) ? stem : fallback;
 }
 
-const variant = /\b(?:red|green|blue|black|white|gray|grey|yellow|pink|purple|orange|brown|beige|silver|gold|bronze|copper|navy|teal|clear|natural|multicolor|xs|s|m|l|xl|xxl)\b|[红绿蓝黑白灰黄紫橙粉金银]色|\d+\s*(?:pack|pk|pcs|set|ct|件|装)|\d+(?:\.\d+)?\s*(?:oz|ml|l|inch|in|ft|cm|mm)\b/i;
-type Entry = { row: FamilyRecord; title: string; tail: string; key: string };
+const variant = /\b(?:red|green|blue|black|white|gray|grey|yellow|pink|purple|orange|brown|beige|silver|gold|bronze|copper|navy|teal|clear|natural|multicolor|ivory|cream|tan|turquoise|maroon|olive|khaki|xxs|xs|s|m|l|xl|xxl|xxxl|[2-5]xl|small|medium|large|mini|standard|plus|tall|short|wide|narrow|single|double|triple|left|right|warm|cool)\b|[红绿蓝黑白灰黄紫橙粉金银]色|\d+\s*(?:(?:pack|pk|pcs|set|ct|count|pair)s?\b|件|装|只|个)|\d+(?:\.\d+)?\s*(?:(?:oz|ml|l|gal|lb|lbs|kg|g|inch|in|ft|cm|mm|m|w|v|ah)\b|"|'')/i;
+type Entry = { row: FamilyRecord; title: string; tail: string };
 
 function variantEvidence(entries: Entry[]) {
-  const category = entries[0]!.row.category?.trim();
-  if (!category || entries.some(({ row }) => row.category?.trim() !== category)) return false;
+  const categories = new Set(entries.map(({ row }) => row.category?.trim() || "uncategorized"));
+  if (categories.size > 1) return false;
   const distinct = (values: string[]) => values.every(Boolean) && new Set(values.map((v) => v.toLowerCase())).size === values.length;
   return distinct(entries.map(({ row }) => row.variant_title?.trim() ?? ""))
     || distinct(entries.map(({ row: { attributes: a } }) =>
       [a?.color, a?.size, a?.material, a?.pattern].map((s) => s?.trim()).join("|").replace(/^\|+$/, "")))
-    || distinct(entries.map(({ tail }) => variant.test(tail) ? tail : ""));
+    || distinct(entries.map(({ tail }) => !longTail.test(tail) && variant.test(tail) ? tail : ""));
 }
 
 // 显式主干只匹配一次。其余标题按词界生成至多三个候选，长主干优先，避免全库两两比较。
@@ -59,8 +90,10 @@ export function groupByTitle(active: ReadonlyMap<string, FamilyRecord>, ids: str
     const row = active.get(sku)!;
     const title = clean(row.title ?? "").toLowerCase();
     if (!title) continue;
+    byTitle.set(title, byTitle.has(title) ? "" : sku);
+    if (row.source === "page") continue;
     const parts = splitFamilyTitle(title);
-    const entry = { row, title, tail: parts?.tail ?? "", key };
+    const entry = { row, title, tail: parts?.tail ?? "" };
     entries.push(entry);
     if (!parts) continue;
     const { stem, tail } = parts;
@@ -70,43 +103,26 @@ export function groupByTitle(active: ReadonlyMap<string, FamilyRecord>, ids: str
     if (batch) batch.push(entry);
     else explicit.set(stem, [entry]);
   }
-  for (const { title, row } of entries) {
-    if (explicit.has(title)) byTitle.set(title, byTitle.has(title) ? "" : row.sku);
-  }
 
   function tryGroup(stem: string, batch: Entry[], separated: boolean) {
-    const members = separated && !byTitle.size ? batch : batch.filter(({ row }) => available(row.sku));
+    const members = batch.filter(({ row }) => available(row.sku));
     const real = separated && byTitle.get(stem);
     const parent = real && available(real) ? real : undefined;
     if (!members.length || (members.length < 2 && !parent)) return;
+    if (!variantEvidence(separated ? members : members.map((entry) =>
+      ({ ...entry, tail: entry.title.slice(stem.length).trim() })))) return;
     const first = members[0]!.row;
-    let prefix = members[0]!.key;
-    let shortest = prefix.length;
-    for (let index = 1; index < members.length; index++) {
-      const key = members[index]!.key;
-      shortest = Math.min(shortest, key.length);
-      let i = 0;
-      while (i < prefix.length && prefix[i] === key[i]) i++;
-      prefix = prefix.slice(0, i);
-    }
-    prefix = prefix.replace(/[-_./\s]+$/u, "");
-    // 只有一个变体时，不能把它自身的完整 SKU 当成共同前缀。
-    if (members.length === 1 && parent) {
-      if (!prefix.startsWith(parent.toLowerCase())) return;
-      prefix = parent.toLowerCase();
-    }
-    const affinity = prefix.length >= 3 && prefix.length >= shortest * 0.5;
-    if (prefix.length < shortest * 0.6 && /^[a-z]+$/.test(prefix)
-      && members.every(({ row }) => /^\d{2,}$/.test(row.sku.slice(prefix.length)))) return;
-    if (!affinity && !(separated && /^[a-z0-9]{2}/.test(prefix) && (threeWords.test(stem) || han(stem) >= 6)
-      && variantEvidence(members))) return;
-    const existing = bySku.get(prefix);
-    const inCluster = existing && members.some(({ row }) => row.sku === existing);
-    const key = parent || (inCluster ? existing : !existing && affinity ? first.sku.slice(0, prefix.length)
-      : first.handle?.trim() || first.product_id?.trim());
-    if (key && available(key) && (key === parent || !active.has(key) || members.some(({ row }) => row.sku === key))) {
-      add(key, members.map(({ row }) => row.sku));
-    }
+    const skus = members.map(({ row }) => row.sku);
+    const prefix = safeCommonSkuStem(parent && skus.length === 1 ? [parent, ...skus] : skus);
+    if (parent && skus.length === 1 && prefix !== parent) return;
+    const affinity = isPlausibleVariantStem(prefix, skus);
+    if (skus.filter((sku) => /.+CP$/i.test(sku)).length >= 2) return;
+    if (!affinity && (!separated || !/^[a-z0-9]{2}/i.test(prefix) || (!threeWords.test(stem) && han(stem) < 6)
+      || (/^[a-z]+$/i.test(prefix) && skus.some((sku) => /^[-_./]?\d/.test(sku.slice(prefix.length)))))) return;
+    const existing = bySku.get(prefix.toLowerCase());
+    const page = existing && active.get(existing)?.source === "page" ? existing : undefined;
+    const key = parent || (affinity && (!existing || page) ? page || prefix : first.handle?.trim() || first.product_id?.trim());
+    if (key && available(key) && (key === parent || key === page || !active.has(key) || skus.includes(key))) add(key, skus);
   }
 
   for (const [stem, batch] of explicit) tryGroup(stem, batch, true);
