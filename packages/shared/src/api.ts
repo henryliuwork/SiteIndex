@@ -44,6 +44,7 @@ import type {
   SkuRecord,
   SkuRuleExample,
   SkuStockView,
+  SkuUnmatchedKind,
   SkuUnmatchedReason,
   StockStatus,
   ValidationReport,
@@ -298,7 +299,18 @@ export interface SkuGroupingPreview {
     basis?: SkuFamilyBasis;
   }[];
   unmatched: number;
-  unmatched_samples?: { sku: string; title?: string; reason: SkuUnmatchedReason; suggested_parent?: string }[];
+  unmatched_samples?: {
+    sku: string;
+    title?: string;
+    reason: SkuUnmatchedReason;
+    suggested_parent?: string;
+    kind?: SkuUnmatchedKind;
+    source?: "feed" | "page";
+  }[];
+  /** 页面发现且无子变体的商品数量（暂不处理，不计入 Feed 未归组 unmatched）。 */
+  page_discovered?: number;
+  /** 最多展示 200 条暂不处理的页面发现商品。 */
+  page_discovered_samples?: { sku: string; title?: string }[];
   conflicts?: {
     sku: string;
     chosen_parent: string;
@@ -312,11 +324,19 @@ export interface SkuGroupingPreview {
 
 export type { SkuRuleExample } from "./models";
 
+export interface SkuRuleSuggestionOptions {
+  mode?: SkuGroupingMode;
+  existing_rule?: SkuGroupingRule;
+  use_title_prefix?: boolean;
+}
+
 export interface SkuRuleSuggestionResult {
   ok: boolean;
   manual_only?: boolean;
   manual_count?: number;
   rule_branch_count?: number;
+  preserved_existing_rule?: boolean;
+  added_children?: number;
   rule?: SkuGroupingRule;
   summary?: string;
   reason?: string;
@@ -1182,7 +1202,11 @@ export interface SiteIndexApi {
     previewGrouping(id: ProjectId, rule: SkuGroupingRule): Promise<SkuGroupingPreview>;
     /** 按给定配置预览父子关系，不写入项目。 */
     previewFamilies?(id: ProjectId, config: SkuGroupingConfig): Promise<SkuGroupingPreview>;
-    suggestRule?(id: ProjectId, examples: SkuRuleExample[]): Promise<SkuRuleSuggestionResult>;
+    suggestRule?: (
+      id: ProjectId,
+      examples: SkuRuleExample[],
+      options?: SkuRuleSuggestionOptions,
+    ) => Promise<SkuRuleSuggestionResult>;
   };
   products: {
     list(id: ProjectId, q: ListQuery<ProductFilters>): Promise<PageResult<ProductView>>;

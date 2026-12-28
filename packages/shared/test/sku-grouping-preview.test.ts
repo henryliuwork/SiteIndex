@@ -1,5 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import type { SkuFamilyBasis, SkuFamilyReason } from "@siteindex/shared";
+import type {
+  SkuFamilyBasis, SkuFamilyReason, SkuGroupingMode, SkuRuleSuggestionOptions, SkuUnmatchedKind, SkuUnmatchedReason,
+} from "@siteindex/shared";
 import type { ProductFilters, ProjectId, SiteIndexApi, SkuGroupingPreview, SkuRuleExample, SkuRuleSuggestionResult } from "../src/api";
 import type { SiteConfig, SkuGroupingConfig, SkuGroupingRule } from "../src/models";
 
@@ -86,6 +88,31 @@ describe("SKU grouping preview contract", () => {
     expect(JSON.parse(JSON.stringify(preview))).toStrictEqual(preview);
   });
 
+  it("round-trips page discoveries separately from unmatched feed samples", () => {
+    type Unmatched = NonNullable<SkuGroupingPreview["unmatched_samples"]>[number];
+    expectTypeOf<SkuUnmatchedReason>().toEqualTypeOf<
+      "single_product" | "no_rule_match" | "collision_skipped" | "grouping_off"
+    >();
+    expectTypeOf<SkuUnmatchedKind>().toEqualTypeOf<SkuUnmatchedReason | "page_discovered">();
+    expectTypeOf<Unmatched["reason"]>().toEqualTypeOf<SkuUnmatchedReason>();
+    expectTypeOf<Unmatched["kind"]>().toEqualTypeOf<SkuUnmatchedKind | undefined>();
+    expectTypeOf<Unmatched["source"]>().toEqualTypeOf<"feed" | "page" | undefined>();
+    expectTypeOf<SkuGroupingPreview["page_discovered"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<SkuGroupingPreview["page_discovered_samples"]>().toEqualTypeOf<
+      { sku: string; title?: string }[] | undefined
+    >();
+    const preview: SkuGroupingPreview = {
+      parents: 0, children: 0, samples: [],
+      unmatched: 1,
+      unmatched_samples: [
+        { sku: "DMBF125CP", reason: "single_product", kind: "single_product", source: "feed" },
+      ],
+      page_discovered: 2,
+      page_discovered_samples: [{ sku: "DMBF176CP", title: "示例商品" }, { sku: "DMBF203CP" }],
+    };
+    expect(JSON.parse(JSON.stringify(preview))).toStrictEqual(preview);
+  });
+
   it("round-trips title matching and three example pairs including a manual exception", () => {
     expectTypeOf<SkuGroupingConfig["use_title_prefix"]>().toEqualTypeOf<boolean | undefined>();
     expectTypeOf<SkuGroupingConfig["examples"]>().toEqualTypeOf<SkuRuleExample[] | undefined>();
@@ -155,10 +182,35 @@ describe("SKU grouping preview contract", () => {
     expect(filters.map(filter => filter.family_role)).toEqual([undefined, "parent", "child", "single"]);
   });
 
-  it("supports a suggested rule with a preview or a failure reason alone", () => {
-    expectTypeOf<NonNullable<SkuApi["suggestRule"]>>().toEqualTypeOf<
-      (id: ProjectId, examples: SkuRuleExample[]) => Promise<SkuRuleSuggestionResult>
+  it("supports legacy and incremental rule suggestions with serializable options and results", async () => {
+    type SuggestRule = NonNullable<SkuApi["suggestRule"]>;
+    expectTypeOf<SuggestRule>().toEqualTypeOf<
+      (id: ProjectId, examples: SkuRuleExample[], options?: SkuRuleSuggestionOptions) => Promise<SkuRuleSuggestionResult>
     >();
+    expectTypeOf<SkuRuleSuggestionOptions>().toEqualTypeOf<{
+      mode?: SkuGroupingMode;
+      existing_rule?: SkuGroupingRule;
+      use_title_prefix?: boolean;
+    }>();
+    expectTypeOf<SkuRuleSuggestionResult["preserved_existing_rule"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<SkuRuleSuggestionResult["added_children"]>().toEqualTypeOf<number | undefined>();
+
+    const examples = [{ parent: "DMBF125CP", child: "DMBF125CP01B" }];
+    const options: SkuRuleSuggestionOptions = {
+      mode: "auto", existing_rule: { type: "regex", value: "^(DMBF176CP)[0-9]{2}[A-Z]$" }, use_title_prefix: false,
+    };
+    const legacy: SuggestRule = async (_id: ProjectId, _examples: SkuRuleExample[]) => ({ ok: true });
+    const suggestRule: SuggestRule = async (id, pairs, opts) => {
+      if (!opts) return legacy(id, pairs);
+      return { ok: true, preserved_existing_rule: !!opts.existing_rule, added_children: pairs.length };
+    };
+    expect(await suggestRule("demo", examples)).toStrictEqual({ ok: true });
+    const result = await suggestRule("demo", examples, options);
+    expect(result).toStrictEqual({ ok: true, preserved_existing_rule: true, added_children: 1 });
+    expect(JSON.parse(JSON.stringify({ options, result }))).toStrictEqual({ options, result });
+  });
+
+  it("supports a suggested rule with a preview or a failure reason alone", () => {
     const example: SkuRuleExample = { parent: "DEMO", child: "DEMO-A" };
     const success: SkuRuleSuggestionResult = {
       ok: true,
