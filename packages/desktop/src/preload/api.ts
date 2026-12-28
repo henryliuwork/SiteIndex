@@ -10,6 +10,7 @@ const IPC_ERROR_PREFIX = "__SITEINDEX_IPC_ERROR__:";
 type UiStateApi = NonNullable<SiteIndexApi["uiState"]>;
 type UpdatesApi = NonNullable<SiteIndexApi["updates"]>;
 type McpHostApi = NonNullable<SiteIndexApi["mcpHost"]>;
+type McpServersApi = NonNullable<SiteIndexApi["mcpServers"]>;
 type SkuApi = NonNullable<SiteIndexApi["sku"]>;
 type WorkspaceApi = NonNullable<SiteIndexApi["workspace"]>;
 type MediaApi = NonNullable<SiteIndexApi["media"]>;
@@ -71,6 +72,13 @@ export function createApiBridge(transport: IpcTransport): SiteIndexApi {
       stop: () => invoke<McpHostApi["stop"]>("mcpHost.stop"),
       createKey: (...args) => invoke<McpHostApi["createKey"]>("mcpHost.createKey", ...args),
       revokeKey: (...args) => invoke<McpHostApi["revokeKey"]>("mcpHost.revokeKey", ...args),
+    },
+    mcpServers: {
+      list: (...args) => invoke<McpServersApi["list"]>("mcpServers.list", ...args),
+      getJson: (...args) => invoke<McpServersApi["getJson"]>("mcpServers.getJson", ...args),
+      upsertJson: (...args) => invoke<McpServersApi["upsertJson"]>("mcpServers.upsertJson", ...args),
+      remove: (...args) => invoke<McpServersApi["remove"]>("mcpServers.remove", ...args),
+      test: (...args) => invoke<McpServersApi["test"]>("mcpServers.test", ...args),
     },
     app: {
       version: () => invoke<SiteIndexApi["app"]["version"]>("app.version"),

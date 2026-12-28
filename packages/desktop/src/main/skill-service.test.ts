@@ -42,6 +42,7 @@ function skillService(
     homeDirectory,
     listProjects: async () => projects,
     getPlatforms: async () => platforms,
+    assertProjectStorageLocal: async () => undefined,
   });
 }
 
@@ -54,9 +55,10 @@ describe("desktop skill service", () => {
     const root = await temporaryDirectory("siteindex-skill-official-legacy-");
     const projectPath = path.join(root, "project");
     const skillsRoot = path.join(projectPath, SITEINDEX_SKILLS_DIR);
-    const source = fileURLToPath(new URL("../../../../skills/", import.meta.url));
+    const source = path.join(root, "bundled");
     const legacy = (await readFile(new URL("./fixtures/blog-writer-v1.1.0.md", import.meta.url), "utf8")).replace(/\n/g, "\r\n");
     await projectConfig(projectPath);
+    await writeSkill(source, "blog-writer", "1.5.0", "\n# Bundled blog-writer\n");
     await mkdir(path.join(skillsRoot, "blog-writer"), { recursive: true });
     await writeFile(path.join(skillsRoot, "blog-writer", "SKILL.md"), legacy);
     await writeFile(path.join(skillsRoot, "manifest.json"), JSON.stringify({ version: 1, skills: { "blog-writer": "1.1.0" } }));
@@ -76,10 +78,11 @@ describe("desktop skill service", () => {
     const root = await temporaryDirectory("siteindex-skill-edited-legacy-");
     const projectPath = path.join(root, "project");
     const skillsRoot = path.join(projectPath, SITEINDEX_SKILLS_DIR);
-    const source = fileURLToPath(new URL("../../../../skills/", import.meta.url));
+    const source = path.join(root, "bundled");
     const legacy = `${await readFile(new URL("./fixtures/blog-writer-v1.1.0.md", import.meta.url), "utf8")}\nLocal note\n`;
     const manifestText = JSON.stringify({ version: 1, skills: { "blog-writer": "1.1.0" } });
     await projectConfig(projectPath);
+    await writeSkill(source, "blog-writer", "1.5.0", "\n# Bundled blog-writer\n");
     await mkdir(path.join(skillsRoot, "blog-writer"), { recursive: true });
     await writeFile(path.join(skillsRoot, "blog-writer", "SKILL.md"), legacy);
     await writeFile(path.join(skillsRoot, "manifest.json"), manifestText);
@@ -246,28 +249,29 @@ describe("desktop skill service", () => {
 
   it("reads the bundled skill metadata and exposes the CLI fallback instructions", async () => {
     const service = skillService(
-      path.resolve(process.cwd(), "skills"),
+      fileURLToPath(new URL("../../../../skills/", import.meta.url)),
       await temporaryDirectory("siteindex-skill-home-"),
       [],
     );
     const skills = await service.list();
     expect(skills).toHaveLength(10);
+    expect(skills.every((skill) => skill.name.startsWith("siteindex-"))).toBe(true);
     expect(skills.every((skill) => skill.reads.length > 0)).toBe(true);
     for (const [name, version] of [
       ["siteindex-data", "1.8.0"],
-      ["seo-audit", "1.0.0"],
-      ["blog-writer", "1.5.0"],
+      ["siteindex-seo-audit", "1.0.0"],
+      ["siteindex-blog-writer", "1.5.0"],
       ["siteindex-edm-plan", "1.4.0"],
       ["siteindex-edm-build", "1.5.0"],
       ["siteindex-edm-mc-send", "1.1.3"],
-      ["sku-media-enrich", "2.0.0"],
-      ["stock-report", "1.4.0"],
-      ["page-design", "1.2.0"],
-      ["link-prospect", "1.2.0"],
+      ["siteindex-sku-media-enrich", "2.0.0"],
+      ["siteindex-stock-report", "1.4.0"],
+      ["siteindex-page-design", "1.2.0"],
+      ["siteindex-link-prospect", "1.2.0"],
     ]) {
       expect(skills.find((skill) => skill.name === name)?.version).toBe(version);
     }
-    const seoAudit = await service.get("seo-audit");
+    const seoAudit = await service.get("siteindex-seo-audit");
     expect(seoAudit.info.reads).toContain("DATA_ROOT/seo/issues.jsonl");
     expect(seoAudit.info.writes).toEqual(["DATA_ROOT/content/keywords.jsonl"]);
     expect(seoAudit.body).toContain("DATA_ROOT/seo/issues.jsonl");
@@ -301,13 +305,13 @@ describe("desktop skill service", () => {
     expect(mcSend.body).toContain("未验证的 `*-draft.html` 不可推送");
     expect(mcSend.body).toContain("placeholder.png");
     expect(mcSend.body).toContain("mcusercontent.com");
-    expect(mcSend.body).toContain("sku-media-enrich");
+    expect(mcSend.body).toContain("siteindex-sku-media-enrich");
     expect(mcSend.body).toContain("平台 `paused` 与本地 `scheduled` 记录的差异");
     expect(mcSend.body).toContain("siteindex ledger upsert <project> edm_campaigns");
     expect(mcSend.body).toContain("才写 `sent`");
     const reliability = mcSend.body.match(/## 可靠性经验（27 条）([\s\S]*?)(?=\n## )/)?.[1] ?? "";
     expect([...reliability.matchAll(/^\d+\.\s/gm)]).toHaveLength(27);
-    const blogWriter = await service.get("blog-writer");
+    const blogWriter = await service.get("siteindex-blog-writer");
     expect(blogWriter.body).toContain("3–5 个已有 URL");
     expect(blogWriter.body).toContain("模式二：按计划关键词起草新博客审阅稿");
     expect(blogWriter.body).toContain("workspace.paths.outputs");
@@ -316,15 +320,15 @@ describe("desktop skill service", () => {
     const remoteData = await service.get("siteindex-data");
     expect(remoteData.body).toContain("工具只由 Desktop MCP Host 的 operations 授权提供");
     expect(remoteData.body).toContain("不要把远程 operations 工具描述成本机 stdio 能力");
-    const stock = await service.get("stock-report");
+    const stock = await service.get("siteindex-stock-report");
     expect(stock.body).toContain("仅远程 MCP 的只读分析");
     const remoteEdmPlan = await service.get("siteindex-edm-plan");
     expect(remoteEdmPlan.body).toContain("仅远程 MCP 的只读选品");
     const edmBuildBoundary = await service.get("siteindex-edm-build");
     expect(edmBuildBoundary.body).toContain("仅远程 MCP 的边界");
-    expect(skills.find((skill) => skill.name === "sku-media-enrich")?.version).toBe("2.0.0");
-    expect(skills.find((skill) => skill.name === "stock-report")?.writes).toEqual([]);
-    const stockReport = await service.get("stock-report");
+    expect(skills.find((skill) => skill.name === "siteindex-sku-media-enrich")?.version).toBe("2.0.0");
+    expect(skills.find((skill) => skill.name === "siteindex-stock-report")?.writes).toEqual([]);
+    const stockReport = await service.get("siteindex-stock-report");
     expect(stockReport.info.version).toBe("1.4.0");
     expect(stockReport.info.reads).toContain("DATA_ROOT/views/sku_stock.jsonl");
     expect(stockReport.body).toContain("siteindex changes <project> --since <runId> --json");
@@ -335,22 +339,33 @@ describe("desktop skill service", () => {
     expect(stockReport.body).toContain("mapping_confirmation");
     expect(stockReport.body).toContain("DATA_ROOT/erp/confirmed-mappings.json");
     expect(stockReport.body).toContain("同类、同一时间窗的可比销量与可售证据");
-    const pageDesign = await service.get("page-design");
+    const pageDesign = await service.get("siteindex-page-design");
     expect(pageDesign.info.version).toBe("1.2.0");
     expect(pageDesign.info.writes).toEqual([]);
     expect(pageDesign.body).toContain("color.roles");
     expect(pageDesign.body).toContain("1440px");
     expect(pageDesign.body).toContain("390px");
-    const linkProspect = await service.get("link-prospect");
+    const linkProspect = await service.get("siteindex-link-prospect");
     expect(linkProspect.info.version).toBe("1.2.0");
     expect(linkProspect.body).toContain("siteindex ledger upsert <project> outreach");
-    for (const retiredName of ["edm-builder", "siteindex-edm-manual-image", "project-readme"]) {
+    for (const retiredName of [
+      "edm-builder",
+      "siteindex-edm-manual-image",
+      "project-readme",
+      "blog-writer",
+      "seo-audit",
+      "sku-media-enrich",
+      "stock-report",
+      "page-design",
+      "link-prospect",
+    ]) {
       expect(skills.some((skill) => skill.name === retiredName)).toBe(false);
       await expect(service.get(retiredName)).rejects.toMatchObject({ code: "CONFIG_INVALID" });
     }
     const data = await service.get("siteindex-data");
     expect(data.info.version).toBe("1.8.0");
     expect(data.body).toContain("README 用户维护区块编辑边界");
+    expect(data.body).toContain("本月重点与注意事项（兼容旧标题『当前重点』）");
     expect(data.body).toContain("UTF-8 无 BOM、LF 换行");
     expect(data.body).toContain("siteindex todo brief <project> --period daily --json");
     expect(data.body).toContain("siteindex todo brief <project> --period weekly --json");
@@ -371,13 +386,13 @@ describe("desktop skill service", () => {
     }
   });
 
-  it("consolidates manual image CLI safety and discount tier tags into sku-media-enrich v2.0.0", async () => {
+  it("consolidates manual image CLI safety and discount tier tags into siteindex-sku-media-enrich v2.0.0", async () => {
     const service = skillService(
-      path.resolve(process.cwd(), "skills"),
+      fileURLToPath(new URL("../../../../skills/", import.meta.url)),
       await temporaryDirectory("siteindex-manual-image-home-"),
       [],
     );
-    const enrich = await service.get("sku-media-enrich");
+    const enrich = await service.get("siteindex-sku-media-enrich");
 
     expect(enrich.info.version).toBe("2.0.0");
     expect(enrich.info.reads).toContain("DATA_ROOT/catalog/skus.jsonl");
@@ -585,6 +600,71 @@ describe("desktop skill service", () => {
     for (const name of retiredNames) {
       const installedPath = path.join(homeDirectory, ".agents", "skills", name, "SKILL.md");
       await expect(readFile(installedPath, "utf8")).resolves.toBe(originals.get(name));
+    }
+  });
+
+  it("retires the 6 legacy unprefixed skill names when using bundled skills while preserving existing user copies", async () => {
+    const root = await temporaryDirectory("siteindex-skill-renamed-retired-");
+    const homeDirectory = path.join(root, "home");
+    const projectPath = path.join(root, "project");
+    await projectConfig(projectPath);
+    const legacyPairs = [
+      ["blog-writer", "siteindex-blog-writer"],
+      ["seo-audit", "siteindex-seo-audit"],
+      ["sku-media-enrich", "siteindex-sku-media-enrich"],
+      ["stock-report", "siteindex-stock-report"],
+      ["page-design", "siteindex-page-design"],
+      ["link-prospect", "siteindex-link-prospect"],
+    ] as const;
+    const originals = new Map<string, string>();
+    for (const [legacyName] of legacyPairs) {
+      await writeSkill(path.join(projectPath, SITEINDEX_SKILLS_DIR), legacyName, "1.0.0", `\n# Legacy ${legacyName}\n`);
+      const filePath = path.join(projectPath, SITEINDEX_SKILLS_DIR, legacyName, "SKILL.md");
+      originals.set(legacyName, await readFile(filePath, "utf8"));
+    }
+
+    const service = skillService(
+      fileURLToPath(new URL("../../../../skills/", import.meta.url)),
+      homeDirectory,
+      [{ id: "demo" as ProjectId, path: projectPath }],
+    );
+
+    const listed = await service.list();
+    expect(listed.filter((item) => !item.retired)).toHaveLength(10);
+    for (const [legacyName, replacementName] of legacyPairs) {
+      expect(listed).toContainEqual(
+        expect.objectContaining({
+          name: legacyName,
+          retired: true,
+          has_update: false,
+          description: expect.stringContaining(replacementName),
+        }),
+      );
+      await expect(service.get(legacyName)).resolves.toMatchObject({
+        info: {
+          name: legacyName,
+          retired: true,
+          description: expect.stringContaining(replacementName),
+        },
+        body: expect.stringContaining(replacementName),
+      });
+      await expect(service.targets(legacyName)).resolves.toContainEqual(
+        expect.objectContaining({
+          target_id: "project:demo",
+          retired: true,
+        }),
+      );
+      await expect(service.install(legacyName, "project:demo")).rejects.toMatchObject({
+        code: "CONFIG_INVALID",
+      });
+    }
+
+    await service.syncAllProjects();
+    for (const [legacyName, replacementName] of legacyPairs) {
+      const legacyFile = path.join(projectPath, SITEINDEX_SKILLS_DIR, legacyName, "SKILL.md");
+      const activeFile = path.join(projectPath, SITEINDEX_SKILLS_DIR, replacementName, "SKILL.md");
+      await expect(readFile(legacyFile, "utf8")).resolves.toBe(originals.get(legacyName));
+      await expect(readFile(activeFile, "utf8")).resolves.toContain(`name: ${replacementName}`);
     }
   });
 });

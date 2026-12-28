@@ -1,5 +1,5 @@
 ---
-name: stock-report
+name: siteindex-stock-report
 version: 1.4.0
 description: 根据库存、变化事件与运行记录回答库存问题并生成日报、周报或趋势分析；只读。
 reads:
@@ -17,7 +17,7 @@ reads:
 writes: []
 ---
 
-# stock-report
+# siteindex-stock-report
 
 先遵循 siteindex-data 的数据格式与不编造规则。本 skill 只读取数据并在回复中交付分析，不写文件或台账。
 

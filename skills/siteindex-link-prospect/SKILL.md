@@ -1,5 +1,5 @@
 ---
-name: link-prospect
+name: siteindex-link-prospect
 version: 1.2.0
 description: 按用户给定方向核实外链与联盟合作候选站点证据，通过 outreach 台账去重并在用户确认后登记进展（可选对接 LinkFlow）。
 reads:
@@ -9,7 +9,7 @@ writes:
   - DATA_ROOT/ledgers/outreach.jsonl
 ---
 
-# link-prospect
+# siteindex-link-prospect
 
 先遵循 `siteindex-data` 的数据格式、路径解析与不编造规则。本 Skill 同时适用于 SEO 外链拓展与 `05-affiliate` 联盟/测评红人/内容合作伙伴搜集去重，支持纯本地 `outreach.jsonl` 台账管理，也可按项目配置可选对接 LinkFlow。
 

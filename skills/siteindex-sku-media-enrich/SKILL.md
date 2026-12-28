@@ -1,5 +1,5 @@
 ---
-name: sku-media-enrich
+name: siteindex-sku-media-enrich
 version: 2.0.0
 description: 统一维护商品标签、EDM 优先级与折扣档位，并通过 SiteIndex CLI 排查图片缺口/待转换与设置 SKU 手动首图。
 reads:
@@ -14,7 +14,7 @@ writes:
   - DATA_ROOT/ledgers/sku_media.csv
 ---
 
-# sku-media-enrich
+# siteindex-sku-media-enrich
 
 先读当前项目 `README.md`，遵循 `siteindex-data` 解析 `DATA_ROOT` 与不编造规则。本 Skill（v2.0+）统一负责两类商品台账维护：**商品标签/EDM 优先级/折扣档位（`sku_tags.csv`）**，以及 **EDM 图片缺口（「待转换」）排查与 SKU 手动首图设置（`sku_media.csv`）**。
 

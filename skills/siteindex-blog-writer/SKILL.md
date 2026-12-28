@@ -1,5 +1,5 @@
 ---
-name: blog-writer
+name: siteindex-blog-writer
 version: 1.5.0
 description: 按 SEO 与内容证据筛选已有博客生成更新审阅稿并同 URL 复核，或基于计划关键词与项目真实商品/政策事实起草新博客草稿。
 reads:
@@ -23,11 +23,11 @@ writes:
   - DATA_ROOT/content/keywords.jsonl
 ---
 
-# blog-writer
+# siteindex-blog-writer
 
 遵循 `siteindex-data` 的路径、排序和不编造规则。任务指令若已给出文章 URL、计划关键词或来源快照范围，以该对象和范围为准；不要换目标或扩展日期窗。
 
-- **与 `seo-audit` 的职责边界**：本 Skill 专注博客文章（模式一：已有博客翻新审阅稿与同 URL 复核；模式二：按计划关键词起草新博客审阅稿）。非博客的首页、分类页（`collection`）、商品落地页（`product`）On-Page SEO、孤岛页内链及全站技术与收录诊断交给 `seo-audit`。
+- **与 `siteindex-seo-audit` 的职责边界**：本 Skill 专注博客文章（模式一：已有博客翻新审阅稿与同 URL 复核；模式二：按计划关键词起草新博客审阅稿）。非博客的首页、分类页（`collection`）、商品落地页（`product`）On-Page SEO、孤岛页内链及全站技术与收录诊断交给 `siteindex-seo-audit`。
 
 ## 读取什么
 

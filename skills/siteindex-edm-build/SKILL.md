@@ -39,7 +39,7 @@ writes:
 3. 使用“复制本期选品给 Agent”交接时，内容只包含用户勾选的 SKU，并直接用于填充，包括商品名称、链接、实际图片 URL 与来源、价格与币种、库存状态和最后核验时间；每个 SKU 的显式图片来源选择是最终结果，不替换 URL、不按旧的主题筛选规则重新选品，也不要求逐项确认。“复制图片 URL”只复制逐行 URL，供用户直接粘贴，不作为完整选品交接。没有显式来源选择时沿用项目数据给出的实际图片。其他产品事实只从映射的数据或用户材料读取，不得编造。
 4. 仅在模板选择确有歧义，或必填内容在用户材料、模板和已配置数据中都缺失/冲突时，提出针对缺项的简短问题；不要求用户重复已给材料，不为完整资料强制补写 `edm.profile`。
 5. 草稿和配套审阅清单优先写入用户当次指定或 README 约定的待审位置；否则使用 `workspace.paths.outputs`（若映射为审阅收件箱），再否则写入 `workspace.paths.edm.emails`。HTML 以 `-draft.html` 结尾。只在无冲突时写入，不覆盖模板或已有草稿、不创建平行目录。按批准的 `campaign_id` 幂等更新 `DATA_ROOT/ledgers/edm_campaigns.jsonl`，只写 DATA_SPEC 声明字段；可验证的 `handles` 从商品视图读取。SKU、模板来源、证据与审批清单放在同一待审草稿旁的清单中，不增加台账字段。若同一 campaign_id 已有 sent 或 scheduled 行，不得将其状态改为 draft；仅新活动的本地草稿可登记为 draft。只产出本地草稿，不自动改成 ready、不排期、不发送。
-6. 成稿前按批准活动检查主题、subject 与 preview text；逐项核对商品 URL、图片 URL、CTA 与模板链接均来自批准计划、用户交接或项目数据。支持读取 `DATA_ROOT/ledgers/sku_tags.csv` 的 `discount_tier`：当已批准活动明确声明按折扣档位计算折后价时核对档位与算式一致，无批准折扣规则时不凭 `discount_tier` 自行打折。当所选商品图片为 `.webp` 等标记为「待转换」的源图时，允许在本地 `-draft.html` 中保留预览，同时必须在配套审阅清单中明确标注「图片待转换（推送 Mailchimp 前须经 WordPress 转换或由 `sku-media-enrich` 替换为 JPG/PNG 首图）」。缺失或冲突时列入审阅清单，不猜测或换链。
+6. 成稿前按批准活动检查主题、subject 与 preview text；逐项核对商品 URL、图片 URL、CTA 与模板链接均来自批准计划、用户交接或项目数据。支持读取 `DATA_ROOT/ledgers/sku_tags.csv` 的 `discount_tier`：当已批准活动明确声明按折扣档位计算折后价时核对档位与算式一致，无批准折扣规则时不凭 `discount_tier` 自行打折。当所选商品图片为 `.webp` 等标记为「待转换」的源图时，允许在本地 `-draft.html` 中保留预览，同时必须在配套审阅清单中明确标注「图片待转换（推送 Mailchimp 前须经 WordPress 转换或由 `siteindex-sku-media-enrich` 替换为 JPG/PNG 首图）」。缺失或冲突时列入审阅清单，不猜测或换链。
 7. WordPress 上传是单独的可选操作，只在用户明确要求时使用；REST 配置或应用程序密码缺失时标为“未启用”，不得阻止普通复制、选品交接或草稿生成，也不得主动索要凭据。
 
 ## 旧模式准备步骤（用户交接优先级满足时跳过）
@@ -159,7 +159,7 @@ V4 每张产品卡有 **2 处链接实例**，必须全部一致更新：
 商品名称、链接、图片 URL、价格、币种、库存与最后核验时间直接使用 workspace.paths.edm.sku_index 的资料或用户交接；不从其他项目补齐。
 邮件中的图片 URL 使用选品资料或用户提供的有效地址；不得构造 URL、替换成域名占位值或生成图片地址。
 只使用本次交接材料明确选择的 SKU；短描述须有项目数据或用户资料支持，不得自行补写商品事实。
-缺少图片或必填字段时标注待补，并就缺项提问；若商品源图为 `.webp` 等「待转换」格式，可在 `-draft.html` 保留本地预览并在配套审阅清单中显式标注「图片待转换（推送 Mailchimp 前须经 WordPress 转换或由 `sku-media-enrich` 替换为 JPG/PNG 首图）」；不得创建虚构图片 URL 或修改 SiteIndex 自动维护的数据。
+缺少图片或必填字段时标注待补，并就缺项提问；若商品源图为 `.webp` 等「待转换」格式，可在 `-draft.html` 保留本地预览并在配套审阅清单中显式标注「图片待转换（推送 Mailchimp 前须经 WordPress 转换或由 `siteindex-sku-media-enrich` 替换为 JPG/PNG 首图）」；不得创建虚构图片 URL 或修改 SiteIndex 自动维护的数据。
 - **index 的库存/URL 可能过期**：曾发现标 `已下架` 的条目其实只是产品页 slug 变了（线上仍在售）。邮件里**已在用的产品 URL 保留不动**，换图时只换 `img src`；index 状态与线上冲突时以线上产品页为准并告知用户，不要因 index 的 `已下架` 直接换掉整张卡。
 - 需要现拉线上数据（index 没有该 SKU）时用浏览器/抓取产品页取 `<h1>` 标题（去掉品牌前缀）、价格、颜色、SKU（从 URL slug 提取）；**图片仍要走上面的"未录入"流程**，不要直接用站点图。
 生成 HTML 后先检查转义、闭合标签和必需 token；不要执行页面脚本或访问外部站点补数据。
@@ -214,7 +214,7 @@ Campaign CTA 在 body 中 edu 共 5 处：hero 图片链接、hero 按钮 mso fa
 | D 移动端 | `@media` 存在；max-width 符合配置；断点齐备；图 `max-width:100%`；正文字号移动端可读（约 14px） | 部分 |
 | E 品牌 | 主/次/强调色、背景色、字体、logo URL、max-width 与配置一致 | 是（logo 404 只报告） |
 | F 链接 | 所有 `<a>` 有有效 href；品牌链接带 UTM；退订格式正确；无 `javascript:`/可疑 URL；绝对 URL | 部分 |
-| G 产品 | SKU 存在于清单；价格非 0/非空；折后价算式（及批准档位 `discount_tier`）正确；图 URL 与产品 URL 可访问（`.webp` 待转换源图在草稿校验报告中标明推送前需转换或由 `sku-media-enrich` 替换 JPG/PNG 首图） | 仅折后价（其余报告） |
+| G 产品 | SKU 存在于清单；价格非 0/非空；折后价算式（及批准档位 `discount_tier`）正确；图 URL 与产品 URL 可访问（`.webp` 待转换源图在草稿校验报告中标明推送前需转换或由 `siteindex-sku-media-enrich` 替换 JPG/PNG 首图） | 仅折后价（其余报告） |
 该项按项目配置处理，不包含固定站点资料。
 实体写法统一用 `&amp;`、`&mdash;`、`&rsquo;`。
 ## E2. 问题处理

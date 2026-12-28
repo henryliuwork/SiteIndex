@@ -27,6 +27,7 @@ export interface IpcDependencies {
   uiState: UiStateStore;
   updates: UpdateService;
   mcpHost?: NonNullable<SiteIndexApi["mcpHost"]>;
+  mcpServers?: NonNullable<SiteIndexApi["mcpServers"]>;
   core: CoreService;
   projects: ProjectCatalog;
   /** Optional test seam; production defaults to Core's authoritative classifier. */

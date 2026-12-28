@@ -1,5 +1,5 @@
 ---
-name: page-design
+name: siteindex-page-design
 version: 1.2.0
 description: 基于项目三平台设计规范（Token v2、品牌视觉手册、双视口截图与邮件安全样式）制作专题页、Banner 或初始化邮件模板视觉稿。
 reads:
@@ -16,7 +16,7 @@ reads:
 writes: []
 ---
 
-# page-design
+# siteindex-page-design
 
 先读 `README.md` 与 `_site-index/workspace.json` 解析 `DATA_ROOT` 及工作区逻辑路径，遵循 `siteindex-data` 的数据格式与不编造规则。本 Skill 对接 Shopify、Magento、WooCommerce 三平台统一的 Token v2 设计规范，只输出待审视觉与代码副本，不改写 `DATA_ROOT/design/` 或其他索引数据。
 

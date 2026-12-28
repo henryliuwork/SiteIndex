@@ -14,6 +14,7 @@ import { createInventoryHandlers } from "./inventory.js";
 import { createJobsHandlers } from "./jobs.js";
 import { createMediaHandlers } from "./media.js";
 import { createMcpHostHandlers } from "./mcp-host.js";
+import { createMcpServersHandlers } from "./mcp-servers.js";
 import { createOverviewHandlers } from "./overview.js";
 import { createProductsHandlers } from "./products.js";
 import { createProjectsHandlers } from "./projects.js";
@@ -35,6 +36,7 @@ export function createIpcHandlerImplementations(context: IpcContext, erpFetch?: 
     ...createAppHandlers(),
     ...createUpdatesHandlers(context),
     ...createMcpHostHandlers(context),
+    ...createMcpServersHandlers(context),
     ...createSettingsHandlers(context),
     ...createUiStateHandlers(context),
     ...createTodosHandlers(context),

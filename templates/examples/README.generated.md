@@ -1,7 +1,7 @@
 # Sample Store · 项目说明
 
 > 本文件是 shop.example.test 项目的总入口。任何 agent 接入时先完整阅读本文件。
-> 「项目概况 / 当前重点 / 工作规则与偏好」由用户维护；带 `siteindex:auto` 标记的区块由 SiteIndex 自动生成，不要手动修改。
+> 「项目概况 / 本月重点与注意事项 / 工作规则与偏好」由用户维护；带 `siteindex:auto` 标记的区块由 SiteIndex 自动生成，不要手动修改。
 
 ## 项目概况
 Outdoor & garden supplies for everyday home use.
@@ -11,7 +11,7 @@ Outdoor & garden supplies for everyday home use.
 - 目标人群：Home & garden shoppers, gift buyers
 - 文案调性：Clear, practical, friendly; short sentences
 
-## 当前重点
+## 本月重点与注意事项
 - 本月：季节主题 EDM；补齐核心分类落地页与选品指南博客
 
 ## 工作规则与偏好
@@ -39,13 +39,13 @@ _更新于 2026-10-21 02:04 · 每日同步：成功_
 | 任务 | Skill | 读取 | 台账 / 交付 |
 |---|---|---|---|
 | 查询、简报与数据规则（含 README 用户区块边界） | .siteindex-skills/siteindex-data/SKILL.md | README.md、index/context-brief.md | 仅允许的 index 台账；README 用户区块须先确认 |
-| 全站技术与分类/商品落地页 SEO 诊断 | .siteindex-skills/seo-audit/SKILL.md | index/seo/、index/catalog/、index/views/products.jsonl | 关键词台账；审阅稿位置由用户指定 |
-| 已有博客更新与新博客起草 | .siteindex-skills/blog-writer/SKILL.md | index/content/、index/seo/pages.jsonl、index/views/products.jsonl | 关键词台账；草稿位置由用户指定 |
+| 全站技术与分类/商品落地页 SEO 诊断 | .siteindex-skills/siteindex-seo-audit/SKILL.md | index/seo/、index/catalog/、index/views/products.jsonl | 关键词台账；审阅稿位置由用户指定 |
+| 已有博客更新与新博客起草 | .siteindex-skills/siteindex-blog-writer/SKILL.md | index/content/、index/seo/pages.jsonl、index/views/products.jsonl | 关键词台账；草稿位置由用户指定 |
 | 写 EDM（策划 / 草稿 / 平台推送） | .siteindex-skills/siteindex-edm-plan/SKILL.md · siteindex-edm-build · siteindex-edm-mc-send | index/views/products.jsonl、index/ledgers/edm_campaigns.jsonl | campaign 台账；文件位置由本节约定或用户指定 |
-| 商品标签、折扣档位与手动首图 | .siteindex-skills/sku-media-enrich/SKILL.md | index/catalog/skus.jsonl、index/ledgers/ | index/ledgers/sku_tags.csv、sku_media.csv |
-| 库存汇报与变更对比 | .siteindex-skills/stock-report/SKILL.md | index/reports/daily/、index/inventory/、index/views/sku_stock.jsonl | 回复；保存位置由用户指定 |
-| 页面 / 视觉设计 | .siteindex-skills/page-design/SKILL.md | index/design/tokens.json、index/design/brand.md | 交付位置由用户指定 |
-| 外链与合作搜集去重 | .siteindex-skills/link-prospect/SKILL.md | index/site.json、index/ledgers/outreach.jsonl | index/ledgers/outreach.jsonl（可选对接 LinkFlow） |
+| 商品标签、折扣档位与手动首图 | .siteindex-skills/siteindex-sku-media-enrich/SKILL.md | index/catalog/skus.jsonl、index/ledgers/ | index/ledgers/sku_tags.csv、sku_media.csv |
+| 库存汇报与变更对比 | .siteindex-skills/siteindex-stock-report/SKILL.md | index/reports/daily/、index/inventory/、index/views/sku_stock.jsonl | 回复；保存位置由用户指定 |
+| 页面 / 视觉设计 | .siteindex-skills/siteindex-page-design/SKILL.md | index/design/tokens.json、index/design/brand.md | 交付位置由用户指定 |
+| 外链与合作搜集去重 | .siteindex-skills/siteindex-link-prospect/SKILL.md | index/site.json、index/ledgers/outreach.jsonl | index/ledgers/outreach.jsonl（可选对接 LinkFlow） |
 <!-- siteindex:auto:end id="task-routing" -->
 
 <!-- siteindex:auto:start id="data-guide" -->
