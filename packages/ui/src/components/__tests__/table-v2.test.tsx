@@ -223,7 +223,8 @@ describe("DataTable v2", () => {
     expect(svg.getAttribute("shape-rendering")).toBe("crispEdges");
     expect([...rects].map((rect) => [rect.getAttribute("x"), rect.getAttribute("width")])).toEqual(Array.from({ length: 30 }, (_, index) => [String(index * 6), "4"]));
     expect(trend.getAttribute("aria-label")).toContain("近 30 日库存");
-    expect(trend.getAttribute("title")).toContain("有货");
+    expect(trend.getAttribute("aria-label")).toContain("有货");
+    expect(trend.getAttribute("title")).toBeNull();
   });
   it("renders column help outside the sort button without changing sorting", () => {
     const onQueryChange = renderTable({ columns: [

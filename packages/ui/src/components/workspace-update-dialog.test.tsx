@@ -66,24 +66,24 @@ describe("WorkspaceUpdateDialog", () => {
     const mockApi = createMockApi();
     const getTargets = mockApi.skills.targets.bind(mockApi.skills);
     vi.spyOn(mockApi.skills, "targets").mockImplementation(async (name) => {
-      if (name === "seo-audit") {
-        return [{ target_id: "project:demo", name: "other project", dir: "C:/synthetic/other/.siteindex-skills/seo-audit", status: "latest" }];
+      if (name === "siteindex-seo-audit") {
+        return [{ target_id: "project:demo", name: "other project", dir: "C:/synthetic/other/.siteindex-skills/siteindex-seo-audit", status: "latest" }];
       }
       const targets = await getTargets(name);
-      return targets.map((target) => name === "stock-report" && target.target_id === "project:demo2"
+      return targets.map((target) => name === "siteindex-stock-report" && target.target_id === "project:demo2"
         ? { ...target, local_newer: true }
         : target);
     });
     renderDialog(mockApi, "demo2");
     const dialog = await screen.findByRole("dialog", { name: "更新项目工作区" });
-    const blogWriter = await within(dialog).findByText("blog-writer");
+    const blogWriter = await within(dialog).findByText("siteindex-blog-writer");
     const blogWriterRow = blogWriter.closest("li");
     expect(blogWriterRow?.textContent).toContain("内置版本 1.5.0");
     expect(blogWriterRow?.textContent).toContain("最新");
     expect(blogWriterRow?.textContent).not.toContain("旧版");
-    const stockReport = within(dialog).getByText("stock-report").closest("li");
+    const stockReport = within(dialog).getByText("siteindex-stock-report").closest("li");
     expect(stockReport?.textContent).toContain("本地版本较新（不覆盖）");
-    const seoAudit = within(dialog).getByText("seo-audit").closest("li");
+    const seoAudit = within(dialog).getByText("siteindex-seo-audit").closest("li");
     expect(seoAudit?.textContent).toContain("未返回本项目状态");
     expect(seoAudit?.textContent).not.toContain("未安装");
     expect(await within(dialog).findByText("可补充的缺失内容 · 2")).toBeTruthy();

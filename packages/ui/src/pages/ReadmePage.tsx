@@ -7,17 +7,11 @@ import { api, apiErrorMessage } from "../api";
 import { useUnsavedChanges } from "../components/use-unsaved-changes";
 import { useReadmeRefresh } from "./readme/use-readme-refresh";
 import { projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Card, formatDateTime, InfoTooltip, Notice, PageFrame, ProjectHeader, ProjectTabPanel, useToast } from "../components";
-const blockTitles: Record<string, string> = {
-  "index-summary": "网站数据速览",
-  "task-routing": "任务路由",
-  "data-guide": "数据指南",
-  "design-summary": "设计规范速览",
-  changelog: "变更记录",
-};
+import { ApiErrorNotice, Button, Card, InfoTooltip, Notice, PageFrame, ProjectHeader, ProjectTabPanel, useToast } from "../components";
+
 const userBlockTitles: Record<keyof ReadmeData["user_blocks"], string> = {
   overview: "项目概况",
-  focus: "当前重点",
+  focus: "本月重点与注意事项",
   rules: "工作规则与偏好",
 };
 
@@ -28,16 +22,10 @@ export function buildReadmeEditInstruction(projectPath: string): string {
     "# 编辑项目 README 用户维护区块",
     locationLine,
     `1. 先阅读项目 ${PATHS.readme}，并遵循 siteindex-data 的 README 用户维护区块编辑边界。`,
-    "2. 仅按用户明确要求补充或修改「项目概况」「当前重点」「工作规则与偏好」三个用户维护区块。",
+    "2. 仅按用户明确要求补充或修改「项目概况」「本月重点与注意事项」「工作规则与偏好」三个用户维护区块。",
     "3. 写入前先展示修改前后对比并等待用户确认。",
     `4. 严禁修改 <!-- siteindex:auto:... --> 自动生成区块、${PATHS.agentsMd}、${PATHS.claudeMd} 或数据目录文件。`,
   ].join("\n");
-}
-
-function latestUpdate(data: ReadmeData | undefined): string {
-  const value = data?.auto_blocks.find((block) => block.id === "index-summary")?.updated_at;
-  if (!value) return "网站数据速览自动区块：暂无更新时间";
-  return `网站数据速览自动区块更新于 ${formatDateTime(value)}`;
 }
 
 function UserBlocksCard({ blocks, missingBlocks, onChange, onReset, onSave, saving }: {
@@ -50,7 +38,7 @@ function UserBlocksCard({ blocks, missingBlocks, onChange, onReset, onSave, savi
 }) {
   const fields: { key: keyof ReadmeData["user_blocks"]; label: string; rows: number; placeholder: string }[] = [
     { key: "overview", label: "项目概况", rows: 4, placeholder: "补充项目背景、业务模式或主营品类…" },
-    { key: "focus", label: "当前重点", rows: 3, placeholder: "记录本月目标、进行中的事项或近期注意事项…" },
+    { key: "focus", label: "本月重点与注意事项", rows: 3, placeholder: "记录本月目标、进行中的事项或近期注意事项…" },
     { key: "rules", label: "工作规则与偏好", rows: 4, placeholder: "约定文案调性、命名规范、成果目录或 Agent 必遵规则…" },
   ];
   return <Card className="si-readme-card si-readme-user-card" label="README 用户区块">
@@ -64,16 +52,6 @@ function UserBlocksCard({ blocks, missingBlocks, onChange, onReset, onSave, savi
       <Button disabled={saving} onClick={onReset}>撤销</Button>
       <Button variant="primary" disabled={saving} onClick={onSave}>{saving ? "保存中…" : "保存"}</Button>
     </div>
-  </Card>;
-}
-
-function AutoBlocksCard({ data }: { data: ReadmeData }) {
-  return <Card className="si-readme-card si-readme-auto-card" label="README 自动区块">
-    <div className="si-readme-card-heading"><h2>自动区块</h2><InfoTooltip label="自动区块说明" content={`由 SiteIndex 生成；删除标记后不会自动恢复。${latestUpdate(data)}`} /></div>
-    {data.auto_blocks.map((block) => <div className="si-readme-auto-row" key={block.id}>
-        <div className="si-readme-auto-label"><strong>{block.title || blockTitles[block.id] || block.id}</strong><code>{block.id}</code></div>
-        <span>{block.schedule}</span>
-      </div>)}
   </Card>;
 }
 
@@ -166,10 +144,16 @@ export function ReadmeEditorPanel({ projectId, projectPath, embedded = false }: 
       </div>
     </div>}
     {saveError && <Notice tone="warn" title="README 保存失败，草稿已保留" action={<Button onClick={() => void reload()}>重新载入</Button>}>{saveError}</Notice>}
-    {readmeQuery.isLoading ? <div className="si-page-loading" role="status">正在加载 README…</div> : readmeQuery.isError || !data ? <ApiErrorNotice label="README 内容加载失败。" error={readmeQuery.error} onRetry={() => void readmeQuery.refetch()} /> : <div className="si-readme-layout">
-      <UserBlocksCard blocks={draft} missingBlocks={data.missing_user_blocks} onChange={(key, value) => setDraft((current) => ({ ...current, [key]: value }))} onReset={() => { if (!dirty || window.confirm("放弃未保存的 README 修改？")) { baseline.current = data; setDraft(data.user_blocks); setSaveError(""); } }} onSave={() => void onSave()} saving={saving} />
-      <AutoBlocksCard data={data} />
-    </div>}
+    {readmeQuery.isLoading ? <div className="si-page-loading" role="status">正在加载 README…</div> : readmeQuery.isError || !data ? <ApiErrorNotice label="README 内容加载失败。" error={readmeQuery.error} onRetry={() => void readmeQuery.refetch()} /> : (
+      <UserBlocksCard
+        blocks={draft}
+        missingBlocks={data.missing_user_blocks}
+        onChange={(key, value) => setDraft((current) => ({ ...current, [key]: value }))}
+        onReset={() => { if (!dirty || window.confirm("放弃未保存的 README 修改？")) { baseline.current = data; setDraft(data.user_blocks); setSaveError(""); } }}
+        onSave={() => void onSave()}
+        saving={saving}
+      />
+    )}
   </div>;
 }
 
