@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import type { ProjectId, SiteIndexApi, SkuGroupingPreview, SkuRuleExample, SkuRuleSuggestionResult } from "../src/api";
+import type { SkuFamilyBasis, SkuFamilyReason } from "@siteindex/shared";
+import type { ProductFilters, ProjectId, SiteIndexApi, SkuGroupingPreview, SkuRuleExample, SkuRuleSuggestionResult } from "../src/api";
 import type { SiteConfig, SkuGroupingConfig, SkuGroupingRule } from "../src/models";
 
 type SkuApi = NonNullable<SiteIndexApi["sku"]>;
@@ -83,6 +84,75 @@ describe("SKU grouping preview contract", () => {
     expect(preview.conflicts?.[0]?.chosen_reason).toBe(preview.samples[0]?.reason);
     expect(preview.unmatched_samples).toHaveLength(preview.unmatched);
     expect(JSON.parse(JSON.stringify(preview))).toStrictEqual(preview);
+  });
+
+  it("round-trips title matching and three example pairs including a manual exception", () => {
+    expectTypeOf<SkuGroupingConfig["use_title_prefix"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<SkuGroupingConfig["examples"]>().toEqualTypeOf<SkuRuleExample[] | undefined>();
+    const config: SkuGroupingConfig = {
+      enabled: true, mode: "auto", rule: { type: "separator", value: "-" },
+      use_title_prefix: true,
+      examples: [
+        { parent: "DEMO001CP", child: "DEMO001CP01B" },
+        { parent: "DEMO002", child: "DEMO002-RED" },
+        { parent: "DEMO003", child: "DEMO-LEGACY" },
+      ],
+    };
+    expect(JSON.parse(JSON.stringify(config))).toStrictEqual(config);
+  });
+
+  it("includes manual and title evidence, family titles and suggested parents in previews", () => {
+    type Sample = SkuGroupingPreview["samples"][number];
+    type Unmatched = NonNullable<SkuGroupingPreview["unmatched_samples"]>[number];
+    type Conflict = NonNullable<SkuGroupingPreview["conflicts"]>[number];
+    expectTypeOf<SkuFamilyReason>().toEqualTypeOf<"parent_sku" | "item_group" | "same_page" | "rule">();
+    expectTypeOf<SkuFamilyBasis>().toEqualTypeOf<SkuFamilyReason | "manual" | "title_prefix">();
+    expectTypeOf<SkuGroupingPreview["by_reason"]>().toEqualTypeOf<Partial<Record<SkuFamilyBasis, number>> | undefined>();
+    expectTypeOf<Sample["reason"]>().toEqualTypeOf<SkuFamilyReason | undefined>();
+    expectTypeOf<Sample["basis"]>().toEqualTypeOf<SkuFamilyBasis | undefined>();
+    expectTypeOf<Sample["title"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Unmatched["title"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Unmatched["suggested_parent"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Conflict["chosen_reason"]>().toEqualTypeOf<SkuFamilyReason>();
+    expectTypeOf<Conflict["chosen_basis"]>().toEqualTypeOf<SkuFamilyBasis | undefined>();
+    const preview: SkuGroupingPreview = {
+      parents: 2, children: 3, unmatched: 1,
+      by_reason: { manual: 1, title_prefix: 2 },
+      samples: [
+        { parent: "DEMO003", children: ["DEMO-LEGACY"], basis: "manual" },
+        { parent: "DEMO004", title: "示例商品", children: ["DEMO004BL", "DEMO004GR"], basis: "title_prefix" },
+      ],
+      conflicts: [
+        { sku: "DEMO-LEGACY", chosen_parent: "DEMO003", chosen_reason: "rule", chosen_basis: "manual", rule_parent: "DEMO" },
+      ],
+      unmatched_samples: [
+        { sku: "DEMO004X", title: "示例商品特别款", reason: "no_rule_match", suggested_parent: "DEMO004" },
+      ],
+    };
+    expect(preview.by_reason?.manual).toBe(preview.samples[0]?.children.length);
+    expect(preview.by_reason?.title_prefix).toBe(preview.samples[1]?.children.length);
+    expect(preview.conflicts?.[0]?.chosen_basis).toBe(preview.samples[0]?.basis);
+    expect(preview.unmatched_samples?.[0]?.suggested_parent).toBe(preview.samples[1]?.parent);
+    expect(JSON.parse(JSON.stringify(preview))).toStrictEqual(preview);
+  });
+
+  it("distinguishes manual-only suggestions from multiple rule branches", () => {
+    expectTypeOf<SkuRuleSuggestionResult["manual_only"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<SkuRuleSuggestionResult["manual_count"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<SkuRuleSuggestionResult["rule_branch_count"]>().toEqualTypeOf<number | undefined>();
+    const manual: SkuRuleSuggestionResult = { ok: true, manual_only: true, manual_count: 1, rule_branch_count: 0 };
+    const mixed: SkuRuleSuggestionResult = {
+      ok: true, manual_only: false, manual_count: 1, rule_branch_count: 2,
+      rule: { type: "regex", value: "^(?:(.+CP)[0-9]{2}[A-Z]|(.+)-[A-Z]+)$" },
+    };
+    expect(manual).not.toHaveProperty("rule");
+    expect(JSON.parse(JSON.stringify([manual, mixed]))).toStrictEqual([manual, mixed]);
+  });
+
+  it("supports filtering products by parent, child or single role", () => {
+    expectTypeOf<ProductFilters["family_role"]>().toEqualTypeOf<"parent" | "child" | "single" | undefined>();
+    const filters: ProductFilters[] = [{}, { family_role: "parent" }, { family_role: "child" }, { family_role: "single" }];
+    expect(filters.map(filter => filter.family_role)).toEqual([undefined, "parent", "child", "single"]);
   });
 
   it("supports a suggested rule with a preview or a failure reason alone", () => {
