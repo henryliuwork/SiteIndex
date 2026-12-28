@@ -75,6 +75,18 @@ export type SkuGroupingRule =
       case_insensitive?: boolean;
     };
 
+export type SkuGroupingMode = "auto" | "rule" | "off";
+export type SkuFamilyReason = "parent_sku" | "item_group" | "same_page" | "rule";
+export type SkuUnmatchedReason = "single_product" | "no_rule_match" | "collision_skipped" | "grouping_off";
+
+export interface SkuGroupingConfig {
+  enabled: boolean;
+  rule: SkuGroupingRule;
+  mode?: SkuGroupingMode;
+  /** 自动识别时是否对未归组的 SKU 应用补充规则。 */
+  use_fallback_rule?: boolean;
+}
+
 export const SCHEMA_VERSION = "1.1" as const;
 
 // ---------- 配置 ----------
@@ -183,10 +195,7 @@ export interface SiteConfig {
     sections: string[];
     esp_presets: string[];
   };
-  sku_grouping?: {
-    enabled: boolean;
-    rule: SkuGroupingRule;
-  };
+  sku_grouping?: SkuGroupingConfig;
   crawl: {
     adapter: "gmc_feed";
     feed_url: Url | Url[];
