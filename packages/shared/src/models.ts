@@ -219,8 +219,11 @@ export interface SiteConfig {
   seo?: {
     core_keywords?: string[];
     competitors?: string[];
+    brand_terms?: string[];
     title_range?: [number, number];
     description_range?: [number, number];
+    thin_content_words?: number;
+    max_url_length?: number;
     /** 省略 url 时，该规则适用于全部页面。 */
     ignore_rules?: { url?: string; rule: SeoRule }[];
   };
@@ -228,7 +231,9 @@ export interface SiteConfig {
     platform?: "mailchimp" | "wordpress" | "other";
     max_products?: number;
     cooldown_days?: number;
-    utm?: { source?: string; medium?: string };
+    utm?: { source?: string; medium?: string; campaign_template?: string };
+    sender_name?: string;
+    reply_to?: string;
     image_priority?: ("feed" | "manual")[];
     image_host?: { type: "wordpress" };
     /** Optional, unique integer percent values from 1 through 99. */

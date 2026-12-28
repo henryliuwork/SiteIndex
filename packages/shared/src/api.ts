@@ -88,6 +88,36 @@ export interface McpHostCreateKeyResult {
   token: string;
 }
 
+export type ProjectMcpTransport = "stdio" | "http" | "sse";
+
+export interface ProjectMcpTestSnapshot {
+  ok: boolean;
+  tested_at: ISODateTime;
+  message: string;
+  server_name?: string;
+  server_version?: string;
+  tool_count?: number;
+  latency_ms?: number;
+}
+
+/** Redacted summary of a project-scoped external MCP server configured on this device. */
+export interface ProjectMcpServerSummary {
+  name: string;
+  transport: ProjectMcpTransport;
+  /** Redacted command preview for stdio or sanitized endpoint URL for http/sse. */
+  target: string;
+  env_keys: string[];
+  header_keys: string[];
+  disabled?: boolean;
+  updated_at: ISODateTime;
+  last_test?: ProjectMcpTestSnapshot | null;
+}
+
+export interface ProjectMcpTestResult extends ProjectMcpTestSnapshot {
+  name: string;
+  transport: ProjectMcpTransport;
+}
+
 export interface ListQuery<F = Record<string, unknown>> {
   page: number; // 从 1 开始
   pageSize: number; // 标准表格选项为 20 / 50 / 100 / 200；传 0 表示不分页（表格与导出）；保留 number 兼容旧页长调用
@@ -1029,6 +1059,14 @@ export interface SiteIndexApi {
     stop(): Promise<McpHostStatus>;
     createKey(input: { label: string; projectId: ProjectId; access?: "basic" | "operations" }): Promise<McpHostCreateKeyResult>;
     revokeKey(id: string): Promise<void>;
+  };
+  /** Project-scoped external MCP servers managed locally by Desktop; secrets never enter tracked site.json. */
+  mcpServers?: {
+    list(id: ProjectId): Promise<ProjectMcpServerSummary[]>;
+    getJson(id: ProjectId, name: string): Promise<string>;
+    upsertJson(id: ProjectId, rawJson: string, options?: { previousName?: string }): Promise<ProjectMcpServerSummary[]>;
+    remove(id: ProjectId, name: string): Promise<ProjectMcpServerSummary[]>;
+    test(id: ProjectId, name: string): Promise<ProjectMcpTestResult>;
   };
   settings: {
     get(): Promise<AppSettingsSnapshot>;

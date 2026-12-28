@@ -11,6 +11,11 @@ export const API_INVOKE_METHODS = [
   "mcpHost.stop",
   "mcpHost.createKey",
   "mcpHost.revokeKey",
+  "mcpServers.list",
+  "mcpServers.getJson",
+  "mcpServers.upsertJson",
+  "mcpServers.remove",
+  "mcpServers.test",
   "settings.get",
   "settings.set",
   "settings.detectBrowser",
@@ -156,6 +161,11 @@ export const PENDING_HANDLERS: readonly string[] = [
   "gsc.listProperties",
   "gsc.selectProperty",
   "gsc.sync",
+  "mcpServers.list",
+  "mcpServers.getJson",
+  "mcpServers.upsertJson",
+  "mcpServers.remove",
+  "mcpServers.test",
 ];
 
 export type ApiInvokeMethod = (typeof API_INVOKE_METHODS)[number];
