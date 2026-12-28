@@ -1056,6 +1056,12 @@ describe("合并后的产品管理表", () => {
     expect(drawer.getByText("标题前缀")).toBeTruthy();
     expect(drawer.getByText(/示例杯 · DEMO-A/)).toBeTruthy();
     expect(drawer.getAllByText("独立单品").length).toBeGreaterThan(0);
+    expect(drawer.getByText("页面发现暂不处理").parentElement?.textContent).toContain("7 个");
+    expect(drawer.getByText("页面发现产品（暂不处理）")).toBeTruthy();
+    const pages = within(drawer.getByRole("list", { name: "页面发现产品" }));
+    expect(pages.getAllByText("暂不处理")).toHaveLength(6);
+    expect(pages.getByText("DEMO-PAGE-01")).toBeTruthy();
+    expect(drawer.queryByText("DEMO-PAGE-07")).toBeNull();
     expect(families).toHaveBeenCalledWith("demo", expect.objectContaining({ mode: "auto", enabled: false }));
     fireEvent.click(drawer.getByRole("button", { name: "前往项目设置" }));
     await waitFor(() => expect(screen.getByTestId("current-location").textContent).toBe("/p/demo/settings/config?section=sku-grouping"));

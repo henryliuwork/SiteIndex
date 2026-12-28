@@ -1,4 +1,4 @@
-import type { SiteIndexApi, SkuFamilyBasis, SkuFamilyReason, SkuGroupingConfig, SkuGroupingPreview, SkuGroupingRule, SkuRuleExample, SkuRuleSuggestionResult } from "@siteindex/shared";
+import type { SiteIndexApi, SkuFamilyBasis, SkuFamilyReason, SkuGroupingConfig, SkuGroupingPreview, SkuGroupingRule, SkuRuleExample, SkuRuleSuggestionOptions, SkuRuleSuggestionResult } from "@siteindex/shared";
 import { groupingMode, usesSkuRule } from "../pages/project-settings-config/sku-grouping-preview";
 import { reply } from "./context";
 import { groupingExamplesError, recommendedSkuGroupingPattern, trailingNumberPattern } from "../pages/project-settings-config/sku-grouping-presets";
@@ -89,7 +89,7 @@ function previewForRule(rule: SkuGroupingRule): SkuGroupingPreview {
 }
 
 // 合成样本的 item_group / same_page 已预先标记为多变体组，重叠证据用于验证优先级。
-const variants: { sku: string; title: string; parent_sku?: string; item_group?: string; same_page?: string }[] = [
+const variants: { sku: string; title: string; source?: "feed" | "page"; parent_sku?: string; item_group?: string; same_page?: string }[] = [
   { sku: "DEMO001CP01B", title: "示例背包 · 蓝色" },
   { sku: "DEMO001CP02G", title: "示例背包 · 绿色" },
   { sku: "DEMO-A", title: "示例杯 · 小号", parent_sku: "DEMO-P", item_group: "DEMO-F" },
@@ -105,22 +105,32 @@ const variants: { sku: string; title: string; parent_sku?: string; item_group?: 
   { sku: "ABC-RED-L", title: "示例外套 · 红色" },
   { sku: "10025", title: "示例套装" },
   { sku: "10025-1", title: "示例套装 · 一件装" },
+  { sku: "DMBF125CP", title: "示例主款 · 白色" },
+  { sku: "DMBF176CP", title: "示例主款 · 蓝色" },
+  ...Array.from({ length: 7 }, (_, i) => ({
+    sku: "DEMO-PAGE-0" + (i + 1), title: "示例单页商品 " + (i + 1), source: "page" as const,
+  })),
 ];
 
 const mainTitle = (title: string) => title.split(/\s+[·–—-]\s+/)[0]!.trim();
 
+function safeCommonSkuStem(a: string, b: string) {
+  if (/CP$/i.test(a) && /CP$/i.test(b)) return;
+  let length = 0;
+  while (length < a.length && a[length] === b[length]) length++;
+  let stem = a.slice(0, length);
+  if (/^\d/.test(a.slice(length)) || /^\d/.test(b.slice(length))) stem = stem.replace(/\d+$/, "");
+  stem = stem.replace(/[-_./\s]+$/, "");
+  const shortest = Math.min(a.length, b.length);
+  if (stem.length < 3 || stem.length >= shortest || stem.length < shortest / 2) return;
+  if (/^[a-z]+$/i.test(stem) && [a, b].some(sku => /^[-_./]?\d/.test(sku.slice(stem.length)))) return;
+  return stem;
+}
+
 function titleParent(row: typeof variants[number], candidates: typeof variants) {
   const title = mainTitle(row.title);
   const peer = candidates.find(item => item.sku !== row.sku && mainTitle(item.title) === title && item.title !== row.title);
-  if (!peer) return;
-  // 两位序号可能共用首位数字，先排除变体后缀再比较型号。
-  const model = (sku: string) => sku.replace(/\d{2}[A-Za-z]{1,3}$/, "");
-  if (model(row.sku) === model(peer.sku) && model(row.sku).length >= row.sku.length / 2) return model(row.sku);
-  let length = 0;
-  while (length < row.sku.length && row.sku[length] === peer.sku[length]) length++;
-  const prefix = row.sku.slice(0, length).replace(/[-_./ ]+$/, "");
-  if (prefix.length >= 3 && prefix.length >= Math.min(row.sku.length, peer.sku.length) / 2
-    && !(/^\d/.test(row.sku.slice(length)) && /^\d/.test(peer.sku.slice(length)))) return prefix;
+  if (peer) return safeCommonSkuStem(row.sku, peer.sku);
 }
 
 function legacyReason(basis: SkuFamilyBasis): basis is SkuFamilyReason {
@@ -160,10 +170,22 @@ function previewFamilies(config: SkuGroupingConfig): SkuGroupingPreview {
     if (mode === "auto" && row.item_group) return ["item_group", row.item_group];
     if (mode === "auto" && row.same_page) return ["same_page", row.same_page];
   }
-  const remaining = variants.filter(row => !explicit(row) && !(mode === "rule" && derive(row.sku).parent));
-  for (const row of variants) {
+  const pages = variants.filter(row => row.source === "page" && !explicit(row));
+  const candidates = variants.filter(row => !pages.includes(row));
+  const remaining = candidates.filter(row => !explicit(row) && !(mode === "rule" && derive(row.sku).parent));
+  const fallbackParents = new Map<string, number>();
+  if (mode === "auto" && applyRule) {
+    for (const row of remaining) {
+      if (config.use_title_prefix && titleParent(row, remaining)) continue;
+      const { parent } = derive(row.sku);
+      if (parent) fallbackParents.set(key(parent), (fallbackParents.get(key(parent)) ?? 0) + 1);
+    }
+  }
+  for (const row of candidates) {
     const { sku, title } = row;
     const ruleMatch = derive(sku);
+    if (mode === "auto" && ruleMatch.parent && !explicit(row) && fallbackParents.get(key(ruleMatch.parent)) === 1
+      && !variants.some(item => key(item.sku) === key(ruleMatch.parent!))) ruleMatch.parent = undefined;
     const suggested = titleParent(row, remaining);
     const titleMatch = config.use_title_prefix && mode !== "off" && remaining.includes(row) && suggested !== sku ? suggested : undefined;
     const [reason, parent] = explicit(row) ?? (titleMatch ? ["title_prefix", titleMatch] : ["rule", ruleMatch.parent]);
@@ -172,8 +194,8 @@ function previewFamilies(config: SkuGroupingConfig): SkuGroupingPreview {
     if (collision) skipped.set(collision, [...(skipped.get(collision) ?? []), sku]);
     if (!parent) {
       const suggestion = suggested || sku.split("-")[0];
-      unmatched_samples.push({ sku, title, suggested_parent: suggestion !== sku ? suggestion : undefined, reason: mode === "off" ? "grouping_off" : collision ? "collision_skipped"
-        : applyRule ? "no_rule_match" : "single_product" });
+      const reason = mode === "off" ? "grouping_off" : collision ? "collision_skipped" : applyRule ? "no_rule_match" : "single_product";
+      unmatched_samples.push({ sku, title, suggested_parent: suggestion !== sku ? suggestion : undefined, reason, kind: reason, source: "feed" });
       continue;
     }
     if (reason !== "rule" && candidate && key(parent) !== key(candidate)) {
@@ -187,42 +209,83 @@ function previewFamilies(config: SkuGroupingConfig): SkuGroupingPreview {
     group.children.push(sku);
     groups.set(key(parent), group);
   }
+  const pageSamples = pages.filter(row => !groups.has(key(row.sku))).map(({ sku, title }) => ({ sku, title }));
+  const unmatched = unmatched_samples.filter(row => !groups.has(key(row.sku)));
   return {
-    mode, by_reason, parents: groups.size, children: variants.length - unmatched_samples.length,
-    samples: [...groups.values()], unmatched: unmatched_samples.length, unmatched_samples, conflicts,
+    mode, by_reason, parents: groups.size, children: candidates.length - unmatched_samples.length,
+    page_discovered: pageSamples.length, page_discovered_samples: pageSamples,
+    samples: [...groups.values()], unmatched: unmatched.length, unmatched_samples: unmatched, conflicts,
     collisions: Array.from(skipped, ([parent, children]) => ({ parent, children })),
   };
 }
 
-function suggestRule(examples: SkuRuleExample[]): SkuRuleSuggestionResult {
+// 仅拆开最外层的并列分支，捕获组和字符集内部的竖线仍属于原表达式。
+function existingBranches(value: string) {
+  if (!value.startsWith("^") || !value.endsWith("$")) return [];
+  const body = value.slice(1, -1);
+  if (!body.startsWith("(?:") || !body.endsWith(")")) return [body];
+  let depth = 0;
+  let start = 3;
+  let inClass = false;
+  const branches: string[] = [];
+  for (let i = start; i < body.length - 1; i++) {
+    const char = body[i];
+    if (char === "\\") { i++; continue; }
+    if (char === "[") inClass = true;
+    if (char === "]") inClass = false;
+    if (inClass) continue;
+    if (char === "(") depth++;
+    if (char === ")" && --depth < 0) return [body];
+    if (!depth && char === "|") {
+      branches.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  return [...branches, body.slice(start, -1)];
+}
+
+function suggestRule(examples: SkuRuleExample[], options?: SkuRuleSuggestionOptions): SkuRuleSuggestionResult {
   const error = groupingExamplesError(examples);
   if (error || !examples.length) return { ok: false, reason: error || "请填写一组父子 SKU 示例。" };
   const pairs = examples.filter(({ child, parent }) => child.startsWith(parent));
   const manual_count = examples.length - pairs.length;
   if (!pairs.length) return { ok: true, manual_only: true, manual_count, summary: "保存后将按示例直接归组，现有规则保持不变。" };
-  const patterns = new Set<string>();
+  const existing = options?.existing_rule;
+  const insensitive = existing?.type === "regex" && existing.case_insensitive;
+  const flags = insensitive ? "i" : "";
+  const key = (sku: string) => insensitive ? sku.toLowerCase() : sku;
+  const retained = existing?.type === "regex" ? existingBranches(existing.value).filter(branch => {
+    const regex = new RegExp("^(?:" + branch + ")$", flags);
+    return pairs.every(({ parent, child }) => {
+      const match = regex.exec(child)?.slice(1).find(Boolean);
+      return !match || key(match) === key(parent);
+    });
+  }) : [];
+  const patterns = new Set(retained);
   for (const { parent, child } of pairs) {
     const suffix = child.slice(parent.length).replace(/\d+|[A-Za-z]+|[.*+?^$(){}|[\]\\]/g, part =>
       /^\d/.test(part) ? "\\d{" + part.length + "}" : /^[A-Za-z]/.test(part) ? "[A-Za-z]{" + part.length + "}" : "\\" + part);
     const anchor = parent.match(/[A-Za-z]+$/)?.[0] ?? (/\d$/.test(parent) ? "\\d" : "");
-    patterns.add("(" + (anchor ? ".*" + anchor : ".+?") + ")" + suffix);
+    const stem = /^[a-z]{2,8}\d{2,5}CP$/i.test(parent) ? "[A-Za-z]{2,8}\\d{2,5}CP" : anchor ? ".*" + anchor : ".+?";
+    patterns.add("(" + stem + ")" + suffix);
   }
   const branches = [...patterns];
   const value = "^" + (branches.length > 1 ? "(?:" + branches.join("|") + ")" : branches[0]) + "$";
-  const expression = new RegExp(value);
+  const expression = new RegExp(value, flags);
   if (!pairs.every(({ parent, child }) => expression.exec(child)?.slice(1).find(Boolean) === parent)) {
     return { ok: false, reason: "示例的父子关系不一致，请核对变体后缀。" };
   }
-  const rule = { type: "regex", parent_source: "auto", value } as const;
-  return { ok: true, rule, manual_count, rule_branch_count: branches.length,
+  const rule = { type: "regex", parent_source: "auto", value, ...(insensitive && { case_insensitive: true }) } as const;
+  const mode = options?.mode === "auto" ? "auto" : "rule";
+  return { ok: true, rule, manual_count, rule_branch_count: branches.length, preserved_existing_rule: retained.length > 0,
     summary: "已识别 " + branches.length + " 种命名规律，另有 " + manual_count + " 组按示例指定。",
-    preview: previewFamilies({ mode: "rule", enabled: true, rule }) };
+    preview: previewFamilies({ mode, enabled: true, use_fallback_rule: mode === "auto", use_title_prefix: options?.use_title_prefix, rule }) };
 }
 
 export function createSkuMock(): NonNullable<SiteIndexApi["sku"]> {
   return {
     previewFamilies: (_id, config) => reply(() => previewFamilies(config)),
-    suggestRule: (_id, examples) => reply(() => suggestRule(examples)),
+    suggestRule: (_id, examples, options) => reply(() => suggestRule(examples, options)),
     previewGrouping: (_projectId, rule) => reply(() => previewForRule(rule)),
   };
 }

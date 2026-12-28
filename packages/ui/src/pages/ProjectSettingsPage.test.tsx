@@ -421,6 +421,9 @@ describe("项目设置横向分组与双列配置", () => {
     const original = await mockApi.projects.get("demo");
     updateConfig.mockResolvedValueOnce(original.config);
     fireEvent.click(await screen.findByLabelText("不分组"));
+    expect(screen.getByText(/未启用父子 SKU 分组/)).toBeTruthy();
+    expect(screen.queryByText("实时分组预览")).toBeNull();
+    expect(screen.queryByText("手动指定归组")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await screen.findByText("配置保存失败，草稿已保留");
     expect(updateConfig).toHaveBeenCalledWith("demo", { sku_grouping: { enabled: false, mode: "off" } }, {
@@ -429,17 +432,18 @@ describe("项目设置横向分组与双列配置", () => {
     expect((screen.getByLabelText("不分组") as HTMLInputElement).checked).toBe(true);
   });
 
-  it("标题前缀与结构共同预览，支持筛选、搜索、展开和未归组建议带入", async () => {
+  it("双栏工作台筛选家族，分流页面发现并将 Feed 建议带入手动归组", async () => {
     const { mockApi } = await renderSettings("/p/demo2/settings/config?section=sku-grouping");
     const suggest = vi.spyOn(mockApi.sku!, "suggestRule");
     fireEvent.click(await screen.findByLabelText("自动识别（推荐）"));
     const title = screen.getByLabelText("结合商品标题前缀共同识别") as HTMLInputElement;
     expect(title.checked).toBe(true);
     const samples = () => within(screen.getByRole("list", { name: "分组样例" }));
-    fireEvent.click(await screen.findByText(/展开更多（剩余/));
+    await screen.findByRole("list", { name: "分组样例" });
+    expect(screen.getByText("手动指定归组").closest(".si-config-grouping-workbench")?.contains(screen.getByText("实时分组预览"))).toBe(true);
+    expect(screen.queryByText("自动生成规则")).toBeNull();
+    expect(within(screen.getByRole("group", { name: "识别依据" })).getAllByRole("button")).toHaveLength(7);
     expect(samples().getAllByRole("listitem").length).toBeGreaterThan(8);
-    fireEvent.click(screen.getByText("收起"));
-    expect(samples().getAllByRole("listitem")).toHaveLength(8);
     fireEvent.click(screen.getByRole("button", { name: /标题前缀 \d/ }));
     expect(samples().queryByText("DEMO-P")).toBeNull();
     const search = screen.getByLabelText("搜索分组预览");
@@ -450,18 +454,31 @@ describe("项目设置横向分组与双列配置", () => {
     fireEvent.click(screen.getByRole("button", { name: "全部" }));
     fireEvent.click(title);
     await waitFor(() => expect(samples().queryByText("DEMO001CP")).toBeNull());
-    fireEvent.click(screen.getByText(/查看未归组 SKU 样例/));
+    fireEvent.click(screen.getByRole("button", { name: "页面发现 (7)" }));
+    expect(screen.getAllByText("页面发现产品，暂不处理")).toHaveLength(7);
+    expect(screen.getByText("DEMO-PAGE-01")).toBeTruthy();
+    expect(screen.queryByText("加入示例")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Feed 未归组 / }));
+    expect(screen.queryByText("DEMO-PAGE-01")).toBeNull();
+    fireEvent.change(screen.getByLabelText("未归组原因"), { target: { value: "single_product" } });
     fireEvent.change(screen.getByLabelText("搜索未归组 SKU"), { target: { value: "cp01b" } });
     await waitFor(() => expect(screen.getAllByText("加入示例")).toHaveLength(1));
     expect(screen.getByText(/建议父项：DEMO001CP/)).toBeTruthy();
     fireEvent.click(screen.getByText("加入示例"));
     expect((screen.getByLabelText("父 SKU 示例") as HTMLInputElement).value).toBe("DEMO001CP");
     expect((screen.getByLabelText("子 SKU 示例") as HTMLInputElement).value).toBe("DEMO001CP01B");
+    fireEvent.click(screen.getByRole("button", { name: /^已归组家族 / }));
     expect(await screen.findByText("示例指定 1")).toBeTruthy();
+    expect(suggest).not.toHaveBeenCalled();
+    expect(screen.queryByText("自动生成规则")).toBeNull();
+    fireEvent.click(screen.getByLabelText("启用补充命名规则"));
+    fireEvent.click(await screen.findByRole("button", { name: /^冲突与跳过 / }));
+    expect(screen.getByText(/识别依据冲突（/)).toBeTruthy();
+    expect(screen.getByText(/父 SKU 同名跳过（/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("父 SKU 示例"), { target: { value: "OTHER" } });
     fireEvent.click(screen.getByText("自动生成规则"));
     expect(await screen.findByText(/现有规则保持不变/)).toBeTruthy();
-    expect((screen.getByLabelText(/启用补充命名规则/) as HTMLInputElement).checked).toBe(false);
+    expect(screen.queryByText("恢复原规则")).toBeNull();
     fireEvent.change(screen.getByLabelText("父 SKU 示例"), { target: { value: "DEMO001CP" } });
     fireEvent.click(screen.getByText("批量粘贴"));
     fireEvent.change(screen.getByLabelText("批量粘贴示例"), { target: { value: "ABC -> ABC-RED-L\n10025: 10025-1, 10025-2" } });
@@ -471,12 +488,37 @@ describe("项目设置横向分组与双列配置", () => {
     expect(suggest).toHaveBeenLastCalledWith("demo2", [
       { parent: "DEMO001CP", child: "DEMO001CP01B" }, { parent: "ABC", child: "ABC-RED-L" },
       { parent: "10025", child: "10025-1" }, { parent: "10025", child: "10025-2" },
-    ]);
+    ], { mode: "auto", existing_rule: { type: "separator", value: "-" }, use_title_prefix: false });
     expect((screen.getByLabelText(/启用补充命名规则/) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText("正则表达式") as HTMLInputElement).value).toContain("|");
+    fireEvent.click(screen.getByText("恢复原规则"));
+    expect((screen.getByLabelText("分隔符") as HTMLInputElement).value).toBe("-");
+    expect(screen.queryByText("恢复原规则")).toBeNull();
     fireEvent.click(title);
     expect(title.checked).toBe(true);
   }, 20_000);
+
+  it("增量生成保留旧正则分支，恢复原规则时保留手动归组", async () => {
+    const { mockApi } = await renderSettings("/p/demo/settings/config?section=sku-grouping");
+    const suggest = vi.spyOn(mockApi.sku!, "suggestRule");
+    fireEvent.click(await screen.findByLabelText("自动识别（推荐）"));
+    fireEvent.change(screen.getByLabelText("父 SKU 示例"), { target: { value: "DEMO001CP" } });
+    fireEvent.change(screen.getByLabelText("子 SKU 示例"), { target: { value: "DEMO001CP01B" } });
+    fireEvent.click(screen.getByLabelText("启用补充命名规则"));
+    fireEvent.click(screen.getByText("高级：自定义规则"));
+    const regex = screen.getByLabelText("正则表达式") as HTMLInputElement;
+    const original = regex.value;
+    fireEvent.click(screen.getByText("自动生成规则"));
+    expect(await screen.findByText(/已保留原有规则并合并新增规则/)).toBeTruthy();
+    expect(suggest).toHaveBeenCalledWith("demo", [{ parent: "DEMO001CP", child: "DEMO001CP01B" }],
+      { mode: "auto", existing_rule: { type: "regex", value: original }, use_title_prefix: true });
+    expect(new RegExp(regex.value).exec("DEMO03-S")?.[1]).toBe("DEMO03");
+    expect(new RegExp(regex.value).exec("DEMO001CP01B")?.slice(1).find(Boolean)).toBe("DEMO001CP");
+    fireEvent.click(screen.getByText("恢复原规则"));
+    expect(regex.value).toBe(original);
+    expect((screen.getByLabelText("子 SKU 示例") as HTMLInputElement).value).toBe("DEMO001CP01B");
+    expect(screen.queryByText(/已生成规则/)).toBeNull();
+  });
 
   it("保存三行多子项示例，回读展开后逐行移除并显式清空", async () => {
     const { mockApi, updateConfig } = await renderSettings("/p/demo/settings/config?section=sku-grouping");
@@ -485,13 +527,16 @@ describe("项目设置横向分组与双列配置", () => {
       { parent: "DEMO001CP", child: "DEMO001CP01B" }, { parent: "DEMO001CP", child: "DEMO001CP02G" },
       { parent: "ABC", child: "ABC-RED-L" }, { parent: "SET", child: "10025-1" },
     ];
-    fireEvent.click(screen.getByText("+ 添加示例"));
-    fireEvent.click(screen.getByText("+ 添加示例"));
+    fireEvent.click(screen.getByText("+ 添加一行"));
+    fireEvent.click(screen.getByText("+ 添加一行"));
     for (const [i, pair] of [examples[0]!, examples[2]!, examples[3]!].entries()) {
       fireEvent.change(screen.getAllByLabelText(/父 SKU 示例/)[i]!, { target: { value: pair.parent } });
       fireEvent.change(screen.getAllByLabelText(/子 SKU 示例/)[i]!, { target: { value: i ? pair.child : pair.child + "、 DEMO001CP02G" } });
     }
     expect(await screen.findByText("示例指定 4")).toBeTruthy();
+    const families = within(screen.getByRole("list", { name: "分组样例" }));
+    for (const parent of ["DEMO001CP", "ABC", "SET"]) expect(families.getByText(parent)).toBeTruthy();
+    expect(screen.queryByText("第 2 组父 SKU 示例")).toBeNull();
     fireEvent.click(screen.getByText("保存配置"));
     await screen.findByText("配置已保存。");
     expect(updateConfig).toHaveBeenCalledWith("demo", { sku_grouping: { examples } }, expect.objectContaining({ clear: [] }));

@@ -69,6 +69,34 @@ describe("家族预览与示例推断", () => {
     },
   );
 
+  it("按完整数字词界识别变体，保留独立主款并排除页面发现记录", async () => {
+    const config = { mode: "auto", enabled: true, rule, use_title_prefix: true } as const;
+    const preview = await mock.previewFamilies!("demo", config);
+    expect(preview.samples).toContainEqual(expect.objectContaining({
+      parent: "DEMO001CP", children: ["DEMO001CP01B", "DEMO001CP02G"],
+    }));
+    expect(preview.unmatched_samples?.map(row => row.sku)).toEqual(expect.arrayContaining(["DMBF125CP", "DMBF176CP"]));
+    expect(preview.unmatched_samples?.every(row => row.source === "feed")).toBe(true);
+    expect(preview.page_discovered).toBe(7);
+    const fallback = await mock.previewFamilies!("demo", { ...config, use_fallback_rule: true });
+    expect(fallback.page_discovered).toBe(7);
+    expect(fallback.unmatched_samples?.some(item => item.sku === "ABC-RED-L")).toBe(true);
+    const manual = await mock.previewFamilies!("demo", { ...config, examples: [{ parent: "DEMO001CP", child: "DEMO-PAGE-01" }] });
+    expect(manual.page_discovered).toBe(6);
+    expect(manual.samples.find(item => item.parent === "DEMO001CP")?.children).toContain("DEMO-PAGE-01");
+  });
+
+  it("新增分支只替换冲突的旧捕获，保留其他分支", async () => {
+    const result = await mock.suggestRule!("demo", [{ parent: "DEMO001CP", child: "DEMO001CP01B" }], {
+      mode: "auto", existing_rule: { type: "regex", value: "^(?:(DEMO)001CP01B|(DEMO03)-[SL])$" },
+    });
+    expect(result.preserved_existing_rule).toBe(true);
+    const regex = new RegExp(result.rule!.value);
+    expect(regex.exec("DEMO001CP01B")?.slice(1).find(Boolean)).toBe("DEMO001CP");
+    expect(regex.exec("DEMO03-L")?.slice(1).find(Boolean)).toBe("DEMO03");
+    expect(result.preview?.mode).toBe("auto");
+  });
+
   it("多分支同时还原父项，保留手动特例并拒绝歧义示例", async () => {
     const pair = { parent: "DEMO", child: "DEMO01B" };
     const inferred = await mock.suggestRule!("demo", [pair, { parent: "ABC", child: "ABC02A" }]);
