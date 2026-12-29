@@ -1,14 +1,12 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { CSV_HEADERS, PATHS, type EdmImageSource, type SiteConfig, type SkuRecord } from "@siteindex/shared";
+import { CSV_HEADERS, PATHS, type SiteConfig, type SkuRecord } from "@siteindex/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderEdm, resolveUtmCampaign } from "../src/edm-render";
-import { resolveEdmImages } from "../src/edm/sku-index";
 import { writeCsv } from "../src/io/csv";
 import { runWeekly } from "../src/jobs/weekly";
 import { buildContextBriefMarkdown, type ReadmeAutoContentInput } from "../src/readme";
-import { createCoreService } from "../src/service";
 
 const base = "https://shop.example.test";
 const date = "2026-12-15";
@@ -98,44 +96,8 @@ async function edmProject(edm: SiteConfig["edm"], family = false) {
     sku, image_role: "main", image_url: images.manual, updated_at: date, image_source_preference: null,
   }));
   await writeCsv(path.join(root, PATHS.skuMedia), media, CSV_HEADERS.skuMediaV3, ["sku"]);
-  const api = createCoreService({ resolveProject: () => root, deviceId: "demo", cacheDir: path.join(root, "cache") });
-  return { root, api, writeRows };
+  return { root, writeRows };
 }
-
-describe("EDM default image priority", () => {
-  it.each(["feed", "manual"] as const)("uses %s first unless the SKU explicitly selects the other source", async (first) => {
-    const other = first === "feed" ? "manual" : "feed";
-    const priority: EdmImageSource[] = [first, other];
-    const catalog = new Map([[item.sku, item]]);
-    const media = new Map([[item.sku, { image_url: images.manual }]]);
-    expect(resolveEdmImages([item.sku], catalog, media).image_url).toBe(images.manual);
-    expect(resolveEdmImages([item.sku], catalog, media, [], undefined, priority).image_url).toBe(images[first]);
-    const explicit = new Map([[item.sku, { image_url: images.manual, image_source_preference: other }]]);
-    expect(resolveEdmImages([item.sku], catalog, explicit, [], undefined, priority).image_url).toBe(images[other]);
-
-    const { api } = await edmProject({ image_priority: priority });
-    const check = async (source: EdmImageSource, preference: EdmImageSource | null) => {
-      const list = await api.edm.listImages("demo", { page: 1, pageSize: 10 });
-      expect(list.rows).toMatchObject([{ sku: item.sku, used: source, preferred_source: preference }]);
-      const candidates = await api.edm.candidates("demo", { parent_only: false });
-      expect(candidates.data?.rows).toMatchObject([{ sku: item.sku, image_source: source, image_url: images[source] }]);
-      expect((await api.edm.renderIndex("demo")).content).toContain(images[source]);
-    };
-    await check(first, null);
-    await expect(api.edm.setImageSource!("demo", item.sku, other)).resolves.toMatchObject({ used: other });
-    await check(other, other);
-  });
-
-  it("keeps parent and child preferences independent with feed first", async () => {
-    const { api } = await edmProject({ image_priority: ["feed", "manual"] }, true);
-    const parents = async () => (await api.edm.candidates("demo", { parent_only: true })).data?.rows;
-    expect(await parents()).toMatchObject([{ sku: item.sku, image_url: images.feed }]);
-    await expect(api.edm.setImageSource!("demo", item.sku, "manual")).resolves.toMatchObject({ used: "manual" });
-    expect(await parents()).toMatchObject([{ sku: item.sku, image_url: images.manual }]);
-    const children = await api.edm.listImages("demo", { page: 1, pageSize: 10, filters: { parent_only: false } });
-    expect(children.rows.map((row) => row.used)).toEqual(["feed", "feed"]);
-  });
-});
 
 describe("EDM UTM campaign template", () => {
   it.each([
@@ -185,7 +147,7 @@ describe("Agent context brief", () => {
     expect(brief.split("## 2.")[0]).toContain("- 品牌词 / 标题后缀：Demo Shop、Demo");
     const defaults = brief.split("## 6.")[1]?.split("## 7.")[0]?.split("\n")
       .find((line) => line.startsWith("- 发信与选品默认配置："));
-    for (const value of ["mailchimp", "每封最多 5 款", "feed → manual", "newsletter/email", "promo_{campaign_id}",
+    for (const value of ["mailchimp", "每封最多 5 款", "newsletter/email", "promo_{campaign_id}",
       "Demo Team", "team@shop.example.test", "demo-list"]) expect(defaults).toContain(value);
   });
 

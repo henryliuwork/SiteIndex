@@ -658,7 +658,6 @@ export function buildContextBriefMarkdown(input: ReadmeAutoContentInput): string
   const edmDefaults = [
     edm?.platform && `邮件平台 ${edm.platform}`,
     edm?.max_products && `每封最多 ${edm.max_products} 款`,
-    edm?.image_priority?.length && `首图优先级 ${edm.image_priority.join(" → ")}`,
     source && medium ? `UTM ${source}/${medium}` : source ? `UTM 来源 ${source}` : medium && `UTM 媒介 ${medium}`,
     edm?.utm?.campaign_template?.trim() && `UTM 活动模板 ${edm.utm.campaign_template.trim()}`,
     edm?.sender_name?.trim() && `发件人 ${edm.sender_name.trim()}`,

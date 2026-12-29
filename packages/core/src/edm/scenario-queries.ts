@@ -29,7 +29,7 @@ import { pathsForProject } from "../io/project-layout";
 import { isSkuGroupingConfig, resolveSkuFamilies } from "../inventory/sku-families";
 import { isValidPrice } from "../products/price";
 import { sanitizeProductImageUrl } from "../products/image-url";
-import { isEdmImagePriority, normalizeEdmImageSourceUrl, normalizeEdmImageUrl, normalizeEdmProductUrl, resolveEdmImages } from "./sku-index";
+import { normalizeEdmImageSourceUrl, normalizeEdmImageUrl, normalizeEdmProductUrl, resolveEdmImages } from "./sku-index";
 import { isInCampaignCooldown, sentCampaignDate } from "./campaign-history";
 import { dateInTimezone } from "../views/build";
 
@@ -46,7 +46,6 @@ interface SiteEdmSettings {
   currency: string;
   timezone: string;
   cooldownDays: number;
-  imagePriority: readonly ("feed" | "manual")[];
   discountTiers: readonly number[] | null;
   grouping: SkuGroupingConfig | null;
 }
@@ -226,7 +225,8 @@ async function readSiteSource(projectPath: string, relativePath: string): Promis
     const cooldownDays = rawEdm.cooldown_days === undefined ? 21 : rawEdm.cooldown_days;
     if (typeof cooldownDays !== "number" || !Number.isInteger(cooldownDays) || cooldownDays < 0) throw new Error("invalid cooldown");
     const imagePriority: unknown = rawEdm.image_priority === undefined ? ["manual", "feed"] : rawEdm.image_priority;
-    if (!isEdmImagePriority(imagePriority)) throw new Error("invalid image priority");
+    if (!Array.isArray(imagePriority) || imagePriority.length !== 2
+      || !imagePriority.includes("feed") || !imagePriority.includes("manual")) throw new Error("invalid image priority");
     let discountTiers: number[] | null = null;
     if (rawEdm.discount_tiers !== undefined) {
       if (!Array.isArray(rawEdm.discount_tiers) || !rawEdm.discount_tiers.every((tier) => typeof tier === "number" && Number.isInteger(tier) && tier >= 1 && tier <= 99)
@@ -243,7 +243,7 @@ async function readSiteSource(projectPath: string, relativePath: string): Promis
       rows: {
         currency: value.currency.toUpperCase(),
         timezone: typeof value.timezone === "string" && value.timezone.trim() ? value.timezone : "UTC",
-        cooldownDays, imagePriority, discountTiers, grouping,
+        cooldownDays, discountTiers, grouping,
       },
     };
   } catch {
@@ -397,7 +397,6 @@ function candidateRows(sources: EdmSources, parentOnly: boolean, extras: Scenari
   if (!parentOnly) return base;
   try {
     const grouping = resolveSkuFamilies(skus, sources.site.rows?.grouping);
-    const imagePriority = sources.site.rows?.imagePriority ?? ["manual", "feed"] as const;
     const bySku = new Map(base.map((row) => [row.candidate.sku, row]));
     const records = new Map(skus.map((row) => [row.sku, row]));
     const media = ledgerBySku(sources.media.rows, "sku");
@@ -407,9 +406,9 @@ function candidateRows(sources: EdmSources, parentOnly: boolean, extras: Scenari
     const parents = grouping.groups.flatMap((group) => {
       const childRows = group.children.flatMap((sku) => bySku.get(sku) ? [bySku.get(sku)!] : []);
       const realParent = bySku.get(group.parent);
-      const parent = aggregateParent(group.parent, childRows, imagePriority, realParent);
+      const parent = aggregateParent(group.parent, childRows, ["manual", "feed"], realParent);
       if (!parent) return [];
-      const images = resolveEdmImages([group.parent, ...group.children], records, media, sources.details.rows ?? [], stock, imagePriority);
+      const images = resolveEdmImages([group.parent, ...group.children], records, media, sources.details.rows ?? [], stock);
       const issues = (parent.candidate.readiness_issues ?? []).filter((issue) => issue !== "missing_image");
       if (!images.image_url) issues.push("missing_image");
       return [{ ...parent, candidate: { ...parent.candidate, image_url: images.image_url,
@@ -448,8 +447,7 @@ function baseCandidateRows(sources: EdmSources, featuredThrough: string): Candid
   return skus.filter((sku) => sku.status === "active").map((sku) => {
     const tag = tags.get(sku.sku);
     const mediaRow = media.get(sku.sku);
-    const images = resolveEdmImages([sku.sku], new Map([[sku.sku, sku]]), media, sources.details.rows ?? [],
-      undefined, sources.site.rows?.imagePriority);
+    const images = resolveEdmImages([sku.sku], new Map([[sku.sku, sku]]), media, sources.details.rows ?? []);
     const feedRaw = images.feed_image_url ?? sanitizeProductImageUrl(sku.image_url)
       ?? (sources.details.rows ?? []).find((row) => row.handle === sku.handle)?.gallery.map(sanitizeProductImageUrl).find(Boolean) ?? null;
     const manualRaw = sanitizeProductImageUrl(mediaRow?.image_url);
