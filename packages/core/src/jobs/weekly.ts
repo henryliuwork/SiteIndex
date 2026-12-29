@@ -335,6 +335,9 @@ async function crawl(config: SiteConfig, date: string, productUrls: ReadonlySet<
       else for (const row of locs(tree, "url")) {
         const page = cleanUrl(row.loc);
         if (page && !pattern(page, config.crawl.exclude_url_patterns)) {
+          if (config.crawl.crawl_product_pages === false && (productUrls.has(page)
+            || (!isCategorySitemap && !isBlogSitemap && /\/products?\//i.test(new URL(page).pathname)
+              && !categorySlugForUrl(page, config.categories.url_pattern)))) continue;
           sitemapUrls.add(page);
           urls.set(page, row.lastmod ?? urls.get(page) ?? "");
           if (isBlogSitemap) blogUrls.add(page);

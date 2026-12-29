@@ -34,6 +34,7 @@ export interface EdmSkuIndexInput {
   skuMedia: readonly CsvRow[];
   skuTags: readonly CsvRow[];
   siteCurrency: string;
+  imagePriority?: readonly EdmImageSource[];
   discountTiers?: readonly number[];
   grouping?: SkuGroupingConfig;
 }
@@ -167,10 +168,15 @@ export function edmImageSourcePreference(row: CsvRow | undefined): EdmImageSourc
   return value === "feed" || value === "manual" ? value : null;
 }
 
+export function isEdmImagePriority(value: unknown): value is EdmImageSource[] {
+  return Array.isArray(value) && value.length === 2 && value.includes("feed") && value.includes("manual");
+}
+
 /** Same family ordering at every EDM exit: parent first, then deterministic child fallback. */
 export function resolveEdmImages(ids: readonly string[], skus: ReadonlyMap<string, SkuRecord>,
   media: ReadonlyMap<string, CsvRow>, details: readonly Pick<ProductDetails, "handle" | "gallery">[] = [],
-  stock: ReadonlyMap<string, { stock_status: StockStatus }> = new Map()): {
+  stock: ReadonlyMap<string, { stock_status: StockStatus }> = new Map(),
+  defaultPriority: readonly EdmImageSource[] = ["manual", "feed"]): {
     feed_image_url: string | null;
     manual_image_url: string | null;
     feed_source_url: string | null;
@@ -211,7 +217,9 @@ export function resolveEdmImages(ids: readonly string[], skus: ReadonlyMap<strin
     const preferredUrl = feedBySku.get(ids[0]!) ?? (ids.length > 1 ? feed : null);
     selected = preferredUrl ? { url: preferredUrl, source: "feed" } : feedSource ? null : selectedLegacyManual ?? null;
   } else {
-    selected = selectedLegacyManual ?? selectedLegacyFeed ?? null;
+    selected = defaultPriority[0] === "feed"
+      ? selectedLegacyFeed ?? selectedLegacyManual ?? null
+      : selectedLegacyManual ?? selectedLegacyFeed ?? null;
   }
   const feedImage = selected?.source === "feed" ? selected.url : feed;
   const manualImage = selected?.source === "manual" ? selected.url : manual;
@@ -361,6 +369,7 @@ export function renderEdmSkuIndex(input: EdmSkuIndexInput): RenderedEdmSkuIndex 
   const activeBySku = new Map(input.skus.filter((sku) => sku.status === "active").map((sku) => [sku.sku, sku]));
   const stockBySku = new Map(input.stock.map((row) => [row.sku, row]));
   const rows = exportRows(input);
+  const imagePriority = isEdmImagePriority(input.imagePriority) ? input.imagePriority : undefined;
   const tiers = configuredDiscountTiers(input.discountTiers);
   const siteCurrency = typeof input.siteCurrency === "string" ? input.siteCurrency.toUpperCase() : "";
   const siteDigits = currencyMinorDigits(input.siteCurrency);
@@ -374,7 +383,7 @@ export function renderEdmSkuIndex(input: EdmSkuIndexInput): RenderedEdmSkuIndex 
       throw safeError("EDM_CURRENCY_INVALID", "商品币种与项目币种不一致或暂不支持，无法渲染 EDM 清单。");
     }
     const imageSkus = [...new Set([sku, ...product.skus.filter((id) => id !== sku).sort(compareKeys)])];
-    const images = resolveEdmImages(imageSkus, activeBySku, mediaBySku, input.productDetails, stockBySku);
+    const images = resolveEdmImages(imageSkus, activeBySku, mediaBySku, input.productDetails, stockBySku, imagePriority);
     const image = { url: images.image_url };
     const needsReview = imageSkus.some((id) => supportedImageUrl(mediaBySku.get(id)?.image_url).needsReview
       || supportedImageUrl(activeBySku.get(id)?.image_url).needsReview);

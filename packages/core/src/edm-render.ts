@@ -109,6 +109,19 @@ function quotePlus(value: string): string {
     .replaceAll("%20", "+");
 }
 
+export function resolveUtmCampaign(campaignId: string, template?: string): string {
+  if (!template?.trim()) return campaignId;
+  const match = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(campaignId);
+  const date = match?.[1] ?? "";
+  const theme = match?.[2] || campaignId;
+  return template.trim()
+    .replace(/\{(campaign_id|date|theme)\}/g, (_, key: string) =>
+      key === "date" ? date : key === "theme" ? theme : campaignId)
+    .replace(/^[-_]+|[-_]+$/g, "")
+    .replace(/([-_])[-_]+/g, "$1")
+    .trim() || campaignId;
+}
+
 /** Mirror urllib.parse.urlsplit + urlencode while preserving the original authority and path. */
 function withUtm(url: string, site: EdmSite, campaignId: string, content?: string): string {
   const parts = /^(https?):\/\/([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/i.exec(url);
@@ -119,7 +132,7 @@ function withUtm(url: string, site: EdmSite, campaignId: string, content?: strin
   }
   query.set("utm_source", site.edm?.utm?.source ?? "mailchimp");
   query.set("utm_medium", site.edm?.utm?.medium ?? "email");
-  query.set("utm_campaign", campaignId);
+  query.set("utm_campaign", resolveUtmCampaign(campaignId, site.edm?.utm?.campaign_template));
   if (content) query.set("utm_content", content);
   const encodedQuery = [...query].map(([key, value]) => `${quotePlus(key)}=${quotePlus(value)}`).join("&");
   const fragment = parts[5] === undefined ? "" : `#${parts[5]}`;

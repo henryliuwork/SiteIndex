@@ -50,7 +50,7 @@ export interface WorkspaceAssetSection {
 }
 
 export interface ReadmeAutoContentInput {
-  site: Pick<SiteConfig, "domain" | "platform"> & Partial<Pick<SiteConfig, "base_url" | "currency" | "markets" | "brand" | "seo" | "policies" | "edm">>;
+  site: Pick<SiteConfig, "domain" | "platform"> & Partial<Pick<SiteConfig, "base_url" | "currency" | "markets" | "brand" | "seo" | "policies" | "edm" | "integrations">>;
   layout?: ProjectLayout;
   asOf: string;
   activeSkus: number;
@@ -538,6 +538,7 @@ export function buildContextBriefMarkdown(input: ReadmeAutoContentInput): string
     `- 文案调性（Voice）：${input.site.brand?.voice || "—"}`,
     `- 核心卖点（USP）：${input.site.brand?.usp?.length ? input.site.brand.usp.join(" · ") : "—"}`,
     `- 核心 SEO 关键词：${input.site.seo?.core_keywords?.length ? input.site.seo.core_keywords.join("、") : "—"}`,
+    ...(input.site.seo?.brand_terms?.length ? [`- 品牌词 / 标题后缀：${input.site.seo.brand_terms.join("、")}`] : []),
     `- 关注竞品：${input.site.seo?.competitors?.length ? input.site.seo.competitors.join("、") : "—"}`,
     `- 在售规模：${input.activeProducts} 个产品 / ${input.activeSkus} 个 SKU（当前有货率 ${formatPercent(currentRate)}） · ${input.categories} 个分类 · ${input.blogPosts} 篇博客`,
   ];
@@ -650,7 +651,21 @@ export function buildContextBriefMarkdown(input: ReadmeAutoContentInput): string
   const recentCampaigns = [...(input.edmCampaigns ?? [])]
     .sort((a, b) => compareKeys(b.send_date ?? b.date, a.send_date ?? a.date))
     .slice(0, 5);
-  const cooldownDays = input.site.edm?.cooldown_days ?? 21;
+  const edm = input.site.edm;
+  const audience = input.site.integrations?.mailchimp?.audience;
+  const source = edm?.utm?.source?.trim();
+  const medium = edm?.utm?.medium?.trim();
+  const edmDefaults = [
+    edm?.platform && `邮件平台 ${edm.platform}`,
+    edm?.max_products && `每封最多 ${edm.max_products} 款`,
+    edm?.image_priority?.length && `首图优先级 ${edm.image_priority.join(" → ")}`,
+    source && medium ? `UTM ${source}/${medium}` : source ? `UTM 来源 ${source}` : medium && `UTM 媒介 ${medium}`,
+    edm?.utm?.campaign_template?.trim() && `UTM 活动模板 ${edm.utm.campaign_template.trim()}`,
+    edm?.sender_name?.trim() && `发件人 ${edm.sender_name.trim()}`,
+    edm?.reply_to?.trim() && `回复邮箱 ${edm.reply_to.trim()}`,
+    typeof audience === "string" && audience.trim() && `默认受众 ${audience.trim()}`,
+  ].filter(Boolean);
+  const cooldownDays = edm?.cooldown_days ?? 21;
   const cooldownCutoff = cooldownDays > 0 ? dateOffset(input.asOf, 1 - cooldownDays) : null;
   const cooldownHandles = [...new Set((input.edmCampaigns ?? []).flatMap((campaign) => {
     const sentDate = sentCampaignDate(campaign, input.asOf);
@@ -659,6 +674,7 @@ export function buildContextBriefMarkdown(input: ReadmeAutoContentInput): string
   lines.push(
     "",
     "## 6. 近期 EDM 活动与推品冷却期",
+    ...(edmDefaults.length ? [`- 发信与选品默认配置：${edmDefaults.join(" · ")}`] : []),
     `- 冷却期规则：${cooldownDays} 天内已发送商品避免重复主推；仅 status=sent 且 send_date（缺失时回退 date）不晚于基准日的记录计入，草稿、排期和未来记录不计`,
     `- 当前处于冷却期内的商品${cooldownCutoff ? `（自 ${cooldownCutoff} 起）` : "（冷却为 0 天）"}：${cooldownHandles.length ? cooldownHandles.map((h) => `\`${h}\``).join("、") : "无"}`,
     ...(recentCampaigns.length
