@@ -1,7 +1,7 @@
 import type { UpdatesApi, UpdateStatus } from "../updates";
 import { reply } from "./context";
 
-const NOTES = "修复稳定性问题并改进库存视图加载速度。\n\n此 mock 仅演示更新流程。";
+const NOTES = "## 本版本改进\n\n- **阅读模式**：更新说明按标题和列表排版。\n- **体验优化**：提升列表加载与筛选响应速度。\n\n此示例仅演示更新流程。";
 
 export function createUpdatesMock(): UpdatesApi {
   let current: UpdateStatus = {

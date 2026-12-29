@@ -1,6 +1,7 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { AlertCircle, Info, MoreHorizontal, TriangleAlert, X } from "lucide-react";
+import * as Tooltip from "@radix-ui/react-tooltip";
+import { AlertCircle, ChevronDown, Copy, Info, MoreHorizontal, TriangleAlert, X } from "lucide-react";
 import { Button } from "./primitives";
 
 export function Card({ children, className = "", label }: { children: ReactNode; className?: string; label?: string }) {
@@ -15,31 +16,72 @@ export interface PageHeaderOverflowAction {
   icon?: ReactNode;
 }
 
-export function PageHeaderActions({ actions, promoted = [], overflow = [], trailing, className = "si-page-header-actions" }: {
+export interface HeaderInstructionAction {
+  label: string;
+  description: string;
+  onSelect: () => void;
+  disabled?: boolean;
+}
+
+function onMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  const enabled = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:enabled'));
+  if (!enabled.length) return;
+  event.preventDefault();
+  const current = enabled.findIndex((node) => node === document.activeElement);
+  const last = enabled.length - 1;
+  const target = event.key === "Home" ? 0 : event.key === "End" ? last
+    : event.key === "ArrowDown" ? (current + 1) % enabled.length
+      : current <= 0 ? last : current - 1;
+  enabled[target]?.focus();
+}
+
+export function CopyInstructionsMenu({ items }: { items: readonly HeaderInstructionAction[] }) {
+  const [open, setOpen] = useState(false);
+  if (!items.length) return null;
+  return <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Trigger asChild>
+      <Button variant="secondary" className="si-copy-instructions-trigger" aria-haspopup="menu" aria-expanded={open}>
+        <Copy size={14} aria-hidden="true" /><span>复制指令</span>
+        <ChevronDown size={14} aria-hidden="true" className="si-copy-instructions-chevron" />
+      </Button>
+    </Popover.Trigger>
+    <Popover.Portal>
+      <Popover.Content className="si-page-header-menu si-copy-instructions-menu" role="menu" aria-label="复制指令" align="end" sideOffset={4} onKeyDown={onMenuKeyDown}>
+        <Tooltip.Provider delayDuration={120}>
+          {items.map((item) => <Tooltip.Root key={item.label}>
+            <Tooltip.Trigger asChild>
+              <button type="button" role="menuitem" aria-description={item.description} disabled={item.disabled}
+                className="si-page-header-menu-item" onClick={() => { setOpen(false); item.onSelect(); }}>
+                {item.label}
+              </button>
+            </Tooltip.Trigger>
+            <Tooltip.Portal>
+              <Tooltip.Content className="si-tooltip si-info-tooltip-content" side="left" sideOffset={8}>
+                {item.description}
+              </Tooltip.Content>
+            </Tooltip.Portal>
+          </Tooltip.Root>)}
+        </Tooltip.Provider>
+      </Popover.Content>
+    </Popover.Portal>
+  </Popover.Root>;
+}
+
+export function PageHeaderActions({ actions, promoted = [], instructions = [], overflow = [], trailing, className = "si-page-header-actions" }: {
   actions?: ReactNode;
   promoted?: readonly PageHeaderOverflowAction[];
+  instructions?: readonly HeaderInstructionAction[];
   overflow?: readonly PageHeaderOverflowAction[];
   trailing?: ReactNode;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const menuItems = useRef<Array<HTMLButtonElement | null>>([]);
-  const onMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-    const enabled = overflow.flatMap((item, index) => item.disabled ? [] : [index]);
-    if (!enabled.length) return;
-    const current = enabled.indexOf(menuItems.current.findIndex((node) => node === document.activeElement));
-    const position = current < 0 ? 0 : current;
-    const target = event.key === "Home" ? enabled[0]!
-      : event.key === "End" ? enabled[enabled.length - 1]!
-        : enabled[(position + (event.key === "ArrowDown" ? 1 : -1) + enabled.length) % enabled.length]!;
-    event.preventDefault();
-    menuItems.current[target]?.focus();
-  };
-  if (!actions && overflow.length === 0 && !trailing) return null;
+  if (!actions && !promoted.length && !instructions.length && !overflow.length && !trailing) return null;
   return <div className={className}>
     {actions}
     {promoted.map((item) => <Button key={item.label} variant="secondary" disabled={item.disabled} onClick={item.onSelect} data-promoted-action="true" icon={item.icon}>{item.label}</Button>)}
+    <CopyInstructionsMenu items={instructions} />
     {overflow.length > 0 && <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <Button variant="ghost" size="small" className="si-page-header-more" aria-label="更多操作" title="更多操作" aria-haspopup="menu" aria-expanded={open}>
@@ -50,7 +92,6 @@ export function PageHeaderActions({ actions, promoted = [], overflow = [], trail
         <Popover.Content className="si-page-header-menu" role="menu" aria-label="更多操作" align="end" sideOffset={4} onKeyDown={onMenuKeyDown}>
           {overflow.map((item) => <button
             key={item.label}
-            ref={(node) => { menuItems.current[overflow.indexOf(item)] = node; }}
             type="button"
             role="menuitem"
             disabled={item.disabled}
@@ -67,10 +108,11 @@ export function PageHeaderActions({ actions, promoted = [], overflow = [], trail
   </div>;
 }
 
-export function PageHeader({ title, meta, actions, overflow = [] }: {
+export function PageHeader({ title, meta, actions, instructions, overflow = [] }: {
   title: ReactNode;
   meta?: ReactNode;
   actions?: ReactNode;
+  instructions?: readonly HeaderInstructionAction[];
   overflow?: readonly PageHeaderOverflowAction[];
 }) {
   return (
@@ -79,7 +121,7 @@ export function PageHeader({ title, meta, actions, overflow = [] }: {
         <h1>{title}</h1>
         {meta && <div className="si-page-header-meta">{meta}</div>}
       </div>
-      <PageHeaderActions actions={actions} overflow={overflow} />
+      <PageHeaderActions actions={actions} instructions={instructions} overflow={overflow} />
     </header>
   );
 }

@@ -98,7 +98,14 @@ export function createEdmMock(): SiteIndexApi["edm"] {
     }),
     listImages: (id, query: ListQuery<SkuImageFilters>) => reply(() => {
       const { rows, childrenByParent } = imageRowsForQuery(id, Boolean(query.filters?.parent_only));
-      return selectRows(rows, query, (row) => [row.sku, row.title, row.variant_title, ...(childrenByParent.get(row.sku) ?? [])].join(" "), (row, filters) => !filters.view || (filters.view === "in_stock" ? row.stock_status === "in_stock" : filters.view === "no_feed" ? row.feed_image_url === null : filters.view === "has_manual" ? row.manual_image_url !== null : row.used === "none"), "sku", (row) => row.sku);
+      return selectRows(rows, query, (row) => [row.sku, row.title, row.variant_title, ...(childrenByParent.get(row.sku) ?? [])].join(" "),
+        (row, filters) => !filters.view || (
+          filters.view === "in_stock" ? row.stock_status === "in_stock"
+            : filters.view === "no_feed" ? row.feed_image_url === null
+            : filters.view === "no_manual" ? row.manual_image_url === null
+            : filters.view === "has_manual" ? row.manual_image_url !== null
+            : row.used === "none"
+        ), "sku", (row) => row.sku);
     }),
     setManualImage: (id, sku, url) => reply(() => {
       const key = projectKey(id);

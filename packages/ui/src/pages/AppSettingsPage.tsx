@@ -354,7 +354,10 @@ export function AppSettingsPage() {
             {updates.status?.state === "ready" && runningJobsQuery.projectsQuery.isError && <ApiErrorNotice label="项目列表读取失败，暂时无法确认当前是否有任务运行。" error={runningJobsQuery.projectsQuery.error} onRetry={() => void runningJobsQuery.projectsQuery.refetch()} />}
             {updates.status?.state === "ready" && runningJobsQuery.isError && <ApiErrorNotice label="当前任务状态读取失败。" error={runningJobsQuery.error} onRetry={() => void runningJobsQuery.refetch()} />}
             {updates.status?.state === "downloading" && <div className="si-update-progress" role="progressbar" aria-label="更新下载进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={formatUpdatePercent(updates.status.percent)}><span style={{ width: `${formatUpdatePercent(updates.status.percent)}%` }} /></div>}
-            {updates.status?.notes?.trim() && <details className="si-update-notes"><summary>查看更新说明</summary><ReleaseNotesMarkdown content={updates.status.notes} /></details>}
+            {updates.status?.notes?.trim() && <details className="si-update-notes" open>
+              <summary>版本更新说明</summary>
+              <ReleaseNotesMarkdown content={updates.status.notes} />
+            </details>}
           </div>
           <div className="si-update-settings-actions">
             {updates.status?.state === "available" && <Button size="small" disabled={Boolean(updates.busy)} onClick={() => void updates.run("download")}>{updates.busy === "download" ? "开始下载…" : "下载更新"}</Button>}
