@@ -718,7 +718,7 @@ describe("合并后的产品管理表", () => {
       parentStocks: [makeStock("DEMO001A", 20, { is_parent: true, online_rate_30d: 0.5, history_30d: "io".repeat(15) })],
       stockRows: [
         makeStock("DEMO001A", 20, { is_parent: true, online_rate_30d: 0.5, history_30d: "io".repeat(15) }),
-        makeStock("DEMO001A01", 27, { parent_sku: "DEMO001A", online_rate_30d: 0.8, history_30d: "i".repeat(24) + "o".repeat(6) }),
+        makeStock("DEMO001A01", 27, { parent_sku: "DEMO001A", online_rate_30d: 0.8, history_30d: "---------u" + "i".repeat(16) + "o".repeat(4) }),
       ],
     });
     const table = await screen.findByRole("table");
@@ -731,10 +731,13 @@ describe("合并后的产品管理表", () => {
     expect(findCell(parentRow, "30 天在线率")).toBe("50%");
     expect(parentRow.querySelector(".si-status-cells")?.getAttribute("aria-label")).toContain("有货、缺货");
     expect(parentRow.querySelectorAll(".si-status-cells svg rect")).toHaveLength(30);
+    expect(parentRow.querySelector(".si-status-cells")?.closest(".si-cell-1")?.getAttribute("title")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "显示子 SKU" }));
     const childRow = (await within(table).findByText("虚构组合商品子款", { selector: "strong" })).closest("tr")!;
     expect(findCell(childRow, "30 天在线率")).toBe("80%");
     expect(childRow.querySelector(".si-status-cells")?.getAttribute("aria-label")).toContain("有货、缺货");
+    expect(childRow.querySelector(".si-status-cells")?.closest(".si-cell-1")?.getAttribute("title")).toBeNull();
+    expect(table.querySelector('[title*="---------"]')).toBeNull();
   });
 
   it("链接列仅显示有提示的图标按钮，并打开对应商品页", async () => {
