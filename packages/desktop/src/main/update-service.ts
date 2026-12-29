@@ -17,8 +17,28 @@ export interface UpdateServiceOptions {
   emitStatus(status: UpdateStatus): void;
 }
 
+function normalizeNote(note: string | null | undefined): string | undefined {
+  const text = note?.trim();
+  return text && text !== "No content." ? text : undefined;
+}
+
 function releaseNotes(info: UpdateInfo): string | undefined {
-  return typeof info.releaseNotes === "string" ? info.releaseNotes : undefined;
+  const notes = info.releaseNotes;
+  if (!Array.isArray(notes)) return normalizeNote(notes);
+
+  const entries = notes.flatMap((entry) => {
+    const note = normalizeNote(entry.note);
+    return note ? [{ version: entry.version, note }] : [];
+  });
+  if (entries.length <= 1) return entries[0]?.note;
+
+  return entries
+    .map(({ version, note }) => {
+      if (!version) return note;
+      const heading = `v${version.replace(/^v/i, "")}`;
+      return note.startsWith("<") ? `<h3>${heading}</h3>\n${note}` : `### ${heading}\n\n${note}`;
+    })
+    .join("\n\n");
 }
 
 function errorMessage(error: unknown): string {
