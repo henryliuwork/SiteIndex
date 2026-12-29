@@ -248,12 +248,12 @@ export function AppSettingsPage() {
           </div>
         </div>
         <div className="si-app-setting-row">
-          <label htmlFor="si-device-name">本机设备名</label>
+          <div><label htmlFor="si-device-name">本机设备名</label><InfoTooltip label="本机设备名说明" content="写入任务运行锁与同步日志，用于在多设备场景下识别执行任务的电脑名称。" /></div>
           <input id="si-device-name" className="si-setting-input" value={draft.device_name} onChange={(event) => setDraft({ ...draft, device_name: event.target.value })} onBlur={() => void saveSettings({ device_name: draft.device_name })} />
           <span />
         </div>
         <div className="si-app-setting-row">
-          <label htmlFor="si-cache-dir">本机缓存目录</label>
+          <div><label htmlFor="si-cache-dir">本机缓存目录</label><InfoTooltip label="本机缓存目录说明" content="存放抓取临时响应与媒体图片转换缓存，仅在本机生效，可随时清理重建。" /></div>
           <input id="si-cache-dir" className="si-setting-input si-setting-mono" value={draft.cache_dir} onChange={(event) => setDraft({ ...draft, cache_dir: event.target.value })} onBlur={() => void saveSettings({ cache_dir: draft.cache_dir })} />
           <span />
         </div>
@@ -268,7 +268,7 @@ export function AppSettingsPage() {
           <span />
         </div>}
         {typeof draft.launch_at_login === "boolean" && <div className="si-app-setting-row">
-          <label><input type="checkbox" checked={draft.launch_at_login} onChange={(event) => void saveSettings({ launch_at_login: event.target.checked })} />开机时启动 SiteIndex</label>
+          <div><label htmlFor="si-launch-at-login"><input id="si-launch-at-login" type="checkbox" checked={draft.launch_at_login} onChange={(event) => void saveSettings({ launch_at_login: event.target.checked })} />开机时启动 SiteIndex</label><InfoTooltip label="开机时启动 SiteIndex 说明" content="登录系统时自动启动应用，保障本地状态监控与后台提醒随时就绪。" /></div>
           <span />
           <span />
         </div>}

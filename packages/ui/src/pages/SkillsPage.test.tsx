@@ -5,8 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
-import { mockSkillTargets } from "../mock/context";
-import { SkillsPage } from "./SkillsPage";
+import { mockSkills, mockSkillTargets } from "../mock/context";
+import { SKILL_GROUPS, SKILL_ORDER, SkillsPage } from "./SkillsPage";
 import { ToastProvider } from "../components/overlays";
 
 const initialTargetStatuses = Object.fromEntries(
@@ -32,6 +32,81 @@ afterEach(() => {
 });
 
 describe("SkillsPage skill catalog", () => {
+  function renderCatalog(mockApi: ReturnType<typeof createMockApi>) {
+    setTestApiOverrides({ api: mockApi, isMockApi: true });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
+    return client;
+  }
+
+  it("sorts active Skills by workflow, filters all five categories and preserves a valid selection", async () => {
+    const mockApi = createMockApi();
+    const extra = ["z-extra", "a-extra"].map((name) => ({ ...mockSkills[0]!, name }));
+    vi.spyOn(mockApi.skills, "list").mockResolvedValue([...extra, ...mockSkills.slice().reverse()]);
+    renderCatalog(mockApi);
+    const group = within(await screen.findByRole("group", { name: "Skill 板块分类" }));
+    const names = () => screen.getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("code")?.textContent);
+    const select = (label: string) => fireEvent.click(group.getByRole("button", { name: label }));
+    expect(group.getAllByRole("button").map((button) => button.textContent)).toEqual(["全部", "基础与商品", "EDM 营销", "SEO 与内容", "视觉设计"]);
+    expect(names()).toEqual([...SKILL_ORDER, "a-extra", "z-extra"]);
+    select("EDM 营销");
+    expect(names()).toEqual(["siteindex-edm-plan", "siteindex-edm-build", "siteindex-edm-mc-send"]);
+    expect(screen.getByRole("radio", { checked: true, name: /siteindex-edm-plan/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /siteindex-edm-build/ }));
+    select("全部");
+    expect(screen.getByRole("radio", { checked: true, name: /siteindex-edm-build/ })).toBeTruthy();
+    for (const [label, expected] of [
+      ["SEO 与内容", SKILL_GROUPS.seo],
+      ["视觉设计", SKILL_GROUPS.design],
+      ["基础与商品", [...SKILL_GROUPS.foundation, "a-extra", "z-extra"]],
+    ] as const) {
+      select(label);
+      expect(names()).toEqual(expected);
+      expect(screen.getAllByRole("radio")[0]).toBe(screen.getByRole("radio", { checked: true }));
+    }
+  });
+
+  it("preloads active Skills and keeps details and targets mounted throughout a pending switch", async () => {
+    const mockApi = createMockApi();
+    const get = mockApi.skills.get;
+    const targets = mockApi.skills.targets;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const next = "siteindex-stock-report";
+    const getSpy = vi.spyOn(mockApi.skills, "get").mockImplementation(async (name) => {
+      if (name === next) await pending;
+      return get(name);
+    });
+    const targetsSpy = vi.spyOn(mockApi.skills, "targets").mockImplementation(async (name) => {
+      if (name === next) await pending;
+      return targets(name);
+    });
+    const client = renderCatalog(mockApi);
+    const card = await screen.findByLabelText("siteindex-data 详情");
+    const body = within(card).getByLabelText("技能说明正文");
+    const list = (await screen.findByText("Claude Code")).closest(".si-skill-target-list");
+    for (const spy of [getSpy, targetsSpy]) {
+      expect(spy.mock.calls.map(([name]) => name).sort()).toEqual([...SKILL_ORDER].sort());
+    }
+    fireEvent.click(screen.getByRole("radio", { name: /siteindex-stock-report/ }));
+    expect(screen.getByLabelText("siteindex-stock-report 详情")).toBe(card);
+    expect(screen.getByLabelText("技能说明正文")).toBe(body);
+    expect(document.querySelector(".si-skill-target-list")).toBe(list);
+    expect(document.querySelector(".si-page-loading")).toBeNull();
+    expect(screen.getByRole("button", { name: "一键复制" }).hasAttribute("disabled")).toBe(true);
+    expect(list?.querySelector("button:enabled")).toBeNull();
+    release();
+    await screen.findByText("本地版本较新（不覆盖）");
+    await waitFor(() => expect(screen.getByRole("button", { name: "一键复制" }).hasAttribute("disabled")).toBe(false));
+    expect(screen.getByLabelText("技能说明正文")).toBe(body);
+    expect(document.querySelector(".si-skill-target-list")).toBe(list);
+    expect(client.getQueryData(["skills", "detail", "siteindex-data"])).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /siteindex-data/ }));
+    expect(body.querySelector(".si-skill-md-table")).toBeTruthy();
+    expect(getSpy).toHaveBeenCalledTimes(10);
+    expect(targetsSpy).toHaveBeenCalledTimes(10);
+  });
+
   it("refreshes the catalog, detail and targets after installing one Skill", async () => {
     const mockApi = createMockApi();
     const list = vi.spyOn(mockApi.skills, "list");
@@ -58,11 +133,11 @@ describe("SkillsPage skill catalog", () => {
     render(<QueryClientProvider client={queryClient}><ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
 
     const seoRadio = await screen.findByRole("radio", { name: /siteindex-seo-audit/ });
-    expect(seoRadio.closest(".si-skill-choice")?.textContent).toContain("1.0.0");
+    expect(seoRadio.closest(".si-skill-choice")?.textContent).toContain("1.1.0");
     fireEvent.click(seoRadio);
     expect(await screen.findByText(/诊断全站技术问题及分类\/商品落地页 SEO/)).toBeTruthy();
     expect(await mockApi.skills.get("siteindex-seo-audit")).toMatchObject({
-      info: { version: "1.0.0", writes: ["index/content/keywords.jsonl"] },
+      info: { version: "1.1.0", writes: ["index/content/keywords.jsonl"] },
     });
 
     const tagRadio = screen.getByRole("radio", { name: /siteindex-sku-media-enrich/ });
@@ -77,7 +152,7 @@ describe("SkillsPage skill catalog", () => {
     ]);
   });
 
-  it("keeps the 11-item Skill list independently scrollable and identifies MC Send in full", async () => {
+  it("keeps the 10 active Skills independently scrollable and identifies MC Send in full", async () => {
     const mockApi = createMockApi();
     setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -85,7 +160,8 @@ describe("SkillsPage skill catalog", () => {
 
     const mcSend = await screen.findByRole("radio", { name: /siteindex-edm-mc-send/ });
     const list = mcSend.closest(".si-skill-choice-list");
-    expect(within(list as HTMLElement).getAllByRole("radio")).toHaveLength(11);
+    expect(within(list as HTMLElement).getAllByRole("radio")).toHaveLength(10);
+    expect(screen.getByText("内置 10 个 · 2 个待同步")).toBeTruthy();
     const pageBody = document.querySelector(".si-page-frame-body") as HTMLElement;
     pageBody.scrollTop = 160;
     const pageScrollBeforeSelect = pageBody.scrollTop;
@@ -109,29 +185,15 @@ describe("SkillsPage skill catalog", () => {
     expect(screen.getByRole("button", { name: "重新检查" })).toBeTruthy();
   });
 
-  it("labels retired edm-builder, retains its Agents directory copy, and offers no install action", async () => {
+  it("hides retired edm-builder, shows the empty state if only retired items remain and rejects installation", async () => {
     const mockApi = createMockApi();
-    const install = vi.spyOn(mockApi.skills, "install");
-    setTestApiOverrides({
-      api: mockApi,
-      isMockApi: true,
-      apiErrorMessage: (_error: unknown, fallback: string) => fallback,
-    });
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={queryClient}>
-        <ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider>
-      </QueryClientProvider>,
-    );
-
-    expect(await screen.findByText("1.1.0 · 已退役")).toBeTruthy();
-    expect(await screen.findByText("此 Skill 已退役")).toBeTruthy();
-    expect(await screen.findByText("Agents 通用目录")).toBeTruthy();
-    expect(await screen.findByText("已退役 · 保留副本")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "安装" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "更新" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "复制安装说明" })).toBeNull();
-    expect(install).not.toHaveBeenCalled();
+    const client = renderCatalog(mockApi);
+    await screen.findByRole("radio", { name: /siteindex-data/ });
+    expect(screen.queryByText(/edm-builder|已退役/)).toBeNull();
+    vi.spyOn(mockApi.skills, "list").mockResolvedValue(mockSkills.filter((skill) => skill.retired));
+    await client.invalidateQueries({ queryKey: ["skills"], exact: true });
+    expect(await screen.findByRole("heading", { name: "当前没有可用的 Skill" })).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
 
     await expect(mockApi.skills.install("edm-builder", "agents-dir")).rejects.toMatchObject({
       code: "CONFIG_INVALID",

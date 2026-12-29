@@ -78,6 +78,17 @@ function renderTable(props: {
 }
 
 describe("DataTable v2", () => {
+  it("keeps raw string and number titles unless the column opts out", async () => {
+    renderTable({ columns: [
+      columns[0]!,
+      { accessorKey: "kind", header: "类别", meta: { cellTitle: false }, cell: () => <button>查看类别</button> },
+      { id: "count", header: "数量", accessorFn: () => 0, meta: { width: 100, minWidth: 80 } },
+    ] });
+    expect((await screen.findByText("DEMO 商品一")).getAttribute("title")).toBe("DEMO 商品一");
+    expect(screen.getAllByText("0")[0]!.getAttribute("title")).toBe("0");
+    expect(screen.getAllByText("查看类别")[0]!.parentElement!.hasAttribute("title")).toBe(false);
+  });
+
   it("cycles asc, desc, default and persists only sorting", () => {
     const onQueryChange = renderTable();
     const sortButton = screen.getByRole("button", { name: "名称" });

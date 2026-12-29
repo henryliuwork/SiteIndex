@@ -29,6 +29,19 @@ describe("README concurrency and formal refresh", () => {
     return { mock, client };
   }
 
+  it.each([true, false])("uses one editor heading and a standalone card only outside embedded mode (%s)", async (embedded) => {
+    await setup(embedded);
+    const editor = screen.getByLabelText("README 用户区块");
+    expect(editor.classList.contains("si-readme-card")).toBe(!embedded);
+    expect(editor.classList.contains("si-readme-user-embedded")).toBe(embedded);
+    expect(screen.getAllByRole("button", { name: "用户区块说明" })).toHaveLength(1);
+    for (const label of ["项目概况", "本月重点与注意事项", "工作规则与偏好"]) {
+      const field = screen.getByLabelText(label) as HTMLTextAreaElement;
+      expect(field.closest(".si-readme-fields-grid")).toBeTruthy();
+      expect(field.rows).toBe(4);
+    }
+  });
+
   it("retains dirty blocks during external refresh, detects conflict, and requires explicit reload", async () => {
     const { mock, client } = await setup();
     const save = vi.spyOn(mock.readme, "saveUserBlocks");

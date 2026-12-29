@@ -218,6 +218,9 @@ describe("AppSettingsPage background options", () => {
     await renderSettings();
 
     const storageHelp = await screen.findByRole("button", { name: "项目根目录说明" });
+    for (const name of ["本机设备名说明", "本机缓存目录说明", "开机时启动 SiteIndex 说明"]) {
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+    }
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     fireEvent.focus(storageHelp);
     expect((await screen.findByRole("tooltip")).textContent).toContain("自动扫描此目录中的项目");

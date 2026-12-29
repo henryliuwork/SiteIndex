@@ -1132,6 +1132,8 @@ async function main(): Promise<void> {
               return {
                 targetsTop: targets ? targets.getBoundingClientRect().top : null,
                 detailTop: detail ? detail.getBoundingClientRect().top : null,
+                detailBottom: detail ? detail.getBoundingClientRect().bottom : null,
+                listBottom: listCard ? listCard.getBoundingClientRect().bottom : null,
                 bodyTop: body ? body.getBoundingClientRect().top : null,
                 ioTop: ioGrid ? ioGrid.getBoundingClientRect().top : null,
                 bodyOverflowY: bodyStyle?.overflowY ?? null,
@@ -1155,9 +1157,15 @@ async function main(): Promise<void> {
             if (
               (skillsLayout.bodyOverflowY !== "auto" && skillsLayout.bodyOverflowY !== "scroll")
               || skillsLayout.bodyClientHeight === null
-              || skillsLayout.bodyClientHeight > 400
+              || skillsLayout.bodyClientHeight < 120
             ) {
-              failures.push({ rule: "skills-body-scroll", message: `Skill 说明区须限制最大高度并支持内部纵向滚动，实际 overflowY=${skillsLayout.bodyOverflowY ?? "missing"}，clientHeight=${skillsLayout.bodyClientHeight ?? "missing"}。` });
+              failures.push({ rule: "skills-body-scroll", message: `Skill 说明区须自适应填充剩余高度并支持内部纵向滚动，实际 overflowY=${skillsLayout.bodyOverflowY ?? "missing"}，clientHeight=${skillsLayout.bodyClientHeight ?? "missing"}。` });
+            }
+            if (
+              viewport.width > 820
+              && (skillsLayout.listBottom === null || skillsLayout.detailBottom === null || Math.abs(skillsLayout.listBottom - skillsLayout.detailBottom) > 2)
+            ) {
+              failures.push({ rule: "skills-equal-height", message: `Skill 左右双栏底边须等高对齐，实际 leftBottom=${skillsLayout.listBottom ?? "missing"}，rightBottom=${skillsLayout.detailBottom ?? "missing"}。` });
             }
             if (
               (skillsLayout.choiceOverflowY !== "auto" && skillsLayout.choiceOverflowY !== "scroll")
