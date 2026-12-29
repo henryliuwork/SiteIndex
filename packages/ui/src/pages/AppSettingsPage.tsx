@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { Plus } from "lucide-react";
 import type { AppSettings, AppSettingsSnapshot, SettingsPatch, SkillPlatform } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
-import { ApiErrorNotice, Button, Card, Chip, InfoTooltip, Input, InputWithAction, Notice, PageFrame, PageHeader, TabPanel, Tabs, useToast } from "../components";
+import { ApiErrorNotice, Button, Card, Chip, InfoTooltip, Input, InputWithAction, Notice, PageFrame, PageHeader, Segmented, useToast } from "../components";
 import { ReleaseNotesMarkdown } from "../components/release-notes-markdown";
 import { displayVersion, formatUpdatePercent, updateStatusLabel, useAnyRunningJob, useUpdatesController } from "../updates";
 import { WordPressCredentialsCard } from "./app-settings/wordpress-credentials";
@@ -18,7 +19,11 @@ const settingsTabs = [
   { value: "mcp", label: "MCP 服务" },
   { value: "about", label: "关于" },
 ] as const;
-type SettingsTab = (typeof settingsTabs)[number]["value"];
+const builtInPlatforms = [
+  { id: "claude-code", name: "Claude Code", dir: "~/.claude/skills", description: "Claude Code 用户级 Skill 目录" },
+  { id: "codex", name: "Codex", dir: "~/.codex/skills", description: "Codex 用户级 Skill 目录" },
+  { id: "agents-dir", name: "Agents 通用目录", dir: "~/.agents/skills", description: "供支持通用目录的 Agent 共享" },
+];
 
 function changedSettings(patch: SettingsPatch, baseline: AppSettingsSnapshot) {
   const changes: { path: string; value: unknown }[] = [];
@@ -39,7 +44,8 @@ function changedSettings(patch: SettingsPatch, baseline: AppSettingsSnapshot) {
 export function AppSettingsPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [activeTab, setActiveTab] = useState<SettingsTab>("basic");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = settingsTabs.find(({ value }) => value === searchParams.get("tab"))?.value ?? "basic";
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: () => api.settings.get(), refetchOnWindowFocus: false });
   const browserQuery = useQuery({ queryKey: ["settings", "browser"], queryFn: () => api.settings.detectBrowser(), enabled: activeTab === "environment" });
   const cliQuery = useQuery({ queryKey: ["settings", "cli"], queryFn: () => api.settings.cliStatus(), enabled: activeTab === "environment" });
@@ -141,11 +147,13 @@ export function AppSettingsPage() {
     if (draft) void saveSettings({ browser: { channel: draft.browser.channel, executable_path: draft.browser.executable_path } });
   };
 
-  const chooseProjectsRoot = async () => {
-    if (!draft) return;
+  const chooseDirectory = async (path: string, apply: (directory: string) => unknown, successMessage?: string) => {
     try {
-      const selected = await api.settings.chooseDirectory(draft.projects_root);
-      if (selected && await saveSettings({ projects_root: selected }, null)) toast.success("项目根目录已保存");
+      const selected = await api.settings.chooseDirectory(path || undefined);
+      if (selected) {
+        const result = await apply(selected);
+        if (result !== false && successMessage) toast.success(successMessage);
+      }
     } catch (error) {
       toast.error("选择目录失败：" + apiErrorMessage(error, "请稍后重试"));
     }
@@ -208,19 +216,23 @@ export function AppSettingsPage() {
     catch (error) { toast.error("无法打开下载页面：" + apiErrorMessage(error, "请稍后重试")); }
   };
 
-  const savePlatforms = (skillPlatforms: SkillPlatform[]) => {
-    if (!draft) return;
-    setDraft({ ...draft, skill_platforms: skillPlatforms });
-    void saveSettings({ skill_platforms: skillPlatforms });
-  };
-
-  const savePlatform = () => {
-    if (draft) void saveSettings({ skill_platforms: draft.skill_platforms });
-  };
-
   const stateHeader = <PageHeader title="全局设置" />;
   if (settingsQuery.isError) return <PageFrame kind="global" scroll="content" header={stateHeader}><ApiErrorNotice page label="软件设置加载失败。" error={settingsQuery.error} onRetry={() => void settingsQuery.refetch()} /></PageFrame>;
   if (settingsQuery.isLoading || !draft) return <PageFrame kind="global" scroll="content" header={stateHeader}><div className="si-page-loading" role="status">正在加载软件设置…</div></PageFrame>;
+
+  const removePlatform = (platformId: string) => {
+    const skill_platforms = draft.skill_platforms.filter(({ id }) => id !== platformId);
+    setDraft({ ...draft, skill_platforms });
+    void saveSettings({ skill_platforms });
+  };
+
+  const updatePlatform = (platform: SkillPlatform, save = false) => {
+    const platforms = draft.skill_platforms.some(({ id }) => id === platform.id)
+      ? draft.skill_platforms.map((item) => item.id === platform.id ? platform : item)
+      : [...draft.skill_platforms, platform];
+    setDraft({ ...draft, skill_platforms: platforms });
+    if (save) void saveSettings({ skill_platforms: platforms });
+  };
 
   const settingsPath = platformQuery.data === "darwin" ? "~/Library/Application Support/SiteIndex/settings.json" : "%APPDATA%\\SiteIndex\\settings.json";
   const logsPath = platformQuery.data === "darwin" ? "~/Library/Logs/SiteIndex" : "%APPDATA%\\SiteIndex\\logs";
@@ -231,18 +243,22 @@ export function AppSettingsPage() {
   return (
     <PageFrame kind="global" scroll="content" header={<PageHeader title="全局设置" meta={<InfoTooltip label="设置文件位置" content={<><code>{settingsPath}</code>，只对本机生效。</>} />} />}>
     <div className="si-page si-app-settings-page">
-      <Tabs value={activeTab} options={settingsTabs} onChange={setActiveTab} ariaLabel="软件设置分区" tabIdPrefix="app-settings-tab" panelIdPrefix="app-settings-panel" />
+      <Segmented value={activeTab} options={settingsTabs} ariaLabel="软件设置分区" onChange={(tab) => {
+        const params = new URLSearchParams(searchParams);
+        params.set("tab", tab);
+        setSearchParams(params);
+      }} />
       {(saving || saveError || changedSettings(draft as SettingsPatch, settingsQuery.data!).length > 0) && <Notice tone={saveError ? "warn" : "info"} action={saveError && !saveConflict ? <Button onClick={() => void saveSettings({})}>重试保存</Button> : undefined}>{saving ? "保存中…" : saveError ? "保存失败：" + saveError : "未保存"}</Notice>}
       {saveConflict && <Notice tone="warn" title="配置已在别处更新" action={<Button onClick={() => void settingsQuery.refetch().then((result) => { if (result.data) { pending.current.clear(); setDraft(result.data); setSaveConflict(false); setSaveError(""); } })}>刷新设置</Button>}>当前草稿未覆盖其他窗口的修改。刷新后可重新编辑。</Notice>}
       {platformQuery.isError && <ApiErrorNotice label="系统平台信息读取失败。" error={platformQuery.error} onRetry={() => void platformQuery.refetch()} />}
 
-      <TabPanel className="si-app-settings-panel" id={`app-settings-panel-${activeTab}`} labelledBy={`app-settings-tab-${activeTab}`}>
+      <section className="si-app-settings-panel" aria-label={settingsTabs.find(({ value }) => value === activeTab)?.label}>
       {activeTab === "basic" && <Card className="si-app-settings-card">
         <h2>常规</h2>
         <div className="si-app-setting-row si-project-root-row">
           <div><label htmlFor="si-projects-root">项目根目录</label><InfoTooltip label="项目根目录说明" content="自动扫描此目录中的项目，也是新建项目的默认位置；其他项目可单独添加。" /></div>
           <div className="si-project-root-field">
-            <InputWithAction action={<Button onClick={() => void chooseProjectsRoot()}>选择…</Button>}>
+            <InputWithAction action={<Button onClick={() => void chooseDirectory(draft.projects_root, (projects_root) => void saveSettings({ projects_root }, "项目根目录已保存"))}>选择…</Button>}>
               <Input id="si-projects-root" className="si-setting-input si-setting-mono" value={draft.projects_root} onChange={(event) => setDraft({ ...draft, projects_root: event.target.value })} onBlur={() => void saveSettings({ projects_root: draft.projects_root })} />
             </InputWithAction>
           </div>
@@ -252,25 +268,28 @@ export function AppSettingsPage() {
           <input id="si-device-name" className="si-setting-input" value={draft.device_name} onChange={(event) => setDraft({ ...draft, device_name: event.target.value })} onBlur={() => void saveSettings({ device_name: draft.device_name })} />
           <span />
         </div>
-        <div className="si-app-setting-row">
+        <div className="si-app-setting-row si-project-root-row">
           <div><label htmlFor="si-cache-dir">本机缓存目录</label><InfoTooltip label="本机缓存目录说明" content="存放抓取临时响应与媒体图片转换缓存，仅在本机生效，可随时清理重建。" /></div>
-          <input id="si-cache-dir" className="si-setting-input si-setting-mono" value={draft.cache_dir} onChange={(event) => setDraft({ ...draft, cache_dir: event.target.value })} onBlur={() => void saveSettings({ cache_dir: draft.cache_dir })} />
-          <span />
+          <InputWithAction action={<Button aria-label="选择本机缓存目录" onClick={() => void chooseDirectory(draft.cache_dir, (cache_dir) => void saveSettings({ cache_dir }))}>选择…</Button>}>
+            <Input id="si-cache-dir" className="si-setting-input si-setting-mono" value={draft.cache_dir} onChange={(event) => setDraft({ ...draft, cache_dir: event.target.value })} onBlur={() => void saveSettings({ cache_dir: draft.cache_dir })} />
+          </InputWithAction>
         </div>
       </Card>}
 
       {activeTab === "basic" && <WordPressCredentialsCard />}
       {activeTab === "basic" && (typeof draft.close_to_tray === "boolean" || typeof draft.launch_at_login === "boolean") && <Card className="si-app-settings-card">
         <h2>启动与关闭</h2>
-        {typeof draft.close_to_tray === "boolean" && <div className="si-app-setting-row">
-          <label><input type="checkbox" checked={draft.close_to_tray} onChange={(event) => void saveSettings({ close_to_tray: event.target.checked })} />关闭窗口时最小化到托盘</label>
-          <InfoTooltip label="关闭窗口行为" content="启用后关闭窗口会在后台运行；关闭此选项则退出软件。" />
-          <span />
+        {typeof draft.close_to_tray === "boolean" && <div className="si-app-setting-row si-app-setting-check-row">
+          <div className="si-app-setting-check-group">
+            <label className="si-setting-check-label"><input type="checkbox" checked={draft.close_to_tray} onChange={(event) => void saveSettings({ close_to_tray: event.target.checked })} /><span>关闭窗口时最小化到托盘</span></label>
+            <InfoTooltip label="关闭窗口行为" content="启用后关闭窗口会在后台运行；关闭此选项则退出软件。" />
+          </div>
         </div>}
-        {typeof draft.launch_at_login === "boolean" && <div className="si-app-setting-row">
-          <div><label htmlFor="si-launch-at-login"><input id="si-launch-at-login" type="checkbox" checked={draft.launch_at_login} onChange={(event) => void saveSettings({ launch_at_login: event.target.checked })} />开机时启动 SiteIndex</label><InfoTooltip label="开机时启动 SiteIndex 说明" content="登录系统时自动启动应用，保障本地状态监控与后台提醒随时就绪。" /></div>
-          <span />
-          <span />
+        {typeof draft.launch_at_login === "boolean" && <div className="si-app-setting-row si-app-setting-check-row">
+          <div className="si-app-setting-check-group">
+            <label className="si-setting-check-label" htmlFor="si-launch-at-login"><input id="si-launch-at-login" type="checkbox" checked={draft.launch_at_login} onChange={(event) => void saveSettings({ launch_at_login: event.target.checked })} /><span>开机时启动 SiteIndex</span></label>
+            <InfoTooltip label="开机时启动 SiteIndex 说明" content="登录系统时自动启动应用，保障本地状态监控与后台提醒随时就绪。" />
+          </div>
         </div>}
       </Card>}
 
@@ -305,7 +324,7 @@ export function AppSettingsPage() {
         <div className="si-app-setting-row">
           <strong>siteindex 命令</strong>
           <span>安装后可在任意终端和 agent 中使用 <code>siteindex …</code></span>
-          <Button variant="primary" disabled={installingCli || cliStatus?.installed} onClick={() => void installCli()}>{installingCli ? "安装中…" : cliStatus?.installed ? "已安装" : "安装到 PATH"}</Button>
+          <Button variant="primary" disabled={installingCli} onClick={() => void installCli()}>{installingCli ? "安装中…" : cliStatus?.installed ? "重新安装" : "安装到 PATH"}</Button>
         </div>
         <div className="si-app-setting-row">
           <strong>状态</strong>
@@ -319,28 +338,40 @@ export function AppSettingsPage() {
 
       {activeTab === "skills" && <Card className="si-app-settings-card">
         <h2>Agent 平台 Skill 目录</h2>
-        {draft.skill_platforms.map((platform, index) => {
-          const detectedPlatform = platform.id === "claude-code" && platform.detected;
-          const editablePlatform = platform.id === "codex" || platform.id.startsWith("custom-");
-          return <div className="si-app-setting-row" key={platform.id}>
-            <strong>{platform.name}</strong>
-            {detectedPlatform || platform.id === "qwenpaw" ? <code className="si-setting-mono si-platform-path">{platform.dir}</code> : <InputWithAction action={editablePlatform && platform.id === "codex" ? <Button onClick={savePlatform}>保存</Button> : <Button aria-label={`移除 ${platform.name}`} onClick={() => savePlatforms(draft.skill_platforms.filter((_, itemIndex) => itemIndex !== index))}>移除</Button>}>
-              <Input aria-label={`${platform.name} Skill 目录`} className="si-setting-input si-setting-mono" value={platform.dir} onChange={(event) => setDraft({ ...draft, skill_platforms: draft.skill_platforms.map((item, itemIndex) => itemIndex === index ? { ...item, dir: event.target.value, detected: false } : item) })} onBlur={editablePlatform && platform.id !== "codex" ? () => void saveSettings({ skill_platforms: draft.skill_platforms }) : undefined} />
-            </InputWithAction>}
-            <div className="si-platform-actions">
-              {detectedPlatform && <Chip tone="ok">已检测到</Chip>}
-              {platform.id === "qwenpaw" && <Button aria-label={`移除 ${platform.name}`} onClick={() => savePlatforms(draft.skill_platforms.filter((_, itemIndex) => itemIndex !== index))}>移除</Button>}
+        {builtInPlatforms.map(({ id, name, dir, description }) => {
+          const configured = draft.skill_platforms.find((item) => item.id === id);
+          return <div className="si-app-setting-row" key={id}>
+            <strong>{name}</strong>
+            <div className="si-project-root-field">
+              <span className="si-platform-path">{description} · 默认 <span>{dir}</span></span>
+              {configured && <InputWithAction action={<Button onClick={() => void saveSettings({ skill_platforms: draft.skill_platforms })}>保存</Button>}>
+                <Input aria-label={name + " Skill 目录"} className="si-setting-input si-setting-mono" value={configured.dir} onChange={(event) => updatePlatform({ ...configured, dir: event.target.value, detected: false })} />
+              </InputWithAction>}
             </div>
+            {configured?.detected && <Chip tone="ok">已检测到</Chip>}
           </div>;
         })}
-        <div className="si-platform-add-row"><Button icon={<Plus size={15} />} onClick={() => savePlatforms([...draft.skill_platforms, { id: `custom-${Date.now()}`, name: "新平台", dir: "", detected: false }])}>添加平台目录</Button></div>
+        {draft.skill_platforms.filter(({ id }) => !builtInPlatforms.some((item) => item.id === id)).map((platform) => (
+          <div className="si-app-setting-row" key={platform.id}>
+            <Input aria-label={platform.name + " 平台名称"} className="si-setting-input" placeholder="平台名称" value={platform.name}
+              onChange={(event) => updatePlatform({ ...platform, name: event.target.value })}
+              onBlur={() => updatePlatform(platform, true)} />
+            <InputWithAction action={<Button aria-label={"选择 " + platform.name + " 目录"} onClick={() => void chooseDirectory(platform.dir, (dir) => updatePlatform({ ...platform, dir, detected: false }, true))}>选择…</Button>}>
+              <Input aria-label={platform.name + " Skill 目录"} className="si-setting-input si-setting-mono" value={platform.dir}
+                onChange={(event) => updatePlatform({ ...platform, dir: event.target.value, detected: false })}
+                onBlur={() => updatePlatform(platform, true)} />
+            </InputWithAction>
+            <Button aria-label={"移除 " + platform.name} onClick={() => removePlatform(platform.id)}>移除</Button>
+          </div>
+        ))}
+        <div className="si-platform-add-row"><Button icon={<Plus size={15} />} onClick={() => updatePlatform({ id: `custom-${Date.now()}`, name: "新平台", dir: "", detected: false })}>添加平台目录</Button></div>
       </Card>}
 
       {activeTab === "about" && <Card className="si-app-settings-card">
         <h2>关于</h2>
         <div className="si-app-setting-row">
           <strong>版本</strong>
-          <span>SiteIndex {versionQuery.isError ? "版本读取失败" : displayVersion(versionQuery.data)} · 数据规范 1.1 · 内置 Skill {skillsQuery.isError ? "清单读取失败" : skillsQuery.data?.length ?? "…"} 个</span>
+          <span>SiteIndex {versionQuery.isError ? "版本读取失败" : displayVersion(versionQuery.data)} · 数据规范 1.1 · 内置 Skill {skillsQuery.isError ? "清单读取失败" : skillsQuery.data?.filter((skill) => !skill.retired).length ?? "…"} 个</span>
           <Button disabled={versionQuery.isLoading || updates.query.isFetching || updates.busy === "check"} onClick={() => void checkUpdates()}>{updates.query.isFetching || updates.busy === "check" ? "检查中…" : "检查更新"}</Button>
         </div>
         {versionQuery.isError && <ApiErrorNotice label="版本信息读取失败。" error={versionQuery.error} onRetry={() => void versionQuery.refetch()} />}
@@ -372,7 +403,7 @@ export function AppSettingsPage() {
           {api.settings.openLogs && <Button disabled={openingLogs} onClick={() => void openLogs()}>{openingLogs ? "打开中…" : "打开"}</Button>}
         </div>
       </Card>}
-      </TabPanel>
+      </section>
       {saving && <span className="si-sr-only" role="status">正在保存软件设置…</span>}
     </div>
     </PageFrame>

@@ -36,7 +36,7 @@ afterEach(() => {
   resetTestApiOverrides();
 });
 
-async function renderSettings(options: { settings?: AppSettings; wordpress?: boolean; bridge?: CredentialBridgeInput | null } = {}) {
+async function renderSettings(options: { route?: string; settings?: AppSettings; wordpress?: boolean; bridge?: CredentialBridgeInput | null } = {}) {
   const mockApi = createMockApi({ wordpressImageHostDemo: options.wordpress ?? false });
   const defaultSettings = await mockApi.settings.get();
   let revision = 1;
@@ -71,7 +71,7 @@ async function renderSettings(options: { settings?: AppSettings; wordpress?: boo
   render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <MemoryRouter><AppSettingsPage /></MemoryRouter>
+        <MemoryRouter initialEntries={[options.route ?? "/settings"]}><AppSettingsPage /></MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
@@ -124,13 +124,43 @@ describe("AppSettingsPage background options", () => {
     await waitFor(async () => expect((await mockApi.settings.get()).device_name).toBe("Retry draft"));
   });
 
+  it("opens the skills deep link and edits only custom directories when no overrides exist", async () => {
+    const settings = { ...await createMockApi().settings.get(), skill_platforms: [] };
+    const { mockApi } = await renderSettings({ settings, route: "/settings?tab=skills" });
+    expect((await screen.findByRole("button", { name: "Agent 平台" })).getAttribute("aria-pressed")).toBe("true");
+    for (const dir of ["~/.claude/skills", "~/.codex/skills", "~/.agents/skills"]) expect(screen.getByText(dir)).toBeTruthy();
+    vi.spyOn(mockApi.settings, "chooseDirectory").mockResolvedValue("D:/Fixture/skills");
+    fireEvent.click(screen.getByRole("button", { name: "添加平台目录" }));
+    const name = screen.getByLabelText("新平台 平台名称");
+    fireEvent.change(name, { target: { value: "示例平台" } });
+    fireEvent.blur(name);
+    fireEvent.click(screen.getByRole("button", { name: "选择 示例平台 目录" }));
+    await waitFor(async () => expect((await mockApi.settings.get()).skill_platforms).toEqual([
+      expect.objectContaining({ name: "示例平台", dir: "D:/Fixture/skills" }),
+    ]));
+    fireEvent.click(screen.getByRole("button", { name: "移除 示例平台" }));
+    await waitFor(async () => expect((await mockApi.settings.get()).skill_platforms).toEqual([]));
+  });
+
+  it("selects a cache directory and supports reinstalling the command line tool", async () => {
+    const { mockApi } = await renderSettings();
+    vi.spyOn(mockApi.settings, "chooseDirectory").mockResolvedValue("D:/Fixture/cache");
+    const install = vi.spyOn(mockApi.settings, "installCli");
+    fireEvent.click(await screen.findByRole("button", { name: "选择本机缓存目录" }));
+    await waitFor(async () => expect((await mockApi.settings.get()).cache_dir).toBe("D:/Fixture/cache"));
+    fireEvent.click(screen.getByRole("button", { name: "浏览器与命令行" }));
+    fireEvent.click(await screen.findByRole("button", { name: "安装到 PATH" }));
+    fireEvent.click(await screen.findByRole("button", { name: "重新安装" }));
+    await waitFor(() => expect(install).toHaveBeenCalledTimes(2));
+  });
+
   it("invalidates Skill lists, details and targets after saving the Codex directory", async () => {
     const { queryClient } = await renderSettings();
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-    fireEvent.click(await screen.findByRole("tab", { name: "Agent 平台" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Agent 平台" }));
     const codex = await screen.findByLabelText(/Codex Skill 目录/);
     fireEvent.change(codex, { target: { value: "C:/CustomCodex/skills" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    fireEvent.click(within(codex.closest(".si-app-setting-row") as HTMLElement).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["skills"] }));
   });
 
@@ -140,14 +170,16 @@ describe("AppSettingsPage background options", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "配置凭据" }));
     expect(await screen.findByTestId("app-settings-wordpress-application-password")).toBe(screen.getByLabelText("应用程序密码"));
+    fireEvent.change(screen.getByLabelText("WordPress 用户名"), { target: { value: "fixture" } });
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    fireEvent.click(await screen.findByRole("button", { name: "放弃修改" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.queryByRole("tab", { name: "通知" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "通知" })).toBeNull();
   });
 
   it("opens the optional MCP Host area from software settings", async () => {
     await renderSettings();
-    fireEvent.click(await screen.findByRole("tab", { name: "MCP 服务" }));
+    fireEvent.click(await screen.findByRole("button", { name: "MCP 服务" }));
     expect(await screen.findByRole("heading", { name: "局域网与 VPN MCP 服务" })).toBeTruthy();
     expect(await screen.findByText("已停止")).toBeTruthy();
   });
@@ -177,7 +209,7 @@ describe("AppSettingsPage background options", () => {
     const { save } = await renderSettings();
     fireEvent.blur(await screen.findByLabelText("本机设备名"));
     expect(save).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("tab", { name: "浏览器与命令行" }));
+    fireEvent.click(screen.getByRole("button", { name: "浏览器与命令行" }));
     const browserInput = screen.getByLabelText("自定义路径");
     fireEvent.change(browserInput, { target: { value: "C:/Custom/chrome.exe" } });
     fireEvent.blur(browserInput);
@@ -259,7 +291,7 @@ describe("AppSettingsPage background options", () => {
     expect(await screen.findByText("https://demo-store.example.test")).toBeTruthy();
     expect(screen.getByText("尚未配置")).toBeTruthy();
     expect(screen.getByText(/输入不会保存到本机或项目文件/)).toBeTruthy();
-    expect(screen.getByText(/媒体准备任务尚未就绪/)).toBeTruthy();
+    expect(screen.queryByText(/图片上传尚未开放|媒体准备任务尚未就绪/)).toBeNull();
     expect(screen.queryByText("https://demo-catalog.example.test")).toBeNull();
   });
 

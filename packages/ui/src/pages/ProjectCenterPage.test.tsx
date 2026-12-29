@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -30,7 +30,13 @@ function mockWorkspaceCapabilities(pendingHandlers: readonly string[]) {
   pendingHandlersOverride = pendingHandlers;
 }
 
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(480);
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   pendingHandlersOverride = undefined;
   resetTestApiOverrides();
@@ -39,7 +45,7 @@ afterEach(() => {
 
 function LocationProbe() {
   const location = useLocation();
-  return <output data-testid="current-route">{location.pathname}</output>;
+  return <output data-testid="current-route">{location.pathname}{location.search}</output>;
 }
 
 async function expectToast(message: string, tone: "success" | "error") {
@@ -47,6 +53,34 @@ async function expectToast(message: string, tone: "success" | "error") {
 }
 
 describe("ProjectCenterPage add existing project flow", () => {
+  it("chooses the earliest plan and the largest stock loss across projects and opens skipped run details", async () => {
+    const mockApi = createMockApi();
+    const projects = (await mockApi.projects.list()).map((project, i) => ({
+      ...project, today: { ...project.today, oos: i + 1 }, attention: 4, sync: { ...project.sync, state: "ok" as const },
+    }));
+    const plan = await mockApi.schedule.get(projects[0]!.id);
+    mockApi.projects.list = async () => projects;
+    mockApi.schedule.get = async (id) => ({ ...plan, next_runs: [
+      { job: "daily", at: null }, { job: "monthly", at: "2030-01-02T00:00:00Z" },
+      { job: "weekly", at: id === projects[1]!.id ? "2030-01-01T01:00:00+08:00" : "2030-01-01T00:00:00Z" },
+    ] });
+    mockApi.jobs.history = async (id) => id === projects[1]!.id ? [{
+      job: "weekly", run_id: "skip/1", started_at: "2026-01-01T00:00:00Z", finished_at: "2026-01-01T00:01:00Z",
+      status: "skipped", errors: ["unknown 库存占比过高"],
+    }] : [];
+    setTestApiOverrides({ api: mockApi, isMockApi: true });
+    render(<QueryClientProvider client={new QueryClient()}><ToastProvider><MemoryRouter><ProjectCenterPage /><LocationProbe /></MemoryRouter></ToastProvider></QueryClientProvider>);
+    expect(await screen.findByText(projects[1]!.name + " · 每周同步")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /今日新缺货/ }).getAttribute("href")).toBe("/p/demo2/products");
+    expect(screen.getAllByText("同步成功")[0]!.classList.contains("si-chip-ok")).toBe(true);
+    expect(screen.getAllByText("4 条 SEO 问题待处理")[1]!.getAttribute("href")).toBe("/p/demo2/seo");
+    fireEvent.click(screen.getByRole("button", { name: "最近运行" }));
+    fireEvent.click(await screen.findByText("已跳过"));
+    expect(within(await screen.findByRole("dialog")).getByText("待确认库存占比过高")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "查看完整运行步骤" }));
+    expect(screen.getByTestId("current-route").textContent).toBe("/p/demo2/runs?run=skip%2F1");
+  });
+
   it("isolates broken registrations and retains removal without querying their business data", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     const mockApi = createMockApi();
@@ -132,6 +166,9 @@ describe("ProjectCenterPage add existing project flow", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "添加已有项目" }));
     const pathInput = screen.getByRole("textbox", { name: "项目文件夹路径" });
+    vi.spyOn(mockApi.settings, "chooseDirectory").mockResolvedValue(projectPath);
+    fireEvent.click(screen.getByRole("button", { name: "选择…" }));
+    await waitFor(() => expect((pathInput as HTMLInputElement).value).toBe(projectPath));
     fireEvent.change(pathInput, { target: { value: ` ${projectPath} ` } });
     fireEvent.click(screen.getByRole("button", { name: "添加项目" }));
     expect(await screen.findByText("正在读取项目…", { exact: true })).toBeTruthy();
@@ -250,7 +287,8 @@ describe("ProjectCenterPage attention list", () => {
     const panel = screen.getByRole("region", { name: "待处理提醒列表" });
     await within(panel).findByText("最近提醒 1");
     expect(within(panel).getByText(projects[0]!.name)).toBeTruthy();
-    expect(within(panel).getByText("4 条待处理")).toBeTruthy();
+    expect(within(panel).getByText("显示前 3 / 4 条")).toBeTruthy();
+    expect(within(panel).getByText("https://demo.example.test/page-0")).toBeTruthy();
     for (const message of reminders.slice(0, 3)) expect(within(panel).getByText(message)).toBeTruthy();
     expect(within(panel).queryByText("更早的提醒")).toBeNull();
     expect(mockApi.seo.listIssues).toHaveBeenCalledWith(projects[0]!.id, {

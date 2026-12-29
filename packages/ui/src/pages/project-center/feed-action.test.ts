@@ -9,6 +9,7 @@ function summary(state: SyncState, at: string | null = null, attention = 0) {
 describe("project center feed warning actions", () => {
   it("uses the saved feed configuration, including multiple URLs", () => {
     expect(feedConfigurationStatus("")).toBe("missing");
+    expect(feedConfigurationStatus("", true)).toBe("configured");
     expect(feedConfigurationStatus("  ")).toBe("missing");
     expect(feedConfigurationStatus(["  ", "https://shop.example/feed.xml"])).toBe("configured");
     expect(feedConfigurationStatus(undefined)).toBe("unknown");

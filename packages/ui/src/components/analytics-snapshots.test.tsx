@@ -76,15 +76,18 @@ describe("AnalyticsOverviewPanel", () => {
     expect(onCopy.mock.calls).toEqual([["ga4"], ["gsc"]]);
   });
 
-  it("offers copy actions when the optional analytics object is absent and refreshes on demand", () => {
+  it.each([undefined, { ga4: { state: "missing" }, gsc: { state: "missing" } }] as const)("shows a compact prompt and keeps all actions for %o", (analytics) => {
     const onCopy = vi.fn();
     const onRefresh = vi.fn();
-    render(<AnalyticsOverviewPanel refreshing={false} onRefresh={onRefresh} onCopyAgentInstruction={onCopy} />);
-
-    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
-    fireEvent.click(screen.getByRole("button", { name: "复制 GA4 Agent 更新指令" }));
+    render(<AnalyticsOverviewPanel analytics={analytics} refreshing={false} onRefresh={onRefresh} onCopyAgentInstruction={onCopy} />);
+    expect(screen.getByRole("heading", { name: "分析数据快照" })).toBeTruthy();
+    expect(screen.getByText("暂未导入 GA4 与 Search Console 本地快照")).toBeTruthy();
+    expect(screen.queryByText("暂无本地快照。")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制 GA4 指令" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制 Search Console 指令" }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
-    expect(onCopy).toHaveBeenCalledWith("ga4");
+    expect(onCopy.mock.calls).toEqual([["ga4"], ["gsc"]]);
   });
 });
 

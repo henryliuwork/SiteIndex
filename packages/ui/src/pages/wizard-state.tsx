@@ -23,7 +23,7 @@ export interface WizardDraft {
 }
 
 const initialDraft: WizardDraft = {
-  url: "shop.example.test",
+  url: "",
   detect: null,
   feedUrls: [],
   feedResult: null,

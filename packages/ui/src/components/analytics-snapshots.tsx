@@ -103,6 +103,23 @@ function AnalyticsSourceCard({
 
 export function AnalyticsOverviewPanel({ analytics, refreshing, onRefresh, onCopyAgentInstruction }: AnalyticsOverviewPanelProps) {
   const missing = { state: "missing" } as const;
+  const ga4 = analytics?.ga4 ?? missing;
+  const gsc = analytics?.gsc ?? missing;
+  if (ga4.state === "missing" && gsc.state === "missing") {
+    return <section aria-label="本地分析快照" className="si-analytics-overview si-card si-analytics-compact">
+      <div className="si-analytics-overview-heading">
+        <h2>分析数据快照</h2>
+        <span className="si-analytics-source-state">暂未导入 GA4 与 Search Console 本地快照</span>
+      </div>
+      <div className="si-analytics-compact-actions">
+        <Button size="small" onClick={() => onCopyAgentInstruction("ga4")}>复制 GA4 指令</Button>
+        <Button size="small" onClick={() => onCopyAgentInstruction("gsc")}>复制 Search Console 指令</Button>
+        <Button size="small" disabled={refreshing} icon={<RefreshCw size={14} aria-hidden="true" />} onClick={onRefresh}>
+          {refreshing ? "正在读取…" : "重新读取"}
+        </Button>
+      </div>
+    </section>;
+  }
   return <section className="si-analytics-overview" aria-label="本地分析快照">
     <div className="si-analytics-overview-heading">
       <h2>本地分析数据</h2>
@@ -111,8 +128,8 @@ export function AnalyticsOverviewPanel({ analytics, refreshing, onRefresh, onCop
       </Button>
     </div>
     <div className="si-analytics-source-grid">
-      <AnalyticsSourceCard source="ga4" state={analytics?.ga4 ?? missing} onCopyAgentInstruction={onCopyAgentInstruction} />
-      <AnalyticsSourceCard source="gsc" state={analytics?.gsc ?? missing} onCopyAgentInstruction={onCopyAgentInstruction} />
+      <AnalyticsSourceCard source="ga4" state={ga4} onCopyAgentInstruction={onCopyAgentInstruction} />
+      <AnalyticsSourceCard source="gsc" state={gsc} onCopyAgentInstruction={onCopyAgentInstruction} />
     </div>
   </section>;
 }

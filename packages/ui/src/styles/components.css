@@ -141,6 +141,8 @@ tr:hover .si-copyable-cell-button,
 .si-erp-snapshot-heading > span, .si-erp-inline-state { color: var(--color-muted); font-size: var(--fs-caption); }
 .si-erp-inline-state, .si-erp-snapshot-summary { margin: 0; }
 .si-erp-snapshot-summary { color: var(--color-ink-2); font-size: var(--fs-body); }
+.si-card.si-analytics-compact { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--gap-group); padding: var(--gap-group) var(--pad-card); }
+.si-analytics-compact .si-analytics-overview-heading, .si-analytics-compact-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-start; gap: var(--gap-inline); }
 .si-analytics-overview { display: grid; min-width: 0; gap: var(--gap-group); }
 .si-analytics-overview-heading, .si-analytics-source-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-inline); }
 .si-analytics-overview-heading h2, .si-analytics-source-heading h3 { margin: 0; color: var(--color-ink); font-size: var(--fs-section-title); font-weight: var(--fw-section-title); line-height: var(--lh-section-title); }
