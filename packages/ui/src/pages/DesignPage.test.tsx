@@ -78,7 +78,7 @@ function createDesignApi(
     projects: { get: vi.fn(async () => ({ summary: { id: "demo", name: "演示项目", domain: "demo.example.test", platform: "other", path: "C:/demo" } })) },
     design: { get: vi.fn(async () => ({ tokens, screenshots, ...(artifactPaths ? { artifact_paths: artifactPaths } : {}) })) },
     jobs: { onProgress: vi.fn(() => () => undefined), onFinished: vi.fn(() => () => undefined), run: vi.fn(async () => ({ runId: "run-1" })) },
-    shell: { copyText, openPath },
+    shell: { copyText, openPath, openExternal: vi.fn(async () => undefined) },
   } as unknown as SiteIndexApi;
   return { api, copyText, openPath };
 }
@@ -122,7 +122,7 @@ describe("DesignPage Token v2", () => {
 
     expect(await screen.findByRole("heading", { name: "颜色角色" })).toBeTruthy();
     expect(document.querySelector(".si-design-role-content code")?.textContent).toBe("--color-primary");
-    expect(screen.getByText("98%")).toBeTruthy();
+    expect(screen.getByText("置信度 98%")).toBeTruthy();
     const variables = document.querySelector<HTMLElement>(".si-design-css-variables");
     expect(variables?.textContent).toContain("--color-primary");
     expect(screen.queryByRole("heading", { name: "间距 · 圆角 · 阴影" })).toBeNull();
@@ -131,8 +131,9 @@ describe("DesignPage Token v2", () => {
     expect(screen.getByText("一级标题 H1")).toBeTruthy();
     expect(screen.getByText("六级标题 H6")).toBeTruthy();
     expect(screen.getByText("说明 Caption")).toBeTruthy();
-    expect((screen.getByText("示例页面标题") as HTMLElement).style.fontFamily).toBe("Lora, serif");
-    expect((screen.getByText("这是一段用于预览正文排版的虚构文本。") as HTMLElement).style.fontFamily).toBe("Inter, sans-serif");
+    expect((screen.getByText("示例页面标题") as HTMLElement).dataset.fontStack).toBe("Lora, serif");
+    expect((screen.getByText("这是一段用于预览正文排版的虚构文本。") as HTMLElement).dataset.fontStack).toBe("Inter, sans-serif");
+    expect(screen.getByText("示例页面标题").style.fontWeight).toBe("600");
     expect(document.querySelector(".si-design-type-row .si-design-type-metrics")?.textContent).toContain("字距 -0.02em");
     expect(screen.getByRole("heading", { name: "按钮规范" })).toBeTruthy();
     expect(screen.getByText("描边按钮")).toBeTruthy();
@@ -186,7 +187,7 @@ describe("DesignPage Token v2", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "字体与按钮" }));
     expect(screen.getByText("未识别此层级")).toBeTruthy();
-    expect(screen.getByText("未识别网站字体，样例使用软件默认字体栈。SiteIndex 不下载网站字体，也无法确认本机已安装哪些字体。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "字体预览说明" })).toBeTruthy();
     expect((screen.getByText("示例页面标题") as HTMLElement).dataset.fontStack).toBe("software-default");
     expect(screen.getByText("未识别此按钮变体")).toBeTruthy();
     expect(screen.getByText("未识别此按钮变体").closest(".si-design-button-heading")).toBeTruthy();
@@ -237,15 +238,23 @@ describe("DesignPage Token v2", () => {
     expect(screen.queryByRole("heading", { name: "未识别此按钮变体" })).toBeNull();
   });
 
-  it("整份 Token 未识别时保留颜色、字号和按钮空状态", async () => {
-    const { api } = createDesignApi(null);
+  it("未提取时只引导首次采集，不误报文件路径缺失", async () => {
+    const { api } = createDesignApi(null, {});
     await renderDesignPage(api);
+    expect(await screen.findByText("尚未提取站点设计规范")).toBeTruthy();
+    expect(screen.queryByText("部分设计文件无法打开")).toBeNull();
+    expect(document.querySelector(".si-design-card")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "立即提取设计规范" }));
+    await waitFor(() => expect(api.jobs.run).toHaveBeenCalledWith({ projectPath: "C:/demo", job: "design" }));
+    expect(screen.getAllByRole("button", { name: "提取中…" }).every((button) => button.hasAttribute("disabled"))).toBe(true);
+  });
 
-    expect(await screen.findByRole("heading", { name: "颜色角色" })).toBeTruthy();
-    expect(screen.getByText("当前 tokens.json 尚未提供 Token v2 颜色角色。")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "字体与按钮" }));
-    expect(screen.getByText("提取结果尚未提供 h1–h6、正文、小字或说明字号。")).toBeTruthy();
-    expect(screen.getByText("当前 tokens.json 尚未提供 Token v2 按钮样式。")).toBeTruthy();
+  it("复制品牌指令包含当前项目和两份设计文件", async () => {
+    const { api, copyText } = createDesignApi();
+    await renderDesignPage(api);
+    fireEvent.click(await screen.findByRole("button", { name: "复制指令" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "应用品牌设计规范" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(expect.stringMatching(/C:\/demo[\s\S]*tokens\.json[\s\S]*brand\.md/)));
   });
 
   it("复制按钮会把当前完整 Token JSON 交给剪贴板 API", async () => {
@@ -282,7 +291,7 @@ describe("DesignPage Token v2", () => {
 
     expect(await screen.findByRole("heading", { name: "颜色角色" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "更多操作" })).toBeNull();
-    expect(screen.getByText("Core 未提供受支持的固定相对路径：tokens.json、brand.md。请更新数据后重试。")).toBeTruthy();
+    expect(screen.getByText("暂时无法打开 tokens.json、brand.md，请重新抓取设计规范后重试。")).toBeTruthy();
     expect(openPath).not.toHaveBeenCalled();
   });
 
@@ -359,6 +368,13 @@ describe("DesignPage Token v2", () => {
     expect(document.querySelectorAll(".si-design-variable-row")).toHaveLength(30);
     expect(screen.getByText("--var-30")).toBeTruthy();
 
+    const search = screen.getByRole("searchbox", { name: "搜索 CSS 变量" });
+    fireEvent.change(search, { target: { value: "#000039" } });
+    await waitFor(() => expect(document.querySelectorAll(".si-design-variable-row")).toHaveLength(1));
+    expect(screen.getByText("--var-30")).toBeTruthy();
+    expect(document.querySelector(".si-design-variable-swatch")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "--VAR-01" } });
+    expect(await screen.findByText("--var-01")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "收起" }));
     expect(document.querySelectorAll(".si-design-variable-row")).toHaveLength(24);
   });
@@ -397,6 +413,11 @@ describe("DesignPage Token v2", () => {
     fireEvent.click(screen.getByRole("button", { name: "页面截图" }));
     expect(screen.getByRole("heading", { name: "采样页面与品牌资产" })).toBeTruthy();
     expect(screen.getByText("https://shop.example.test/logo.svg")).toBeTruthy();
+    expect(screen.getByAltText("Logo 预览").getAttribute("src")).toBe(tokens.assets.logo);
+    fireEvent.click(screen.getByRole("button", { name: "打开链接" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "打开页面" })[0]!);
+    expect(api.shell.openExternal).toHaveBeenCalledWith(tokens.assets.logo);
+    expect(api.shell.openExternal).toHaveBeenCalledWith(tokens.source_pages[0]);
     expect(screen.getByText("Favicon").parentElement?.textContent).toContain("未识别");
     fireEvent.click(screen.getByRole("button", { name: "复制采样页面 https://shop.example.test/products/demo-item" }));
     await waitFor(() => expect(copyText).toHaveBeenCalledWith("https://shop.example.test/products/demo-item"));

@@ -1,4 +1,4 @@
-import { SEO_RULE_LABELS, type ProjectTodosResult, type SaveTodoRulesInput, type SiteIndexApi, type TodoManualHistoryEntry, type TodoManualState, type TodoRuleConfigItem, type UpdateTodoManualInput } from "@siteindex/shared";
+import { SEO_RULE_LABELS, type ProjectTodo, type ProjectTodosResult, type SaveTodoRulesInput, type SiteIndexApi, type TodoManualHistoryEntry, type TodoManualState, type TodoRuleConfigItem, type UpdateTodoManualInput } from "@siteindex/shared";
 import { clone } from "./context";
 
 const demoResult: ProjectTodosResult = {
@@ -88,7 +88,23 @@ const demoHistory: Record<string, TodoManualHistoryEntry[]> = {
 };
 
 export function createTodosMock(): NonNullable<SiteIndexApi["todos"]> {
-  let state: ProjectTodosResult = clone(demoResult);
+  const projects = new Map<string, ReturnType<typeof createProjectTodos>>();
+  function project(id: string) {
+    if (!projects.has(id)) projects.set(id, createProjectTodos());
+    return projects.get(id)!;
+  }
+  return {
+    list: async (id) => project(id).list(),
+    listRules: async (id) => project(id).listRules(),
+    saveRules: async (id, input) => project(id).saveRules(input),
+    update: async (id, input) => project(id).update(input),
+    history: async (id, key) => project(id).history(key),
+  };
+}
+
+function createProjectTodos() {
+  const state = clone(demoResult);
+  const manual = new Map<string, ProjectTodo>();
   const history = clone(demoHistory);
   let eventNumber = 0;
   let rules: TodoRuleConfigItem[] = [
@@ -110,25 +126,42 @@ export function createTodosMock(): NonNullable<SiteIndexApi["todos"]> {
     { id: "sync.data_stale", name: "同步数据过期", module: "runs", description: "每日同步超过 36 小时或每周同步超过 14 天未成功时提醒。", condition: "当距上次成功 daily 同步超过 36 小时，或 weekly 同步超过 14 天时触发。", severity: "mid", builtin: true, enabled: true },
   ];
 
+  const items = () => [
+    ...state.items,
+    ...rules.filter((rule) => !rule.builtin && rule.enabled !== false).map((rule) => manual.get(rule.id)!),
+  ];
   return {
-    list: async () => clone(state),
-    listRules: async () => clone(rules),
-    saveRules: async (_projectId, input: SaveTodoRulesInput) => {
+    list: () => clone({ ...state, items: items() }),
+    listRules: () => clone(rules),
+    saveRules: (input: SaveTodoRulesInput) => {
       const disabled = new Set(input.disabled_builtin_ids);
       const builtins = rules.filter((rule) => rule.builtin).map((rule) => ({ ...rule, enabled: !disabled.has(rule.id) }));
       const customs = input.custom_rules.map((rule) => ({ ...rule, builtin: false }));
+      const now = new Date().toISOString();
+      for (const rule of customs) {
+        const dedupe_key = `custom:${rule.id}`;
+        const previous = manual.get(rule.id);
+        manual.set(rule.id, {
+          finding: {
+            dedupe_key, rule_id: rule.id, title: rule.name, detail: rule.description, severity: rule.severity,
+            subject: { kind: "manual_check", key: rule.id, label: rule.name },
+            sources: [{ path: "todoRules", record_key: rule.id, collected_at: now }],
+            first_seen_at: previous?.finding.first_seen_at ?? now, last_seen_at: now,
+          },
+          state: previous?.state ?? { dedupe_key, status: "open", note: null, updated_at: now },
+        });
+      }
       rules = [...builtins, ...customs];
       return clone(rules);
     },
-    update: async (_projectId, input: UpdateTodoManualInput) => {
-      const index = state.items.findIndex(({ finding }) => finding.dedupe_key === input.dedupe_key);
-      if (index < 0) throw new Error("演示待办不存在。");
-      const current = state.items[index]!;
+    update: (input: UpdateTodoManualInput) => {
+      const current = items().find(({ finding }) => finding.dedupe_key === input.dedupe_key);
+      if (!current) throw new Error("演示待办不存在。");
       const nextState: TodoManualState = {
         ...current.state,
         ...(input.status === undefined ? {} : { status: input.status }),
         ...(input.note === undefined ? {} : { note: input.note }),
-        updated_at: "2026-11-13T08:30:00.000Z",
+        updated_at: new Date().toISOString(),
       };
       const events: TodoManualHistoryEntry[] = [];
       if (input.status !== undefined && input.status !== current.state.status) {
@@ -137,10 +170,12 @@ export function createTodosMock(): NonNullable<SiteIndexApi["todos"]> {
       if (input.note !== undefined && input.note !== current.state.note) {
         events.push({ event_id: `demo-event-${++eventNumber}`, dedupe_key: input.dedupe_key, action: "note_changed", note: input.note, changed_at: nextState.updated_at });
       }
-      if (input.deferred_until !== undefined) {
+      const active = nextState.status === "open" || nextState.status === "in_progress";
+      if (!active && input.deferred_until) throw new Error("仅待处理或进行中的待办可以暂缓。");
+      if (input.deferred_until !== undefined || !active) {
         const previousDate = current.state.deferred_until ?? null;
         const previousReason = current.state.defer_reason ?? null;
-        const nextDate = input.deferred_until;
+        const nextDate = input.deferred_until ?? null;
         const nextReason: string | null = nextDate === null ? null : input.defer_reason ?? null;
         if (previousDate !== nextDate || previousReason !== nextReason) {
           if (nextDate === null) {
@@ -155,7 +190,7 @@ export function createTodosMock(): NonNullable<SiteIndexApi["todos"]> {
             dedupe_key: input.dedupe_key,
             action: "defer_changed",
             from_status: current.state.status,
-            to_status: current.state.status,
+            to_status: nextState.status,
             from_deferred_until: previousDate,
             to_deferred_until: nextDate,
             from_defer_reason: previousReason,
@@ -164,10 +199,10 @@ export function createTodosMock(): NonNullable<SiteIndexApi["todos"]> {
           });
         }
       }
-      state = { ...state, items: state.items.map((item, itemIndex) => itemIndex === index ? { ...item, state: nextState } : item) };
+      current.state = nextState;
       history[input.dedupe_key] = [...(history[input.dedupe_key] ?? []), ...events];
       return clone(nextState);
     },
-    history: async (_projectId, dedupeKey) => clone(history[dedupeKey] ?? []),
+    history: (dedupeKey: string) => clone(history[dedupeKey] ?? []),
   };
 }

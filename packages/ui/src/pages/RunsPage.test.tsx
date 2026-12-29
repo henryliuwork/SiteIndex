@@ -101,7 +101,8 @@ describe("RunsPage 媒体任务历史", () => {
 
   it("空闲后的轮询接管新任务，漏收完成事件后通过历史核实终态并继续接管", async () => {
     const { mockApi, queryClient } = await renderRunsPage([]);
-    await screen.findByText("当前没有任务运行");
+    await screen.findByText("任务与定时调度");
+    expect(document.querySelector(".si-run-state")).toBeNull();
     mockApi.jobs.running = vi.fn(async () => ({ runId: "scheduled", job: "daily" }));
     expect(await screen.findByRole("button", { name: "停止" }, { timeout: 4000 })).toBeTruthy();
     mockApi.jobs.running = vi.fn(async () => null);
@@ -143,6 +144,23 @@ describe("RunsPage 媒体任务历史", () => {
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ job: "daily" }));
     expect(await screen.findByRole("progressbar", { name: "任务进度" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "运行刷新 README" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("启用每周计划时必须选择执行星期", async () => {
+    await renderRunsPage([]);
+    const row = within(await screen.findByTestId("runs-schedule-row-weekly"));
+    const edit = row.getByRole("button", { name: "编辑计划" });
+    await waitFor(() => expect(edit.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(edit);
+    const dialog = within(await screen.findByRole("dialog", { name: "编辑每周同步计划" }));
+    const enabled = dialog.getByRole("checkbox", { name: "启用此任务" }) as HTMLInputElement;
+    if (!enabled.checked) fireEvent.click(enabled);
+    const days = within(dialog.getByRole("group", { name: "执行星期" }));
+    for (const day of days.getAllByRole("button")) if (day.getAttribute("aria-pressed") === "true") fireEvent.click(day);
+    const save = dialog.getByRole("button", { name: "保存计划" });
+    expect(save.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(days.getByRole("button", { name: "一" }));
+    expect(save.hasAttribute("disabled")).toBe(false);
   });
 
   it("读取计划失败仍能手动运行，禁止编辑旧计划", async () => {
@@ -325,6 +343,32 @@ describe("RunsPage 媒体任务历史", () => {
     expect(dropped?.querySelector(".si-run-history-summary")?.textContent).toContain("Feed 丢弃 3");
     expect(dropped?.querySelector(".si-run-history-summary")?.textContent).not.toContain("dropped_");
     expect(clean?.textContent).not.toContain("Feed 丢弃");
+  });
+
+  it("按任务类型深链筛选，普通重跑后刷新项目数据并收起或清空日志", async () => {
+    const base = { started_at: "2026-11-20T08:00:00Z", finished_at: "2026-11-20T08:01:00Z" };
+    const { mockApi, queryClient } = await renderRunsPage([
+      { ...base, run_id: "demo-weekly", job: "weekly", status: "failed", counts: { pages: 142, issues: 18 } },
+      { ...base, run_id: "demo-daily", job: "daily", status: "ok" },
+    ], "/p/demo/runs?job=weekly");
+    const run = vi.spyOn(mockApi.jobs, "run").mockResolvedValue({ runId: "weekly-retry" });
+    let finish: ((result: JobResult) => void) | undefined;
+    mockApi.jobs.onFinished = (callback) => { finish = callback; return () => undefined; };
+    fireEvent.click(await screen.findByText("抓取页面 142 · SEO 问题 18"));
+    expect(screen.queryByTestId("runs-history-entry-demo-daily")).toBeNull();
+    const keys = ["design", "project-todos", "overview", "products-merged"];
+    for (const key of keys) queryClient.setQueryData([key, "demo"], ["stale"]);
+    fireEvent.click(screen.getByRole("button", { name: "重新运行" }));
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    expect(run).toHaveBeenCalledWith({ projectPath: expect.any(String), job: "weekly" });
+    finish?.({ runId: "weekly-retry", job: "weekly", status: "ok", exitCode: 0, summary: "同步完成" });
+    await waitFor(() => keys.forEach((key) => expect(queryClient.getQueryState([key, "demo"])?.isInvalidated).toBe(true)));
+    fireEvent.click(await screen.findByRole("button", { name: "收起日志" }));
+    expect(screen.queryByRole("log")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "展开日志" }));
+    expect(screen.getByRole("log")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "清空日志" }));
+    expect(document.querySelector(".si-run-console")).toBeNull();
   });
 
   it("从概览失败任务链接进入时展开对应运行日志", async () => {

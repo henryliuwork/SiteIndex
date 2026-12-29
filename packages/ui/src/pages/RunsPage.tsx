@@ -7,7 +7,7 @@ import { EXIT, type JobName, type JobProgress, type JobResult, type JobSchedule,
 import { Activity, Clipboard, FolderOpen, Pencil, Square } from "lucide-react";
 import { api, apiErrorMessage } from "../api";
 import { invalidateProjectDataQueries, invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, formatDateTime, InfoTooltip, Notice, PageFrame, Popover, ProjectHeader, ProjectTabPanel, Segmented, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, formatDateTime, InfoTooltip, Notice, PageFrame, Popover, ProjectHeader, ProjectTabPanel, Segmented, Select, useToast } from "../components";
 import { getMediaRecoveryDisplay } from "./edm/media-recovery";
 import "./runs/page.css";
 
@@ -56,6 +56,20 @@ function feedDroppedSummary(run: RunLog): { total: number; detail: string } | nu
   return { total, detail: `Feed 丢弃 ${total} 条：${included.map(([label, count]) => `${label} ${count}`).join(" · ")}` };
 }
 
+const countLabels: Record<string, string> = {
+  restock: "补货", out_of_stock: "缺货", price: "调价", new: "上新", removed: "下架", error: "错误", missing: "缺失",
+  feed_items: "Feed 条目", written: "写入", new_sku: "新增 SKU", removed_sku: "下架 SKU", price_change: "价格变更",
+  snapshot: "库存快照", active: "在售", unknown: "库存未知", stock_verified: "库存已核验", stock_verify_unavailable: "库存无法核验",
+  stock_verify_deferred: "库存延后核验", feed_anomaly: "Feed 异常", dropped_no_id: "缺商品 ID", dropped_duplicate: "重复 SKU",
+  dropped_missing_price_or_link: "缺价格或链接", pages: "抓取页面", errors: "错误", issues: "SEO 问题", blogs: "博客", blog: "博客",
+  conflict_copy: "冲突副本", checked: "已检查", indexed: "已收录", not_indexed: "未收录", unchecked: "未检查",
+  skus: "SKU", products: "商品", sku_stock: "SKU 库存", links: "内链", product_details: "商品详情", categories: "商品分类",
+  sitemap_urls: "站点地图网址", crawled: "已抓取", truncated: "截断", sitemap_depth_skipped: "超出层级跳过",
+  page_catalog_changed: "目录变更", catalog_gap: "目录缺口", sitemaps: "站点地图", total_urls: "网址总数", design_pages: "设计采样页面",
+  screenshots: "截图", archived_files: "归档文件", archived_bytes: "归档字节", files: "文件", total: "合计", failed: "失败",
+  skipped: "跳过", updated: "更新", created: "新增", warnings: "警告",
+};
+
 function runSummary(run: RunLog): string {
   if (run.job === "media") {
     const recovery = getMediaRecoveryDisplay(run);
@@ -74,9 +88,7 @@ function runSummary(run: RunLog): string {
   if (run.errors?.length) return run.errors.join("；");
   const counts = run.counts;
   if (!counts || !Object.keys(counts).length) return run.status === "skipped" ? "任务已跳过" : run.status === "failed" ? "任务执行失败" : "任务已完成";
-  const labels: Record<string, string> = { restock: "补货", out_of_stock: "缺货", price: "调价", new: "上新", removed: "下架", error: "错误", missing: "缺失",
-    feed_items: "Feed 条目", written: "写入", new_sku: "新增 SKU" };
-  const summary = Object.entries(counts).filter(([key]) => run.job !== "daily" || !key.startsWith("dropped_")).map(([key, count]) => `${labels[key] ?? key} ${count}`);
+  const summary = Object.entries(counts).filter(([key]) => run.job !== "daily" || !key.startsWith("dropped_")).map(([key, count]) => `${countLabels[key] ?? "其他"} ${count}`);
   const dropped = feedDroppedSummary(run);
   if (dropped) summary.push(`Feed 丢弃 ${dropped.total}`);
   return summary.join(" · ");
@@ -105,13 +117,13 @@ function formatRunDiagnostic(run: RunLog, projectName: string): string {
   return lines.join("\n");
 }
 
-function resolveOutputFolder(projectPath: string, relativeOutput: string): string {
+function resolveOutputPath(projectPath: string, relativeOutput: string, folder: boolean): string | null {
   const sep = projectPath.includes("\\") ? "\\" : "/";
   const base = projectPath.replace(/[\\/]+$/, "");
-  const cleanRel = relativeOutput.replaceAll("\\", "/").replace(/^\/+/, "");
-  const slashIdx = cleanRel.lastIndexOf("/");
-  const relDir = slashIdx > 0 ? cleanRel.slice(0, slashIdx) : "";
-  return relDir ? `${base}${sep}${relDir.replaceAll("/", sep)}` : base;
+  const parts = relativeOutput.split(/[\\/]/);
+  if (parts.some((part) => !part || part === "." || part === ".." || part.includes(":"))) return null;
+  if (folder) parts.pop();
+  return [base, ...parts].join(sep);
 }
 
 function canForceRetry(run: RunLog): boolean {
@@ -129,6 +141,9 @@ function triggerLabel(trigger: RunLog["trigger"]): string {
 
 function stepLabel(step: string, index: number): string {
   const labels: Record<string, string> = {
+    ...countLabels, ...jobLabels,
+    folders: "创建项目目录", config: "项目配置", skills: "安装内置 Skill", schedule: "注册定时任务",
+    feed: "读取 Feed", metadata: "刷新站点信息", archive: "归档项目数据", done: "任务结束", 启动: "启动任务",
     load_project: "读取项目配置", fetch_feed: "读取 Feed", sync_products: "同步产品", sync_inventory: "同步库存",
     generate_report: "生成库存日报", rebuild_views: "重建数据视图", fetch_sitemap: "读取 Sitemap", crawl_pages: "抓取页面",
     classify_content: "识别博客与分类", extract_design: "提取设计规范", validate_files: "校验数据文件", update_readme: "更新 README",
@@ -167,6 +182,7 @@ export function RunsPage() {
   const [activeRun, setActiveRun] = useState<ActiveRun | null>(null);
   const [progress, setProgress] = useState<JobProgress | null>(null);
   const [runResult, setRunResult] = useState<JobResult | null>(null);
+  const [logsCollapsed, setLogsCollapsed] = useState(false);
   const [logs, setLogs] = useState<JobProgress[]>([]);
   const [editingScheduleJob, setEditingScheduleJob] = useState<SchedulableJob | null>(null);
   const [scheduleDialogDraft, setScheduleDialogDraft] = useState<ScheduleDraft | null>(null);
@@ -175,14 +191,13 @@ export function RunsPage() {
   const [claimingRunner, setClaimingRunner] = useState(false);
   const [startingJob, setStartingJob] = useState(false);
   const [forceRetryTarget, setForceRetryTarget] = useState<{ projectId: string; runId: string } | null>(null);
-  const [forceRetryRun, setForceRetryRun] = useState<{ projectId: string; runId: string } | null>(null);
   const forceRetryRequestInFlight = useRef(false);
   const finishedRunIds = useRef(new Set<string>());
 
   useEffect(() => { if (scheduleQuery.data) setDraft(cloneSchedule(scheduleQuery.data.config)); }, [scheduleQuery.data]);
   useEffect(() => { setForceRetryTarget(null); }, [id]);
   useEffect(() => {
-    setActiveRun(null); setRunResult(null); setProgress(null); setLogs([]);
+    setActiveRun(null); setRunResult(null); setProgress(null); setLogs([]); setLogsCollapsed(false);
     finishedRunIds.current.clear();
   }, [id]);
   useEffect(() => {
@@ -190,7 +205,7 @@ export function RunsPage() {
     const running = runningQuery.data;
     if (running && !finishedRunIds.current.has(running.runId) && running.runId !== activeRun?.runId) {
       setActiveRun({ runId: running.runId, job: running.job as JobName });
-      setProgress(null); setRunResult(null); setLogs([]);
+      setProgress(null); setRunResult(null); setLogs([]); setLogsCollapsed(false);
     }
     // A missing running job is not a terminal result: verify its history first.
     if (!activeRun || running?.runId === activeRun.runId) return;
@@ -223,21 +238,12 @@ export function RunsPage() {
       setStartingJob(false);
       if (result.status === "ok") toast.success(`${jobLabels[result.job]}已完成。`);
       else toast.error(result.summary);
-      const isForcedDailyRetry = forceRetryRun?.runId === result.runId && result.job === "daily";
-      if (isForcedDailyRetry && result.status === "ok") {
-        void Promise.all([
-          invalidateProjectDataQueries(queryClient, forceRetryRun.projectId),
-          invalidateProjectSummary(queryClient, forceRetryRun.projectId),
-        ]);
-      }
-      if (isForcedDailyRetry) {
-        setForceRetryRun(null);
-      }
-      void queryClient.invalidateQueries({ queryKey: ["job-history", id] });
-      void queryClient.invalidateQueries({ queryKey: ["running-job", id] });
+      // 项目数据失效范围已包含 design、project-todos、overview、job-history 与 running-job。
+      void invalidateProjectDataQueries(queryClient, id);
+      void invalidateProjectSummary(queryClient, id);
     });
     return () => { stopProgress(); stopFinished(); };
-  }, [activeRun, forceRetryRun, id, queryClient, toast]);
+  }, [activeRun, id, queryClient, toast]);
 
   const history = historyQuery.data ?? [];
   const lastByJob = useMemo(() => {
@@ -252,7 +258,7 @@ export function RunsPage() {
   const startJob = async (job: JobName) => {
     if (!projectQuery.data || activeRun || startingJob) return;
     setStartingJob(true);
-    setProgress(null); setRunResult(null); setLogs([]);
+    setProgress(null); setRunResult(null); setLogs([]); setLogsCollapsed(false);
     try {
       const run = await api.jobs.run({ projectPath: projectQuery.data.summary.path, job });
       setActiveRun({ runId: run.runId, job });
@@ -277,11 +283,10 @@ export function RunsPage() {
     const projectPath = projectQuery.data.summary.path;
     forceRetryRequestInFlight.current = true;
     setStartingJob(true);
-    setProgress(null); setRunResult(null); setLogs([]);
+    setProgress(null); setRunResult(null); setLogs([]); setLogsCollapsed(false);
     try {
       const run = await api.jobs.run({ projectPath, job: "daily", force: true });
       setActiveRun({ runId: run.runId, job: "daily" });
-      setForceRetryRun({ projectId, runId: run.runId });
       setLogs([{ runId: run.runId, projectPath, job: "daily", pct: 0, step: "启动", level: "info", message: "每日同步强制重试已启动", at: new Date().toISOString() }]);
       void queryClient.invalidateQueries({ queryKey: ["running-job", projectId] });
       toast.info("每日同步强制重试已启动，正在执行。");
@@ -336,8 +341,9 @@ export function RunsPage() {
     finally { setSavingSchedule(false); }
   };
 
+  const missingWeekday = editingScheduleJob !== "monthly" && Boolean(scheduleDialogDraft?.enabled && !scheduleDialogDraft.days?.length);
   const saveScheduleFromDialog = async () => {
-    if (!draft || !editingScheduleJob || !scheduleDialogDraft) return;
+    if (!draft || !editingScheduleJob || !scheduleDialogDraft || missingWeekday) return;
     const next = { ...draft, [editingScheduleJob]: scheduleDialogDraft };
     setDraft(next);
     if (await saveSchedule(next)) { setEditingScheduleJob(null); setScheduleDialogDraft(null); }
@@ -381,8 +387,15 @@ export function RunsPage() {
     finally { setClaimingRunner(false); }
   };
 
-  const [activeTab, setActiveTab] = useState<"tasks" | "history" | "agent">(() => focusedRunId ? "history" : "tasks");
-  useEffect(() => { if (focusedRunId) setActiveTab("history"); }, [focusedRunId]);
+  const requestedJob = searchParams.get("job");
+  const initialJob = requestedJob && Object.hasOwn(jobLabels, requestedJob) ? requestedJob : "all";
+  const [historyJob, setHistoryJob] = useState(initialJob);
+  const [activeTab, setActiveTab] = useState<"tasks" | "history" | "agent">(() => focusedRunId || initialJob !== "all" ? "history" : "tasks");
+  useEffect(() => {
+    setHistoryJob(initialJob);
+    if (focusedRunId || initialJob !== "all") setActiveTab("history");
+  }, [id, focusedRunId, initialJob]);
+  const visibleHistory = historyJob === "all" ? history : history.filter((run) => run.job === historyJob);
 
   if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在加载项目信息…</div>;
   if (projectQuery.isError || !projectQuery.data) return <ApiErrorNotice page label="项目运行页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
@@ -390,6 +403,14 @@ export function RunsPage() {
   const scheduleState = scheduleQuery.data;
   const runnerState: RunnerState | undefined = runnerQuery.data;
   const idle = !activeRun && !startingJob && !runResult && !runningQuery.isError;
+  const openOutput = async (relative: string, folder: boolean) => {
+    const path = resolveOutputPath(project.path, relative, folder);
+    if (!path) { toast.error("产出路径无效，无法打开。"); return; }
+    try {
+      await api.shell.openPath(path);
+      toast.success(folder ? "已打开产出所在文件夹。" : "已打开产出文件。");
+    } catch (cause) { toast.error(apiErrorMessage(cause, folder ? "打开文件夹失败。" : "打开文件失败。")); }
+  };
   const plan = scheduleQuery.isSuccess ? draft : null;
 
   return <DialogPrimitive.Root open={Boolean(editingScheduleJob)} onOpenChange={(open) => { if (!open) { setEditingScheduleJob(null); setScheduleDialogDraft(null); } }}>
@@ -411,9 +432,9 @@ export function RunsPage() {
       {activeTab !== "tasks" && activeRun && progress && <Notice tone="info" title={`${jobLabels[activeRun.job]}进行中`}>{progress.pct}% · {progress.message}</Notice>}
 
       {activeTab === "tasks" && <>
-        <div className={`si-run-state${activeRun || startingJob ? " is-running" : runResult?.status === "failed" ? " is-failed" : idle ? " is-idle" : ""}`} aria-live="polite">
-          <div className="si-run-state-heading"><div>{!idle && <span className="si-run-state-eyebrow">当前运行状态</span>}<strong>{activeRun ? jobLabels[activeRun.job] : startingJob ? "正在启动任务…" : runResult ? jobLabels[runResult.job] : runningQuery.isError ? "运行状态未知" : "当前没有任务运行"}</strong></div>
-            {activeRun || startingJob ? <Chip tone="info">{activeRun ? "运行中" : "启动中"}</Chip> : runResult ? <Chip tone={statusTone(runResult.status)}>{statusLabel(runResult.status)}</Chip> : !runningQuery.isError && <Chip tone="neutral">空闲</Chip>}
+        {!idle && <div className={`si-run-state${activeRun || startingJob ? " is-running" : runResult?.status === "failed" ? " is-failed" : ""}`} aria-live="polite">
+          <div className="si-run-state-heading"><div><span className="si-run-state-eyebrow">当前运行状态</span><strong>{activeRun ? jobLabels[activeRun.job] : startingJob ? "正在启动任务…" : runResult ? jobLabels[runResult.job] : "运行状态未知"}</strong></div>
+            {activeRun || startingJob ? <Chip tone="info">{activeRun ? "运行中" : "启动中"}</Chip> : runResult ? <Chip tone={statusTone(runResult.status)}>{statusLabel(runResult.status)}</Chip> : null}
             {activeRun && <Button size="small" onClick={() => void stopJob()} icon={<Square size={12} />}>停止</Button>}
           </div>
           {activeRun ? <>
@@ -422,11 +443,15 @@ export function RunsPage() {
             <p className="si-run-state-message">{progress?.message ?? "任务已启动，正在等待执行设备反馈。"}</p>
           </> : startingJob ? <><div className="si-run-state-progress-label"><span>正在连接执行设备</span><strong>启动中</strong></div><div className="si-run-state-progress is-indeterminate" role="progressbar" aria-label="正在启动任务"><span /></div></> : <p className="si-run-state-message">{runResult?.summary ?? (runningQuery.isError ? "运行状态暂时无法确认。" : "可在下方任务行点击「运行」，或从页头选择「立即运行」。")}</p>}
           {runningQuery.isError && <ApiErrorNotice className="si-runs-inline-error" label="当前运行状态读取失败。" error={runningQuery.error} onRetry={() => void runningQuery.refetch()} />}
-        </div>
+        </div>}
         {(activeRun || startingJob || logs.length > 0) && <div className="si-run-console">
-          <div className="si-run-log-list" role="log" aria-label="运行日志" aria-live="polite" aria-relevant="additions text">
+          {!activeRun && !startingJob && <div className="si-run-console-actions">
+            <Button size="small" aria-expanded={!logsCollapsed} onClick={() => setLogsCollapsed(!logsCollapsed)}>{logsCollapsed ? "展开日志" : "收起日志"}</Button>
+            <Button size="small" onClick={() => setLogs([])}>清空日志</Button>
+          </div>}
+          {!logsCollapsed && <div className="si-run-log-list" role="log" aria-label="运行日志" aria-live="polite" aria-relevant="additions text">
             {logs.length ? logs.map((event, index) => <div key={`${event.runId}-${index}`} className={`si-run-log si-run-log-${event.level}`}><code>{formatDateTime(event.at)}</code><span>{event.message}</span>{event.step && <small>{stepLabel(event.step, index)}</small>}</div>) : <p>正在等待日志输出…</p>}
-          </div>
+          </div>}
         </div>}
         <section className="si-runs-block si-runs-schedule">
           <div className="si-runs-block-heading"><div className="si-runs-heading-with-info"><h2>任务与定时调度</h2><InfoTooltip label="任务与定时调度说明" content="运行只执行一次。编辑计划可调整执行时间，唤醒、补跑和失败通知可在高级计划选项中设置。" /></div>
@@ -476,15 +501,23 @@ export function RunsPage() {
       </>}
 
       {activeTab === "history" && <section className="si-runs-block si-runs-history">
-        <div className="si-runs-block-heading"><div><h2>运行历史</h2></div><Button size="small" onClick={() => void historyQuery.refetch()}>刷新</Button></div>
-        {historyQuery.isLoading ? <div className="si-query-loading" role="status">正在加载运行历史…</div> : historyQuery.isError ? <ApiErrorNotice label="运行历史加载失败。" error={historyQuery.error} onRetry={() => void historyQuery.refetch()} /> : history.length ? <div className="si-run-history-list">
-          {history.map((run) => <details className="si-run-history-item" data-testid={`runs-history-entry-${run.run_id}`} key={`${run.run_id}:${focusedRunId ?? ""}`} open={run.run_id === focusedRunId ? true : undefined}>
+        <div className="si-runs-block-heading"><h2>运行历史</h2>
+          <div className="si-run-history-actions">
+            <Select ariaLabel="任务类型" value={historyJob} onValueChange={setHistoryJob}
+              options={[{ value: "all", label: "全部任务" }, ...Object.entries(jobLabels).map(([value, label]) => ({ value, label }))]} />
+            <Button size="small" onClick={() => void historyQuery.refetch()}>刷新</Button>
+          </div>
+        </div>
+        {historyQuery.isLoading ? <div className="si-query-loading" role="status">正在加载运行历史…</div> : historyQuery.isError ? <ApiErrorNotice label="运行历史加载失败。" error={historyQuery.error} onRetry={() => void historyQuery.refetch()} /> : visibleHistory.length ? <div className="si-run-history-list">
+          {visibleHistory.map((run) => <details className="si-run-history-item" data-testid={`runs-history-entry-${run.run_id}`} key={`${run.run_id}:${focusedRunId ?? ""}`} open={run.run_id === focusedRunId ? true : undefined}>
             <summary><span className="si-run-history-time">{formatDateTime(run.started_at)}</span><strong>{jobLabels[run.job]}</strong><span className="si-run-history-trigger">{triggerLabel(run.trigger)}</span><Chip tone={statusTone(run.status)}>{statusLabel(run.status)}</Chip><span className="si-run-history-duration">{runDuration(run)}</span><span className="si-run-history-summary">{runSummary(run)}</span></summary>
             <div className="si-run-history-detail"><div className="si-run-history-context"><span>执行设备：{run.device_name ?? "—"}</span><span>结束：{run.finished_at ? formatDateTime(run.finished_at) : "进行中"}</span></div>
               {feedDroppedSummary(run) && <div className="si-run-history-context"><span>{feedDroppedSummary(run)?.detail}</span></div>}
               {run.steps?.length ? <ol className="si-run-history-steps">{run.steps.map((step, index) => <li key={`${step.key}-${index}`} className={`is-${step.status}`}><span className="si-run-step-number">{index + 1}</span><div><strong>{stepLabel(step.key, index)}</strong>{step.message && <p>{step.message}</p>}</div><Chip tone={stepStatusTone(step.status)}>{stepStatusLabel(step.status)}</Chip></li>)}</ol> : <p className="si-run-history-empty">这条记录没有返回分步结果。</p>}
               {run.errors?.length ? <div className="si-run-history-errors"><strong>失败原因</strong>{run.errors.map((error, index) => <p key={index}>{error}</p>)}</div> : null}
               <div className="si-run-history-actions">
+                {run.finished_at && run.status === "failed" && taskItems.some(({ key }) => key === run.job) &&
+                  <Button size="small" disabled={Boolean(activeRun) || startingJob} onClick={() => { setActiveTab("tasks"); void startJob(run.job); }}>重新运行</Button>}
                 {canForceRetry(run) && <Button size="small" disabled={Boolean(activeRun) || startingJob} onClick={() => setForceRetryTarget({ projectId: id, runId: run.run_id })}>强制重试</Button>}
                 {(run.status === "failed" || run.status === "partial") && (
                   <Button
@@ -502,7 +535,7 @@ export function RunsPage() {
               </div>
             </div>
           </details>)}
-        </div> : <div className="si-run-history-empty-state"><strong>还没有运行记录</strong><span>手动执行或等待定时任务后，记录会显示在这里。</span></div>}
+        </div> : <div className="si-run-history-empty-state"><strong>{historyJob === "all" ? "还没有运行记录" : "最近记录中没有此类任务"}</strong><span>手动执行或等待定时任务后，记录会显示在这里。</span></div>}
       </section>}
 
       {activeTab === "agent" && <section className="si-runs-block si-runs-agent-activity">
@@ -531,18 +564,8 @@ export function RunsPage() {
                       {entry.outputs.map((relPath) => (
                         <div key={relPath} className="si-agent-activity-output-row">
                           <code>{relPath}</code>
-                          <Button
-                            size="small"
-                            icon={<FolderOpen size={13} />}
-                            onClick={() => {
-                              const folder = resolveOutputFolder(project.path, relPath);
-                              void api.shell.openPath(folder)
-                                .then(() => toast.success("已打开产出所在文件夹。"))
-                                .catch((cause) => toast.error(apiErrorMessage(cause, "打开文件夹失败。")));
-                            }}
-                          >
-                            打开所在文件夹
-                          </Button>
+                          <Button size="small" onClick={() => void openOutput(relPath, false)}>打开文件</Button>
+                          <Button size="small" icon={<FolderOpen size={13} />} onClick={() => void openOutput(relPath, true)}>打开所在文件夹</Button>
                         </div>
                       ))}
                     </div>
@@ -568,9 +591,10 @@ export function RunsPage() {
           {editingScheduleJob && scheduleDialogDraft && <>
             <label className="si-schedule-dialog-enabled"><input type="checkbox" checked={scheduleDialogDraft.enabled} onChange={(event) => updateScheduleDialog({ enabled: event.target.checked })} /><span>启用此任务</span></label>
             {editingScheduleJob === "monthly" ? <label className="si-schedule-dialog-month">每月 <input aria-label="每月几号" type="number" min={1} max={31} value={scheduleDialogDraft.day_of_month ?? 1} onChange={(event) => updateScheduleDialog({ day_of_month: Number(event.target.value) })} /> 日</label> : <div className="si-weekday-picker" role="group" aria-label="执行星期">{weekdays.map((day) => <button type="button" key={day.value} aria-pressed={scheduleDialogDraft.days?.includes(day.value) ?? false} className={scheduleDialogDraft.days?.includes(day.value) ? "active" : ""} onClick={() => toggleScheduleDialogWeekday(day.value)}>{day.label}</button>)}</div>}
+            {missingWeekday && <span role="alert">请至少选择一个执行星期。</span>}
             <label className="si-schedule-dialog-time">执行时间<input aria-label="执行时间" type="time" value={scheduleDialogDraft.time} onChange={(event) => updateScheduleDialog({ time: event.target.value })} /></label>
           </>}
-          <div className="si-runs-dialog-actions"><DialogPrimitive.Close asChild><Button type="button">取消</Button></DialogPrimitive.Close><Button variant="primary" disabled={savingSchedule || !scheduleDialogDraft} onClick={() => void saveScheduleFromDialog()}>{savingSchedule ? "保存中…" : "保存计划"}</Button></div>
+          <div className="si-runs-dialog-actions"><DialogPrimitive.Close asChild><Button type="button">取消</Button></DialogPrimitive.Close><Button variant="primary" disabled={savingSchedule || !scheduleDialogDraft || missingWeekday} onClick={() => void saveScheduleFromDialog()}>{savingSchedule ? "保存中…" : "保存计划"}</Button></div>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
       <ConfirmDialog

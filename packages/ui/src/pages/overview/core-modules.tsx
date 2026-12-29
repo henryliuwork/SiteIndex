@@ -86,7 +86,7 @@ export function TodoModule({ id, available, query }: { id: string; available: bo
           : !displayable ? <Notice tone="warn">尚无可用的规则检查结果，运行同步后将自动生成提醒。</Notice>
             : <>
               <div className="si-overview-module-metrics">
-                <Metric label="非 SEO 提醒" value={String(nonSeoUnfinished.length)} tone={nonSeoUnfinished.length ? "danger" : undefined} />
+                <Metric label="运营待办" to={`/p/${encodeURIComponent(id)}/todos?status=active`} value={String(nonSeoUnfinished.length)} tone={nonSeoUnfinished.length ? "danger" : undefined} />
                 <Metric label="SEO 待办" value={String(seoUnfinishedCount)} to={`/p/${encodeURIComponent(id)}/seo`} tone={seoUnfinishedCount ? "danger" : undefined} />
               </div>
               {isPartial && <p className="si-overview-module-hint">部分数据源尚未同步，当前仅展示已扫描来源的提醒。</p>}

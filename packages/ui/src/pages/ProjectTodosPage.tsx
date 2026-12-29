@@ -1,22 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { SEO_RULE_LABELS, type ListQuery, type PathKey, type ProjectTodo, type ProjectTodosResult, type SaveTodoRulesInput, type Severity, type TodoManualHistoryEntry, type TodoManualStatus, type TodoRuleConfigItem, type TodoRuleModule, type UpdateTodoManualInput } from "@siteindex/shared";
-import { useParams, useSearchParams } from "react-router-dom";
+import { SEO_RULE_LABELS, type ListQuery, type ProjectTodo, type ProjectTodosResult, type SaveTodoRulesInput, type Severity, type TodoManualHistoryEntry, type TodoManualStatus, type TodoRuleConfigItem, type TodoRuleModule, type UpdateTodoManualInput } from "@siteindex/shared";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AlertCircle, CalendarClock, CheckCircle2, ClipboardList, Clock3, FileSearch, MinusCircle, Plus, RotateCcw, Settings2, Trash2 } from "lucide-react";
-import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerFooter, DrawerSection, DrawerState, EmptyState, FilterBar, formatDateTime, InfoTooltip, Input, Notice, PageFrame, PageHeader, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, useToast } from "../components";
-import { TodoDetailDrawer } from "./project-todos/todo-detail-drawer";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerFooter, DrawerSection, DrawerState, EmptyState, FilterBar, formatDateTime, InfoTooltip, Input, Notice, PageFrame, PageHeader, ProjectHeader, ProjectTabPanel, SearchInput, Select, SummaryLine, TableToolbar, useToast } from "../components";
+import { TodoDetailDrawer, todoPathLabel } from "./project-todos/todo-detail-drawer";
 import { buildDailyOperationsInstruction, buildTodoItemInstruction, buildWeeklyTasksInstruction } from "./project-todos/instructions";
-import { api, apiErrorMessage, isMockApi } from "../api";
+import { api, apiErrorMessage } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
 import "./project-todos/page.css";
 
-type TodoQueryFilters = { status?: TodoManualStatus | "active" | "deferred"; module?: TodoRuleModule };
-type TodoUpdateSubmission =
-  | { dedupe_key: string; field: "status"; input: Extract<UpdateTodoManualInput, { status: TodoManualStatus }> }
-  | { dedupe_key: string; field: "note"; input: Extract<UpdateTodoManualInput, { note: string | null }> }
-  | { dedupe_key: string; field: "deferral"; input: Extract<UpdateTodoManualInput, { deferred_until: string | null }> };
+type TodoQueryFilters = { status?: TodoManualStatus | "active" | "high" | "deferred"; module?: TodoRuleModule };
+const summaryFilters = [
+  ["active", "未完成"], ["high", "高优"], ["pending_review", "待复核"], ["done", "已完成"],
+] as const;
+type TodoDraft = { status: TodoManualStatus; note: string; deferredUntil: string; deferReason: string };
+class DeferralSaveError extends Error {}
 const initialQuery: ListQuery<TodoQueryFilters> = { page: 1, pageSize: 50, filters: {} };
 
 const statusLabels: Record<TodoManualStatus, string> = {
@@ -86,40 +87,24 @@ function ruleModule(ruleId: string, rulesById: ReadonlyMap<string, TodoRuleConfi
   return "custom";
 }
 
-function todoSortValue(item: ProjectTodo, field: string): unknown {
+function todoSortValue(item: ProjectTodo, field: string, rules: ReadonlyMap<string, TodoRuleConfigItem>): unknown {
   switch (field) {
     case "finding": return item.finding.title;
-    case "rule": return item.finding.rule_id;
+    case "rule": return ruleDisplayName(item.finding.rule_id, rules);
     case "status": return statusOrder[item.state.status];
     case "severity": return item.finding.severity ? severityOrder[item.finding.severity] : null;
     case "last_seen": return Date.parse(item.finding.last_seen_at);
     default: return undefined;
   }
 }
-const pathLabels: Partial<Record<PathKey, string>> = {
-  site: "项目配置",
-  skus: "商品 Feed",
-  inventoryLatest: "库存记录",
-  seoPages: "SEO 页面",
-  seoIssues: "SEO 问题",
-  blogIndex: "博客索引",
-  categories: "分类数据",
-  productsView: "产品视图",
-  skuStockView: "库存视图",
-  todos: "规则待办",
-  todoStates: "待办状态",
-  todoHistory: "待办操作记录",
-};
-
 function StatusChip({ status }: { status: TodoManualStatus }) {
   return <Chip tone={statusTones[status]}>{statusLabels[status]}</Chip>;
 }
 
-function scanSummary(status: "not_run" | "complete" | "partial" | "failed", evaluatedAt: string | null) {
-  const evaluated = evaluatedAt ? `最近检查于 ${formatDateTime(evaluatedAt)}` : "尚无检查时间记录";
-  if (status === "complete") return { tone: null, title: "", message: evaluated } as const;
-  if (status === "partial") return { tone: "warn" as const, title: "检查结果不完整", message: `${evaluated}。尚未读取或信任全部规则来源；当前列表不能证明未出现的待办已经解决。` };
-  if (status === "failed") return { tone: "error" as const, title: "规则检查失败", message: `${evaluated}。已保留可用的待办记录；缺失项不能视为已完成。` };
+function scanSummary(status: ProjectTodosResult["scan"]["status"]) {
+  if (status === "complete") return { tone: null, title: "", message: "" } as const;
+  if (status === "partial") return { tone: "warn" as const, title: "检查结果不完整", message: "部分来源暂时不可用，未列出的待办仍需确认。" };
+  if (status === "failed") return { tone: "error" as const, title: "规则检查失败", message: "已保留可用的待办记录，缺失项不能视为已完成。" };
   return { tone: "info" as const, title: "规则检查尚未运行", message: "当前没有可信的规则检查结果，不能据此判断项目没有待办。" };
 }
 
@@ -134,7 +119,7 @@ function historyLabel(entry: TodoManualHistoryEntry): string {
       ? `暂缓至 ${entry.to_deferred_until}：${entry.to_defer_reason ?? "未提供原因"}`
       : `取消暂缓（原暂缓至 ${entry.from_deferred_until ?? "未设定日期"}）`;
   }
-  return `到期复核：${statusLabels[entry.from_status]} → ${statusLabels[entry.to_status]}；暂缓至 ${entry.deferred_until}（${entry.defer_reason}）；检查于 ${formatDateTime(entry.evidence.observed_at)}；证据：${entry.evidence.sources.map((source) => `${source.path}/${source.record_key} · ${formatDateTime(source.collected_at)}`).join("；")}`;
+  return `到期复核：${statusLabels[entry.from_status]} → ${statusLabels[entry.to_status]}；暂缓至 ${entry.deferred_until}（${entry.defer_reason}）；检查于 ${formatDateTime(entry.evidence.observed_at)}；证据：${entry.evidence.sources.map((source) => `${todoPathLabel(source.path)}/${source.record_key} · ${formatDateTime(source.collected_at)}`).join("；")}`;
 }
 
 function historyIcon(entry: TodoManualHistoryEntry) {
@@ -144,8 +129,17 @@ function historyIcon(entry: TodoManualHistoryEntry) {
   return <AlertCircle size={16} aria-hidden="true" />;
 }
 
+function matchesStatus(item: ProjectTodo, status: string) {
+  if (!status) return true;
+  if (item.state.deferred_until) return status === "deferred";
+  if (status === "active" || status === "high") {
+    return !["done", "ignored"].includes(item.state.status) && (status !== "high" || item.finding.severity === "high");
+  }
+  return item.state.status === status;
+}
+
 function filterFinding(item: ProjectTodo, search: string, status: string, moduleFilter: string, rulesById: ReadonlyMap<string, TodoRuleConfigItem>): boolean {
-  if (status === "deferred" ? !item.state.deferred_until : status === "active" ? ["done", "ignored"].includes(item.state.status) || Boolean(item.state.deferred_until) : status && (item.state.status !== status || Boolean(item.state.deferred_until))) return false;
+  if (!matchesStatus(item, status)) return false;
   if (moduleFilter && ruleModule(item.finding.rule_id, rulesById) !== moduleFilter) return false;
   if (!search) return true;
   const value = [
@@ -166,17 +160,15 @@ function filterFinding(item: ProjectTodo, search: string, status: string, module
 
 export function ProjectTodosPage() {
   const { id = "demo" } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState<ListQuery<TodoQueryFilters>>(() => ({ ...initialQuery,
     filters: { status: searchParams.get("status") === "active" ? "active" : undefined },
   }));
   const openedTodoKey = useRef<string | null>(null);
   const [selectedDedupeKey, setSelectedKey] = useState<string | null>(null);
-  const [draftBase, setDraftBase] = useState({ status: "open" as TodoManualStatus, note: "", deferredUntil: "", deferReason: "" });
-  const [draftStatus, setDraftStatus] = useState<TodoManualStatus>("open");
-  const [draftNote, setDraftNote] = useState("");
-  const [draftDeferredUntil, setDraftDeferredUntil] = useState("");
-  const [draftDeferReason, setDraftDeferReason] = useState("");
+  const [draft, setDraft] = useState<Partial<TodoDraft>>({});
+  const [switchTarget, setSwitchTarget] = useState<string | null>(null);
   const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
   const [rulesDraft, setRulesDraft] = useState<TodoRuleConfigItem[]>([]);
   const [newRuleName, setNewRuleName] = useState("");
@@ -195,6 +187,7 @@ export function ProjectTodosPage() {
     queryKey: ["project-todos", id],
     queryFn: () => todosApi!.list(id),
     enabled: hasListApi,
+    placeholderData: (previous, query) => query?.queryKey[1] === id ? keepPreviousData(previous) : undefined,
     retry: false,
   });
   const rulesQuery = useQuery({
@@ -255,28 +248,14 @@ export function ProjectTodosPage() {
     saveRulesMutation.mutate({ disabled_builtin_ids, custom_rules });
   };
   const selectedTodo = todosQuery.data?.items.find((item) => item.finding.dedupe_key === selectedDedupeKey) ?? null;
-  const hasUnsavedChanges = draftStatus !== draftBase.status || draftNote !== draftBase.note || draftDeferredUntil !== draftBase.deferredUntil || draftDeferReason !== draftBase.deferReason;
-  useEffect(() => {
-    if (!selectedTodo) return;
-    if (draftStatus === draftBase.status && selectedTodo.state.status !== draftBase.status) {
-      setDraftStatus(selectedTodo.state.status);
-      setDraftBase((current) => ({ ...current, status: selectedTodo.state.status }));
-    }
-    if (draftNote === draftBase.note && (selectedTodo.state.note ?? "") !== draftBase.note) {
-      setDraftNote(selectedTodo.state.note ?? "");
-      setDraftBase((current) => ({ ...current, note: selectedTodo.state.note ?? "" }));
-    }
-    const savedDeferredUntil = selectedTodo.state.deferred_until ?? "";
-    if (draftDeferredUntil === draftBase.deferredUntil && savedDeferredUntil !== draftBase.deferredUntil) {
-      setDraftDeferredUntil(savedDeferredUntil);
-      setDraftBase((current) => ({ ...current, deferredUntil: savedDeferredUntil }));
-    }
-    const savedDeferReason = selectedTodo.state.defer_reason ?? "";
-    if (draftDeferReason === draftBase.deferReason && savedDeferReason !== draftBase.deferReason) {
-      setDraftDeferReason(savedDeferReason);
-      setDraftBase((current) => ({ ...current, deferReason: savedDeferReason }));
-    }
-  }, [selectedTodo, draftStatus, draftNote, draftDeferredUntil, draftDeferReason, draftBase]);
+  const saved = selectedTodo?.state;
+  const draftStatus = draft.status ?? saved?.status ?? "open";
+  const draftNote = draft.note ?? saved?.note ?? "";
+  const canDefer = draftStatus === "open" || draftStatus === "in_progress";
+  const draftDeferredUntil = draft.deferredUntil ?? saved?.deferred_until ?? "";
+  const draftDeferReason = draft.deferReason ?? saved?.defer_reason ?? "";
+  const deferralChanged = canDefer && (draftDeferredUntil !== (saved?.deferred_until ?? "") || draftDeferReason !== (saved?.defer_reason ?? ""));
+  const hasUnsavedChanges = saved ? draftStatus !== saved.status || draftNote !== (saved.note ?? "") || deferralChanged : false;
   const historyQuery = useQuery({
     queryKey: ["project-todo-history", id, selectedDedupeKey],
     queryFn: () => todosApi!.history(id, selectedDedupeKey!),
@@ -284,30 +263,38 @@ export function ProjectTodosPage() {
     retry: false,
   });
   const updateMutation = useMutation({
-    mutationFn: ({ input }: TodoUpdateSubmission) => todosApi!.update(id, input),
-    onSuccess: async (state, submission) => {
-      queryClient.setQueryData<ProjectTodosResult>(["project-todos", id], (current) => current ? { ...current, items: current.items.map((item) => item.finding.dedupe_key === submission.dedupe_key ? { ...item, state } : item) } : current);
-      setDraftBase((current) => ({
-        ...current,
-        ...(submission.field === "status" ? { status: state.status } : {}),
-        ...(submission.field === "note" ? { note: state.note ?? "" } : {}),
-        ...(submission.field === "deferral" ? { deferredUntil: state.deferred_until ?? "", deferReason: state.defer_reason ?? "" } : {}),
-      }));
-      if (submission.field === "status") setDraftStatus(state.status);
-      else if (submission.field === "note") setDraftNote(state.note ?? "");
-      else {
-        setDraftDeferredUntil(state.deferred_until ?? "");
-        setDraftDeferReason(state.defer_reason ?? "");
+    mutationFn: async ({ first, deferral }: { first: UpdateTodoManualInput; deferral?: UpdateTodoManualInput }) => {
+      // 接口要求暂缓与状态、备注分开写入。每次成功后同步缓存，失败时只需重试剩余修改。
+      const write = async (input: UpdateTodoManualInput) => {
+        const state = await todosApi!.update(id, input);
+        queryClient.setQueryData<ProjectTodosResult>(["project-todos", id], (current) => current && ({
+          ...current, items: current.items.map((item) => item.finding.dedupe_key === input.dedupe_key ? { ...item, state } : item),
+        }));
+      };
+      await write(first);
+      if (deferral) {
+        try { await write(deferral); }
+        catch (error) {
+          setDraft(({ deferredUntil, deferReason }) => ({ deferredUntil, deferReason }));
+          throw new DeferralSaveError("状态或备注已保存，暂缓未保存。" + apiErrorMessage(error, "请重试。"));
+        }
       }
+    },
+    onSuccess: (_, { first }) => {
+      if (first.deferred_until === null) {
+        setDraft(({ status, note }) => ({ status, note }));
+        toast.success("暂缓已取消。");
+      } else {
+        setDraft({});
+        toast.success("待办修改已保存。");
+      }
+    },
+    onError: (error) => toast.error(error instanceof DeferralSaveError ? error.message : apiErrorMessage(error, "待办修改保存失败，请重试。")),
+    onSettled: async (_, __, { first }) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["project-todos", id], exact: true }),
-        queryClient.invalidateQueries({ queryKey: ["project-todo-history", id, submission.dedupe_key], exact: true }),
+        queryClient.invalidateQueries({ queryKey: ["project-todo-history", id, first.dedupe_key], exact: true }),
       ]);
-      toast.success(submission.field === "status" ? "待办状态已保存。" : submission.field === "note" ? "待办备注已保存。" : state.deferred_until ? "暂缓决定已保存。" : "暂缓已取消。");
-    },
-    onError: (error, submission) => {
-      const fallback = submission.field === "status" ? "待办状态保存失败，请重试。" : submission.field === "note" ? "待办备注保存失败，请重试。" : "暂缓决定保存失败，请重试。";
-      toast.error(apiErrorMessage(error, fallback));
     },
   });
 
@@ -319,59 +306,52 @@ export function ProjectTodosPage() {
     () => allItems.filter((item) => filterFinding(item, search, statusFilter, moduleFilter, rulesById)),
     [allItems, search, statusFilter, moduleFilter, rulesById],
   );
-  const sortedItems = useMemo(() => sortRows(filteredItems, query.sort, todoSortValue), [filteredItems, query.sort]);
+  const sortedItems = useMemo(() => sortRows(filteredItems, query.sort, (item, field) => todoSortValue(item, field, rulesById)), [filteredItems, query.sort, rulesById]);
   const pageSize = query.pageSize > 0 ? query.pageSize : filteredItems.length;
   const pageOffset = Math.max(0, query.page - 1) * pageSize;
   const rows = sortedItems.slice(pageOffset, pageOffset + pageSize);
+  const openTodo = (key: string | null) => {
+    setSelectedKey(key);
+    setDraft({});
+  };
   const selectTodo = (item: ProjectTodo) => {
-    if (updateMutation.isPending || (selectedDedupeKey !== item.finding.dedupe_key && hasUnsavedChanges && !window.confirm("放弃未保存的修改并切换待办？"))) return;
-    if (selectedDedupeKey === item.finding.dedupe_key) return;
-    setSelectedKey(item.finding.dedupe_key);
-    setDraftBase({ status: item.state.status, note: item.state.note ?? "", deferredUntil: item.state.deferred_until ?? "", deferReason: item.state.defer_reason ?? "" });
-    setDraftStatus(item.state.status);
-    setDraftNote(item.state.note ?? "");
-    setDraftDeferredUntil(item.state.deferred_until ?? "");
-    setDraftDeferReason(item.state.defer_reason ?? "");
+    const key = item.finding.dedupe_key;
+    if (updateMutation.isPending || selectedDedupeKey === key) return;
+    if (hasUnsavedChanges) setSwitchTarget(key);
+    else openTodo(key);
   };
   useEffect(() => {
     const key = searchParams.get("todo");
-    if (!key || openedTodoKey.current === key || !todosQuery.data) return;
-    openedTodoKey.current = key;
-    const item = todosQuery.data.items.find(({ finding }) => finding.dedupe_key === key);
-    if (item) selectTodo(item);
-  }, [searchParams, todosQuery.data]);
-  const saveStatus = () => {
-    if (!selectedTodo || !hasUpdateApi || selectedTodo.state.status === draftStatus) return;
-    updateMutation.mutate({
-      dedupe_key: selectedTodo.finding.dedupe_key,
-      field: "status",
-      input: { dedupe_key: selectedTodo.finding.dedupe_key, status: draftStatus },
-    });
+    const subject = searchParams.get("subject");
+    if (!key && !subject) { openedTodoKey.current = null; return; }
+    const target = JSON.stringify([id, key, subject]);
+    if (openedTodoKey.current === target || updateMutation.isPending) return;
+    const item = todosQuery.data?.items.find(({ finding }) => key ? finding.dedupe_key === key : finding.subject.key === subject);
+    if (!item) return;
+    openedTodoKey.current = target;
+    selectTodo(item);
+  }, [id, searchParams, todosQuery.data, updateMutation.isPending]);
+
+  const saveChanges = () => {
+    if (!saved || !hasUpdateApi || updateMutation.isPending || !hasUnsavedChanges) return;
+    const dedupe_key = saved.dedupe_key;
+    const note = draftNote.trim() || null;
+    const noteChanged = draftNote !== (saved.note ?? "");
+    const manual: UpdateTodoManualInput | undefined = draftStatus !== saved.status
+      ? { dedupe_key, status: draftStatus, ...(noteChanged ? { note } : {}) }
+      : noteChanged ? { dedupe_key, note } : undefined;
+    const deferral: UpdateTodoManualInput | undefined = deferralChanged
+      ? { dedupe_key, deferred_until: draftDeferredUntil, defer_reason: draftDeferReason.trim() } : undefined;
+    if (manual) updateMutation.mutate({ first: manual, deferral });
+    else if (deferral) updateMutation.mutate({ first: deferral });
   };
-  const saveNote = () => {
-    if (!selectedTodo || !hasUpdateApi || selectedTodo.state.note === (draftNote.trim() || null)) return;
-    updateMutation.mutate({
-      dedupe_key: selectedTodo.finding.dedupe_key,
-      field: "note",
-      input: { dedupe_key: selectedTodo.finding.dedupe_key, note: draftNote.trim() || null },
-    });
-  };
-  const saveDeferral = () => {
-    if (!selectedTodo || !hasUpdateApi || updateMutation.isPending || selectedTodo.state.deferred_until || !["open", "in_progress"].includes(selectedTodo.state.status) || !draftDeferredUntil || !draftDeferReason.trim()) return;
-    updateMutation.mutate({
-      dedupe_key: selectedTodo.finding.dedupe_key,
-      field: "deferral",
-      input: { dedupe_key: selectedTodo.finding.dedupe_key, deferred_until: draftDeferredUntil, defer_reason: draftDeferReason.trim() },
-    });
-  };
-  const cancelDeferral = () => {
-    if (!selectedTodo || !hasUpdateApi || updateMutation.isPending || !selectedTodo.state.deferred_until) return;
-    updateMutation.mutate({
-      dedupe_key: selectedTodo.finding.dedupe_key,
-      field: "deferral",
-      input: { dedupe_key: selectedTodo.finding.dedupe_key, deferred_until: null },
-    });
-  };
+  const summaryItems = summaryFilters.map(([status, label]) => ({
+    id: status, label, active: statusFilter === status,
+    value: allItems.filter((item) => matchesStatus(item, status)).length,
+    onToggle: () => setQuery((current) => ({ ...current, page: 1, filters: {
+      ...current.filters, status: current.filters?.status === status ? undefined : status,
+    } })),
+  }));
   const columns = useMemo<ColumnDef<ProjectTodo, unknown>[]>(() => [
     {
       id: "finding",
@@ -401,8 +381,9 @@ export function ProjectTodosPage() {
       header: "状态",
       accessorFn: (item) => item.state.status,
       cell: ({ row }) => <div className="si-todo-status-cell">
-        <StatusChip status={row.original.state.status} />
-        {row.original.state.deferred_until && <Chip tone="info">暂缓至 {row.original.state.deferred_until}</Chip>}
+        {row.original.state.deferred_until
+          ? <Chip tone="info">暂缓至 {row.original.state.deferred_until.slice(5)}</Chip>
+          : <StatusChip status={row.original.state.status} />}
       </div>,
       meta: { width: 120, grow: 0, minWidth: 110 },
     },
@@ -426,7 +407,7 @@ export function ProjectTodosPage() {
 
   const project = projectQuery.data?.summary;
   const scan = todosQuery.data?.scan;
-  const scanStatus = scan ? scanSummary(scan.status, scan.evaluated_at) : null;
+  const scanStatus = scan ? scanSummary(scan.status) : null;
   const taskContext = project ? {
     projectId: id,
     projectName: project.name,
@@ -461,7 +442,7 @@ export function ProjectTodosPage() {
 
   if (!hasListApi) return <PageFrame kind="project" scroll="content" header={pageHeader}><div className="si-page si-project-todos-page">
     <ProjectTabPanel projectId={project.id} tab="todos"><Notice tone="warn" title="当前运行环境尚未接入项目待办">
-      待办页面和规则数据契约已准备好，但当前桌面桥接没有提供读取方法。请升级到包含 Core 与 Desktop 待办接线的版本后重试。
+      待办页面和规则数据契约已准备好，但当前桌面桥接没有提供读取方法。请升级应用后重试。
     </Notice></ProjectTabPanel>
   </div></PageFrame>;
 
@@ -485,14 +466,14 @@ export function ProjectTodosPage() {
 
   return <PageFrame kind="project" scroll="table" header={pageHeader}><div className="si-page si-project-todos-page">
     <ProjectTabPanel projectId={project.id} tab="todos">
-    {isMockApi && <Notice tone="info" title="虚构演示数据">当前待办与来源记录均为本地合成样例，不对应真实项目检查结果。</Notice>}
+    <SummaryLine ariaLabel="待办概况" items={summaryItems} timeNote={scan?.evaluated_at ? `最近检查于 ${formatDateTime(scan.evaluated_at)}` : "尚无检查时间记录"} />
     {todosQuery.isError && <ApiErrorNotice label="待办刷新失败，保留当前草稿。" error={todosQuery.error} onRetry={() => void todosQuery.refetch()} />}
-    {scanStatus?.tone && <Notice tone={scanStatus.tone} title={scanStatus.title}>{scanStatus.message}</Notice>}
+    {scanStatus?.tone && <Notice tone={scanStatus.tone} title={scanStatus.title} action={<Button size="small" onClick={() => navigate(`/p/${id}/runs`)}>前往运行页同步</Button>}>{scanStatus.message}</Notice>}
 
     <DataTable<ProjectTodo, TodoQueryFilters>
       tableId="project.todos"
       scopeId={id}
-      rows={todosQuery.isFetching ? [] : rows}
+      rows={rows}
       total={filteredItems.length}
       columns={columns}
       query={query}
@@ -526,6 +507,7 @@ export function ProjectTodosPage() {
               options={[
                 { value: "all", label: "全部状态" },
                 { value: "active", label: "未完成" },
+                { value: "high", label: "高优" },
                 { value: "deferred", label: "暂缓中" },
                 ...Object.entries(statusLabels).map(([value, label]) => ({ value, label })),
               ]}
@@ -542,26 +524,26 @@ export function ProjectTodosPage() {
     />
     </ProjectTabPanel>
 
+    <ConfirmDialog open={Boolean(switchTarget)} onOpenChange={(open) => { if (!open) setSwitchTarget(null); }}
+      title="放弃未保存的修改？" description="切换待办将丢弃本次编辑。" confirmLabel="放弃并切换" onConfirm={() => openTodo(switchTarget)} />
     <TodoDetailDrawer
       todo={selectedTodo}
       selectedKey={selectedDedupeKey}
       hasUnsavedChanges={hasUnsavedChanges}
-      onClose={() => { setSelectedKey(null); setDraftStatus("open"); setDraftNote(""); setDraftDeferredUntil(""); setDraftDeferReason(""); setDraftBase({ status: "open", note: "", deferredUntil: "", deferReason: "" }); }}
+      onClose={() => openTodo(null)}
       ruleName={selectedTodo ? ruleDisplayName(selectedTodo.finding.rule_id, rulesById) : ""}
       draftStatus={draftStatus}
-      onDraftStatusChange={setDraftStatus}
+      onDraftStatusChange={(status) => setDraft({ ...draft, status })}
       draftNote={draftNote}
-      onDraftNoteChange={setDraftNote}
+      onDraftNoteChange={(note) => setDraft({ ...draft, note })}
       hasUpdateApi={hasUpdateApi}
       isUpdating={updateMutation.isPending}
-      onSaveStatus={saveStatus}
-      onSaveNote={saveNote}
+      onSave={saveChanges}
       draftDeferredUntil={draftDeferredUntil}
-      onDraftDeferredUntilChange={setDraftDeferredUntil}
+      onDraftDeferredUntilChange={(deferredUntil) => setDraft({ ...draft, deferredUntil })}
       draftDeferReason={draftDeferReason}
-      onDraftDeferReasonChange={setDraftDeferReason}
-      onSaveDeferral={saveDeferral}
-      onCancelDeferral={cancelDeferral}
+      onDraftDeferReasonChange={(deferReason) => setDraft({ ...draft, deferReason })}
+      onCancelDeferral={() => saved && updateMutation.mutate({ first: { dedupe_key: saved.dedupe_key, deferred_until: null } })}
       enableDeferral
       history={{
         available: hasHistoryApi,
