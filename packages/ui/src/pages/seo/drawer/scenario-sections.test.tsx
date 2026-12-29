@@ -25,9 +25,14 @@ async function renderSections(options: {
     const actual = await original<typeof import("@siteindex/shared")>();
     return { ...actual, PENDING_HANDLERS: options.pending };
   });
-  const { SeoScenarioSections, seoScenarioTabs } = await import("./scenario-sections");
+  const { SeoScenarioSections, SeoScenarioToolbar, seoScenarioTabs } = await import("./scenario-sections");
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={queryClient}><SeoScenarioSections id="demo" url={url} overview={<div>原页面概况</div>} issueActions={options.issueActions} /></QueryClientProvider>);
+  const { useState } = await import("react");
+  function Harness() {
+    const [tab, setTab] = useState<import("./scenario-sections").ScenarioTab>("index");
+    return <><SeoScenarioToolbar tab={tab} setTab={setTab} /><SeoScenarioSections tab={tab} id="demo" url={url} overview={<div>原页面概况</div>} issueActions={options.issueActions} /></>;
+  }
+  render(<QueryClientProvider client={queryClient}><Harness /></QueryClientProvider>);
   return { mockApi, url, seoScenarioTabs };
 }
 
@@ -38,7 +43,7 @@ describe("SEO 行抽屉只读场景", () => {
     expect(screen.queryByRole("group", { name: "页面详情分段" })).toBeNull();
     expect(seoScenarioTabs(mockApi.seo, false, ["seo.pageBrief", "seo.issueCandidates", "seo.internalLinkContext", "seo.indexHistory"])).toEqual(["index"]);
     delete mockApi.seo.pageBrief;
-    expect(seoScenarioTabs(mockApi.seo, false, [])).toContain("issues");
+    expect(seoScenarioTabs(mockApi.seo, false, [])).not.toContain("issues");
     delete mockApi.seo.issueCandidates;
     expect(seoScenarioTabs(mockApi.seo, false, [])).not.toContain("issues");
   });
@@ -64,13 +69,12 @@ describe("SEO 行抽屉只读场景", () => {
     expect(screen.queryByRole("button", { name: "忽略此页面此问题" })).toBeNull();
   });
 
-  it("同一问题分段保留只读问题候选查询", async () => {
-    const { mockApi, url } = await renderSections();
+  it("问题分段不重复展示只读问题候选", async () => {
+    const { mockApi } = await renderSections();
     const candidates = vi.spyOn(mockApi.seo, "issueCandidates");
     fireEvent.click(screen.getByRole("button", { name: "问题" }));
     expect(candidates).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "待处理问题候选" }));
-    await waitFor(() => expect(candidates).toHaveBeenCalledWith("demo", url));
+    expect(screen.queryByRole("button", { name: "待处理问题候选" })).toBeNull();
   });
 
   it("问题候选接口缺失时隐藏入口", async () => {

@@ -11,12 +11,12 @@ import type {
 } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
 import { projectQueryKeys } from "../project-queries";
-import { AnalyticsPageMetrics, ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerList, DrawerSection, DrawerState, EmptyState, FilterBar, InfoTooltip, KpiCard, LengthBadge, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, formatDateTime, useToast } from "../components";
+import { AnalyticsPageMetrics, ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerKeyValueList, DrawerList, DrawerSection, DrawerState, EmptyState, FilterBar, InfoTooltip, KpiCard, LengthBadge, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, formatDateTime, useToast } from "../components";
 import { SeoFilterChip, SeoMultiFilter, SeoSingleFilter } from "./seo/filters";
-import { SeoScenarioSections } from "./seo/drawer/scenario-sections";
+import { SeoScenarioSections, SeoScenarioToolbar, type ScenarioTab } from "./seo/drawer/scenario-sections";
 import { CopyContentUpdateBriefButton } from "./content/copy-content-update-brief";
 import { buildContentOpportunityInstruction, buildContentReviewInstruction } from "./task-instructions";
-import { SeoPageTable, queryFromUrl } from "./seo/page-table";
+import { SeoPageTable, queryFromUrl, listSeoRows } from "./seo/page-table";
 import { SeoUrlCell } from "./seo/url-cell";
 import { searchTextFromSearchParams, seoRouteFiltersFromSearchParams, updateSeoSearchParams, type SeoSearchParamPatch, type SeoView } from "./seo/query-params";
 
@@ -119,10 +119,6 @@ export function linkColumns(): ColumnDef<SeoLink, unknown>[] {
   ];
 }
 
-function SeoField({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return <div className="si-seo-detail-field"><span>{label}{hint && <InfoTooltip label={`${label}说明`} content={hint} />}</span><div>{children || "—"}</div></div>;
-}
-
 function SeoDetail({
   page, titleRange, descriptionRange, onOpen, onCheckIndex,
 }: {
@@ -134,51 +130,48 @@ function SeoDetail({
 }) {
   const schemaTypes = page.schema_types.length ? page.schema_types : [];
   return <div className="si-seo-detail">
-    <div className="si-seo-detail-actions"><Button size="small" onClick={onOpen}><ExternalLink size={13} />打开页面</Button><Button size="small" onClick={onCheckIndex}><Globe2 size={13} />检查收录</Button></div>
-    <section>
-      <h4>Index</h4>
-      <div className="si-seo-detail-grid">
-        <SeoField label="Google 收录" hint="收录检查仅供参考，最终以 Search Console 中的数据为准。"><Chip tone={page.google_indexed === true ? "ok" : page.google_indexed === false ? "danger" : "neutral"}>{page.google_indexed === true ? "已收录" : page.google_indexed === false ? "未收录" : "未检查"}</Chip></SeoField>
-        <SeoField label="可索引"><Chip tone={page.indexable ? "ok" : "warn"}>{page.indexable ? "是" : "否"}</Chip></SeoField>
-        <SeoField label="检查日期">{page.index_checked_at || "未检查"}</SeoField>
-        <SeoField label="HTTP 状态">{page.status_code}{page.response_ms != null && " · " + page.response_ms + " ms"}</SeoField>
-        <SeoField label="Sitemap"><Chip tone={page.in_sitemap ? "ok" : "neutral"}>{page.in_sitemap ? "是" : "否"}</Chip></SeoField>
-        <SeoField label="最近抓取">{page.last_crawled}</SeoField>
-      </div>
-    </section>
-    <section>
-      <h4>页面元数据</h4>
-      <SeoField label="Title" hint={`长度按当前规则的 ${titleRange[0]}–${titleRange[1]} 字分级，颜色表示是否落在建议范围内。`}><span className="si-seo-detail-length">{page.title || "—"}<LengthBadge length={page.title_length} kind="title" range={titleRange} /><small>{gradeLabel(page.title_length, "title", titleRange)}</small></span></SeoField>
-      <SeoField label="Description" hint={`长度按当前规则的 ${descriptionRange[0]}–${descriptionRange[1]} 字分级，颜色表示是否落在建议范围内。`}><span className="si-seo-detail-length">{page.meta_description || "—"}<LengthBadge length={page.description_length} kind="description" range={descriptionRange} /><small>{gradeLabel(page.description_length, "description", descriptionRange)}</small></span></SeoField>
-      <SeoField label="Keywords">{page.meta_keywords}</SeoField>
-      <SeoField label="H1">{page.h1}{page.h1_count > 1 && <Chip tone="warn">{page.h1_count} 个</Chip>}</SeoField>
-      <SeoField label="H2">{page.h2?.join(" · ")}</SeoField>
-      <SeoField label="Canonical"><span>{page.canonical || "缺失"} <Chip tone={page.canonical_status === "self" ? "ok" : page.canonical_status === "other" ? "warn" : "danger"}>{page.canonical_status === "self" ? "自身" : page.canonical_status === "other" ? "其他页面" : "缺失"}</Chip></span></SeoField>
-      <SeoField label="Meta robots">{page.robots_meta || "默认"}</SeoField>
-      <SeoField label="X-Robots-Tag">{page.x_robots_tag}</SeoField>
-      <SeoField label="hreflang">{page.hreflang?.length ? page.hreflang.map((item) => item.lang + " → " + displayPath(item.url)).join(" · ") : "无"}</SeoField>
-      <SeoField label="Open Graph">{[page.og?.title, page.og?.description, page.og?.image].filter(Boolean).join(" · ")}</SeoField>
-      <SeoField label="Twitter Card">{page.twitter_card}</SeoField>
-    </section>
-    <section>
-      <h4>结构化数据与内容</h4>
-      <SeoField label="Schema"><span className="si-seo-schema-list">{schemaTypes.length ? schemaTypes.map((schema) => <span className="si-seo-schema-pill" key={schema}>{schema}</span>) : <span className="si-muted">未检测到 Schema</span>}</span></SeoField>
-      {page.schema_errors?.length ? <SeoField label="Schema 错误">{page.schema_errors.join("；")}</SeoField> : null}
-      <SeoField label="字数">{page.word_count ?? "未统计"}</SeoField>
-      <SeoField label="图片 Alt">{page.images_missing_alt ?? 0} / {page.images_total ?? 0} 缺失</SeoField>
-      <SeoField label="站内链接出 / 入">{page.links_internal_out ?? 0} / {page.links_internal_in ?? 0}</SeoField>
-      <SeoField label="外链出站">{page.links_external_out ?? 0}</SeoField>
-    </section>
+    <div className="si-seo-detail-actions"><Button size="small" onClick={onOpen}><ExternalLink size={13} />打开页面</Button><Button size="small" onClick={onCheckIndex}><Globe2 size={13} />在 Google 搜索查看</Button></div>
+    <DrawerSection title="收录与抓取"><DrawerKeyValueList items={[
+      { label: "Google 收录", value: <><Chip tone={page.google_indexed === true ? "ok" : page.google_indexed === false ? "danger" : "neutral"}>{page.google_indexed === true ? "已收录" : page.google_indexed === false ? "未收录" : "未检查"}</Chip><InfoTooltip label="Google 收录说明" content="收录检查仅供参考，最终以 Search Console 中的数据为准。" /></> },
+      { label: "可索引", value: <Chip tone={page.indexable ? "ok" : "warn"}>{page.indexable ? "是" : "否"}</Chip> },
+      { label: "检查日期", value: page.index_checked_at || "未检查" },
+      { label: "HTTP 状态", value: <>{page.status_code}{page.response_ms != null && " · " + page.response_ms + " ms"}</> },
+      { label: "Sitemap", value: <Chip tone={page.in_sitemap ? "ok" : "neutral"}>{page.in_sitemap ? "是" : "否"}</Chip> },
+      { label: "最近抓取", value: page.last_crawled },
+    ]} /></DrawerSection>
+    <DrawerSection title="页面元数据"><DrawerKeyValueList items={[
+      { label: "Title", value: <><span className="si-seo-detail-length">{page.title || "—"}<LengthBadge length={page.title_length} kind="title" range={titleRange} /><small>{gradeLabel(page.title_length, "title", titleRange)}</small></span><InfoTooltip label="Title说明" content={`长度按当前规则的 ${titleRange[0]}–${titleRange[1]} 字分级，颜色表示是否落在建议范围内。`} /></> },
+      { label: "Description", value: <><span className="si-seo-detail-length">{page.meta_description || "—"}<LengthBadge length={page.description_length} kind="description" range={descriptionRange} /><small>{gradeLabel(page.description_length, "description", descriptionRange)}</small></span><InfoTooltip label="Description说明" content={`长度按当前规则的 ${descriptionRange[0]}–${descriptionRange[1]} 字分级，颜色表示是否落在建议范围内。`} /></> },
+      { label: "Keywords", value: page.meta_keywords || "—" },
+      { label: "H1", value: <>{page.h1}{page.h1_count > 1 && <Chip tone="warn">{page.h1_count} 个</Chip>}</> },
+      { label: "H2", value: page.h2?.join(" · ") || "—" },
+      { label: "Canonical", value: <span>{page.canonical || "缺失"} <Chip tone={page.canonical_status === "self" ? "ok" : page.canonical_status === "other" ? "warn" : "danger"}>{page.canonical_status === "self" ? "自身" : page.canonical_status === "other" ? "其他页面" : "缺失"}</Chip></span> },
+      { label: "Meta robots", value: page.robots_meta || "默认" },
+      { label: "X-Robots-Tag", value: page.x_robots_tag || "—" },
+      { label: "hreflang", value: page.hreflang?.length ? page.hreflang.map((item) => item.lang + " → " + displayPath(item.url)).join(" · ") : "无" },
+      { label: "Open Graph", value: [page.og?.title, page.og?.description, page.og?.image].filter(Boolean).join(" · ") || "—" },
+      { label: "Twitter Card", value: page.twitter_card || "—" },
+    ]} /></DrawerSection>
+    <DrawerSection title="结构化数据与内容"><DrawerKeyValueList items={[
+      { label: "Schema", value: <span className="si-seo-schema-list">{schemaTypes.length ? schemaTypes.map((schema) => <span className="si-seo-schema-pill" key={schema}>{schema}</span>) : <span className="si-muted">未检测到 Schema</span>}</span> },
+      ...(page.schema_errors?.length ? [{ label: "Schema 错误", value: page.schema_errors.join("；") }] : []),
+      { label: "字数", value: page.word_count ?? "未统计" },
+      { label: "图片 Alt", value: <>{page.images_missing_alt ?? 0} / {page.images_total ?? 0} 缺失</> },
+      { label: "站内链接出 / 入", value: <>{page.links_internal_out ?? 0} / {page.links_internal_in ?? 0}</> },
+      { label: "外链出站", value: page.links_external_out ?? 0 },
+    ]} /></DrawerSection>
   </div>;
 }
 
 export function SeoPage() {
   const { id = "demo" } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
+  const orphanOnly = searchParams.get("orphan") === "1";
+  const [scenarioTab, setScenarioTab] = useState<ScenarioTab>("index");
   const [tableQuery, setTableQuery] = useState(() => queryFromUrl(searchParams));
   useEffect(() => { setTableQuery((current) => ({ ...current, ...queryFromUrl(searchParams) })); }, [searchParams]);
-  const allPageRowsQuery = useQuery({ queryKey: ["seo", "pageRows", id, tableQuery, "all"],
-    queryFn: () => api.seo.listPageRows!(id, { ...tableQuery, page: 1, pageSize: 0, scope: "filtered" }), enabled: Boolean(api.seo.listPageRows) });
+  const allPageRowsQuery = useQuery({ queryKey: ["seo", "pageRows", id, tableQuery, "all", orphanOnly],
+    queryFn: () => listSeoRows(id, { ...tableQuery, page: 1, pageSize: 0, scope: "filtered" }, orphanOnly), enabled: Boolean(api.seo.listPageRows) });
   const initialRouteFilters = seoRouteFiltersFromSearchParams(searchParams);
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -197,10 +190,10 @@ export function SeoPage() {
   const [progressPct, setProgressPct] = useState<number | null>(null);
   const projectQuery = useQuery({ queryKey: projectQueryKeys.detail(id), queryFn: () => api.projects.get(id) });
   const summaryQuery = useQuery({ queryKey: ["seo", "summary", id], queryFn: () => api.seo.summary(id) });
-  const issuesQuery = useQuery({ queryKey: ["seo", "issues", id, issueQuery], queryFn: () => api.seo.listIssues(id, issueQuery), placeholderData: keepPreviousData });
-  const pagesQuery = useQuery({ queryKey: ["seo", "pages", id, pageQuery], queryFn: () => api.seo.listPages(id, pageQuery), placeholderData: keepPreviousData });
-  const linksQuery = useQuery({ queryKey: ["seo", "links", id, linkQuery], queryFn: () => api.seo.listLinks(id, linkQuery), placeholderData: keepPreviousData });
-  const orphansQuery = useQuery({ queryKey: ["seo", "orphans", id], queryFn: () => api.seo.orphanPages(id) });
+  const issuesQuery = useQuery({ enabled: !api.seo.listPageRows, queryKey: ["seo", "issues", id, issueQuery], queryFn: () => api.seo.listIssues(id, issueQuery), placeholderData: keepPreviousData });
+  const pagesQuery = useQuery({ enabled: !api.seo.listPageRows, queryKey: ["seo", "pages", id, pageQuery], queryFn: () => api.seo.listPages(id, pageQuery), placeholderData: keepPreviousData });
+  const linksQuery = useQuery({ enabled: !api.seo.listPageRows, queryKey: ["seo", "links", id, linkQuery], queryFn: () => api.seo.listLinks(id, linkQuery), placeholderData: keepPreviousData });
+  const orphansQuery = useQuery({ enabled: !api.seo.listPageRows, queryKey: ["seo", "orphans", id], queryFn: () => api.seo.orphanPages(id) });
   const detailQuery = useQuery({ queryKey: ["seo", "page", id, selectedUrl], queryFn: () => api.seo.getPage(id, selectedUrl ?? ""), enabled: Boolean(selectedUrl) && !selectedUnindexed });
   const analyticsOverviewQuery = useQuery({ queryKey: ["overview", id], queryFn: () => api.overview.get(id), enabled: Boolean(selectedUrl) && !selectedUnindexed });
   const unindexedIssuesQuery = useQuery({ queryKey: ["seo", "issues", id, "unindexed", selectedUrl],
@@ -301,9 +294,9 @@ export function SeoPage() {
   const updateIssueStatus = useCallback(async (
     targets: { url: string; rule: SeoIssue["rule"] }[],
     status: SeoIssue["status"],
-    confirmation: string,
+    confirmation?: string,
   ) => {
-    if (!setIssueStatus || !window.confirm(confirmation)) return;
+    if (!setIssueStatus || (confirmation && !window.confirm(confirmation))) return;
     try {
       const result = await setIssueStatus(id, { targets, status });
       await refreshIssueData();
@@ -368,7 +361,7 @@ export function SeoPage() {
     if (!setIssueStatus) return;
     try {
       const targets = api.seo.listPageRows
-        ? (await api.seo.listPageRows(id, { ...tableQuery, page: 1, pageSize: 0, scope: "filtered" })).rows.flatMap((row) => row.open_issue_targets)
+        ? (await listSeoRows(id, { ...tableQuery, page: 1, pageSize: 0, scope: "filtered" }, orphanOnly)).rows.flatMap((row) => row.open_issue_targets)
         : (await api.seo.listIssues(id, { ...issueQuery, page: 1, pageSize: 0 })).rows.map(({ url, rule }) => ({ url, rule }));
       if (!targets.length || !window.confirm(`将当前筛选结果中的 ${targets.length} 条待处理 SEO 问题标记为已处理？\n影响范围：当前筛选命中的所有页面。`)) return;
       const updated = await setIssueStatus(id, {
@@ -472,8 +465,8 @@ export function SeoPage() {
     catch (cause) { toast.error(apiErrorMessage(cause, "无法打开页面。")); }
   };
   const checkSingleIndex = async (url: string) => {
-    try { const searchUrl = await api.seo.googleSiteUrl(url); await api.shell.openExternal(searchUrl); toast.success("已打开 Google 收录检查。"); }
-    catch (cause) { toast.error(apiErrorMessage(cause, "无法打开 Google 收录检查。")); }
+    try { const searchUrl = await api.seo.googleSiteUrl(url); await api.shell.openExternal(searchUrl); toast.success("已打开 Google 搜索。"); }
+    catch (cause) { toast.error(apiErrorMessage(cause, "无法打开 Google 搜索。")); }
   };
   const recrawl = async () => {
     if (!project || busy) return;
@@ -490,8 +483,8 @@ export function SeoPage() {
   const exportIssues = async () => {
     try {
       if (api.seo.listPageRows) {
-        const result = await api.seo.listPageRows(id, { ...tableQuery, page: 1, pageSize: 0, scope: "filtered" });
-        const lines = [["页面", "标题", "抓取状态", "筛选命中待处理问题"].map(csvCell).join(","), ...result.rows.map((row) => [row.url, row.unindexed ? "" : row.title ?? "", row.unindexed ? "未抓取" : "抓取状态未确认", row.open_issue_targets.map((target) => issueLabels[target.rule] ?? target.rule).join("；")].map(csvCell).join(","))];
+        const result = await listSeoRows(id, { ...tableQuery, page: 1, pageSize: 0, scope: "filtered" }, orphanOnly);
+        const lines = [["页面", "标题", "抓取状态", "筛选命中待处理问题"].map(csvCell).join(","), ...result.rows.map((row) => [row.url, row.unindexed ? "" : row.title ?? "", row.unindexed ? "未抓取" : "已抓取", row.open_issue_targets.map((target) => issueLabels[target.rule] ?? target.rule).join("；")].map(csvCell).join(","))];
         const url = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }));
         const anchor = document.createElement("a"); anchor.href = url; anchor.download = id + "-seo-pages.csv"; anchor.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 0);
@@ -510,7 +503,7 @@ export function SeoPage() {
       toast.success("问题清单已导出。");
     } catch (cause) { toast.error(apiErrorMessage(cause, "问题清单导出失败。")); }
   };
-  const showPageDetail = (url: string, link: SeoLink | null = null, unindexed = false) => { setSelectedUrl(url); setSelectedLink(link); setSelectedUnindexed(unindexed); };
+  const showPageDetail = (url: string, link: SeoLink | null = null, unindexed = false) => { setScenarioTab("index"); setSelectedUrl(url); setSelectedLink(link); setSelectedUnindexed(unindexed); };
 
   if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在加载项目信息…</div>;
   if (projectQuery.isError || !project) return <ApiErrorNotice page label="项目 SEO 页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
@@ -562,12 +555,13 @@ export function SeoPage() {
       {activeListQuery.isLoading && !activeListQuery.data ? <div className="si-query-loading" role="status">正在加载{view === "issues" ? "问题清单" : view === "pages" ? "页面列表" : "内链列表"}…</div> : activeListQuery.isError && !activeListQuery.data ? <ApiErrorNotice label={`${view === "issues" ? "SEO 问题清单" : view === "pages" ? "SEO 页面列表" : "SEO 内链列表"}加载失败。`} error={activeListQuery.error} onRetry={() => void activeListQuery.refetch()} /> : <>
         {activeListQuery.isError && <ApiErrorNotice label="SEO 列表更新失败，仍显示上次结果。" error={activeListQuery.error} onRetry={() => void activeListQuery.refetch()} />}
         {view === "issues" && <DataTable
-          tableId="seo.issues.v2" rows={activeListQuery.isFetching ? [] : issueRows} total={issueList?.total ?? 0} columns={issueColumnDefs}
+          tableId="seo.issues.v2" rows={issueRows} total={issueList?.total ?? 0} columns={issueColumnDefs}
           query={issueQuery} onQueryChange={setIssueQuery} onRowClick={(row) => showPageDetail(row.url)}
           getRowId={(row) => row.url + ":" + row.rule} height="fill" rowHeight={52}
           toolbar={selectedIssues.length > 0 ? <div className="si-seo-selection-toolbar"><span>已选择 {selectedIssues.length} 条待处理问题</span>
             <Button size="small" onClick={() => void handleSelectedIssues("fixed")}>标记已处理</Button>
             <Button size="small" onClick={() => void handleSelectedIssues("ignored")}>忽略所选</Button>
+            <Button size="small" onClick={() => setSelectedIssues([])}>取消选择</Button>
           </div> : <div className="si-seo-table-toolbar"><SearchInput value={issueQuery.search ?? ""} onSearch={setSearch} label="搜索 SEO 数据" placeholder="搜索 URL 或标题" /><FilterBar className="si-seo-filterbar">
             <SeoSingleFilter label="严重级别" value={issueQuery.filters?.severity ?? "all"} options={severityOptions} onChange={setSeverity} />
             <SeoSingleFilter label="状态" value={issueQuery.filters?.status ?? "all"} options={[
@@ -577,8 +571,8 @@ export function SeoPage() {
           </FilterBar><span className="si-seo-result-count">显示 {issueList?.rows.length ?? 0} / {issueList?.total ?? 0} 条</span></div>}
           emptyTitle={activeListQuery.isFetching ? "正在更新 SEO 问题…" : "没有待处理问题"} emptyDescription={activeListQuery.isFetching ? "" : "当前筛选条件下没有 SEO 问题。"}
         />}
-        {view === "pages" && <DataTable tableId="seo.pages" rows={activeListQuery.isFetching ? [] : pageList?.rows ?? []} total={pageList?.total ?? 0} columns={pageColumnDefs} query={pageQuery} onQueryChange={setPageQuery} onRowClick={(row) => showPageDetail(row.url)} getRowId={(row) => row.url} height="fill" rowHeight={40} emptyTitle={activeListQuery.isFetching ? "正在更新 SEO 页面…" : "没有页面数据"} emptyDescription={activeListQuery.isFetching ? "" : "重新抓取后会显示页面详情。"} toolbar={<div className="si-seo-table-toolbar"><SearchInput value={pageQuery.search ?? ""} onSearch={setSearch} label="搜索 SEO 数据" placeholder="搜索 URL 或标题" /><FilterBar className="si-seo-filterbar"><SeoSingleFilter label="页面类型" value={pageQuery.filters?.page_type ?? "all"} options={pageTypes} onChange={setPageType} /><SeoSingleFilter label="收录状态" value={pageQuery.filters?.indexed ?? "all"} options={[{ value: "all", label: "全部" }, { value: "yes", label: "已收录" }, { value: "no", label: "未收录" }, { value: "unchecked", label: "未检查" }]} onChange={setIndexed} /></FilterBar><span className="si-seo-result-count">显示 {pageList?.rows.length ?? 0} / {pageList?.total ?? 0} 条</span></div>} />}
-        {view === "links" && <DataTable tableId="seo.links" rows={activeListQuery.isFetching ? [] : linkList?.rows ?? []} total={linkList?.total ?? 0} columns={linkColumnDefs} query={linkQuery} onQueryChange={setLinkQuery} onRowClick={(row) => showPageDetail(row.to, row)} getRowId={(row) => row.from + ":" + row.to + ":" + row.anchor} height="fill" rowHeight={52} emptyTitle={activeListQuery.isFetching ? "正在更新 SEO 内链…" : "没有内链数据"} emptyDescription={activeListQuery.isFetching ? "" : "重新抓取后会检查站内链接。"} toolbar={<div className="si-seo-table-toolbar"><SearchInput value={linkQuery.search ?? ""} onSearch={setSearch} label="搜索 SEO 数据" placeholder="搜索 URL 或标题" /><span className="si-seo-result-count">显示 {linkList?.rows.length ?? 0} / {linkList?.total ?? 0} 条</span></div>} />}
+        {view === "pages" && <DataTable tableId="seo.pages" rows={pageList?.rows ?? []} total={pageList?.total ?? 0} columns={pageColumnDefs} query={pageQuery} onQueryChange={setPageQuery} onRowClick={(row) => showPageDetail(row.url)} getRowId={(row) => row.url} height="fill" rowHeight={40} emptyTitle={activeListQuery.isFetching ? "正在更新 SEO 页面…" : "没有页面数据"} emptyDescription={activeListQuery.isFetching ? "" : "重新抓取后会显示页面详情。"} toolbar={<div className="si-seo-table-toolbar"><SearchInput value={pageQuery.search ?? ""} onSearch={setSearch} label="搜索 SEO 数据" placeholder="搜索 URL 或标题" /><FilterBar className="si-seo-filterbar"><SeoSingleFilter label="页面类型" value={pageQuery.filters?.page_type ?? "all"} options={pageTypes} onChange={setPageType} /><SeoSingleFilter label="收录状态" value={pageQuery.filters?.indexed ?? "all"} options={[{ value: "all", label: "全部" }, { value: "yes", label: "已收录" }, { value: "no", label: "未收录" }, { value: "unchecked", label: "未检查" }]} onChange={setIndexed} /></FilterBar><span className="si-seo-result-count">显示 {pageList?.rows.length ?? 0} / {pageList?.total ?? 0} 条</span></div>} />}
+        {view === "links" && <DataTable tableId="seo.links" rows={linkList?.rows ?? []} total={linkList?.total ?? 0} columns={linkColumnDefs} query={linkQuery} onQueryChange={setLinkQuery} onRowClick={(row) => showPageDetail(row.to, row)} getRowId={(row) => row.from + ":" + row.to + ":" + row.anchor} height="fill" rowHeight={52} emptyTitle={activeListQuery.isFetching ? "正在更新 SEO 内链…" : "没有内链数据"} emptyDescription={activeListQuery.isFetching ? "" : "重新抓取后会检查站内链接。"} toolbar={<div className="si-seo-table-toolbar"><SearchInput value={linkQuery.search ?? ""} onSearch={setSearch} label="搜索 SEO 数据" placeholder="搜索 URL 或标题" /><span className="si-seo-result-count">显示 {linkList?.rows.length ?? 0} / {linkList?.total ?? 0} 条</span></div>} />}
       </>}
       {view === "links" && <details className="si-seo-orphans">
         <summary><AlertTriangle size={14} />孤立页面 {orphansQuery.data?.length ?? "—"} 个</summary>
@@ -588,13 +582,14 @@ export function SeoPage() {
       </details>}
       </>}
     </ProjectTabPanel>
-    <Drawer open={Boolean(selectedUrl)} onOpenChange={(open) => { if (!open) { setSelectedUrl(null); setSelectedLink(null); } }} title={(!selectedUnindexed && detailQuery.data?.title) || (selectedUrl ? displayPath(selectedUrl) : "页面详情")}>
+    <Drawer open={Boolean(selectedUrl)} width="standard" description={selectedUrl}
+      toolbar={!selectedUnindexed && <SeoScenarioToolbar tab={scenarioTab} setTab={setScenarioTab} />} onOpenChange={(open) => { if (!open) { setSelectedUrl(null); setSelectedLink(null); } }} title={(!selectedUnindexed && detailQuery.data?.title) || (selectedUrl ? displayPath(selectedUrl) : "页面详情")}>
       {selectedUnindexed && <DrawerSection title="未抓取页面的问题">
         <DrawerState loading={unindexedIssuesQuery.isLoading} error={unindexedIssuesQuery.isError ? unindexedIssuesQuery.error : null} onRetry={() => void unindexedIssuesQuery.refetch()} empty={unindexedIssuesQuery.isSuccess && !unindexedIssuesQuery.data.length} emptyTitle="该 URL 已没有问题记录">
           <DrawerList ariaLabel="未抓取 URL 问题" items={(unindexedIssuesQuery.data ?? []).map((issue) => ({ key: `${issue.url}:${issue.rule}`, primary: <>{issueLabels[issue.rule] ?? issue.rule} <Chip tone={statusTones[issue.status]}>{statusLabels[issue.status]}</Chip></>, secondary: issue.detail, trailing: <IssueActionMenu issue={issue} handlers={issueActionHandlers} /> }))} />
         </DrawerState>
       </DrawerSection>}
-      {selectedUrl && !selectedUnindexed && <SeoScenarioSections key={selectedUrl} id={id} url={selectedUrl} issueActions={issueActionHandlers} onCheckIndex={() => void checkSingleIndex(selectedUrl)} overview={<>
+      {selectedUrl && !selectedUnindexed && <SeoScenarioSections tab={scenarioTab} key={selectedUrl} id={id} url={selectedUrl} issueActions={issueActionHandlers} onCheckIndex={() => void checkSingleIndex(selectedUrl)} overview={<>
         {selectedLink && <DrawerSection title="内链关系"><div className="si-seo-selected-link"><span>来源：{displayPath(selectedLink.from)}</span><span>锚文本：{selectedLink.anchor || "（空锚文本）"}</span><span>目标类型：{pageTypeLabels[selectedLink.to_type]}</span>{selectedLink.nofollow && <Chip tone="warn">nofollow</Chip>}</div></DrawerSection>}
         <DrawerState
           loading={detailQuery.isLoading}
@@ -628,7 +623,7 @@ export function SeoPage() {
       title={
         <>
           <span>SEO 规则设置</span>
-          <InfoTooltip content="查看规则说明与待处理数量，并设置全站规则忽略。" label="SEO 规则设置说明" />
+          <InfoTooltip content="查看待处理数量、调整全站规则或恢复单页检查。" label="SEO 规则设置说明" />
         </>
       }
     >
@@ -652,7 +647,12 @@ export function SeoPage() {
                 <div>{setting.description}</div>
                 {setting.ignored_urls.length > 0 && <div className="si-seo-rule-setting-urls">
                   <strong>按页面忽略（{setting.ignored_urls.length}）</strong>
-                  <span>{setting.ignored_urls.map((url) => displayPath(url)).join("、")}</span>
+                  {setting.ignored_urls.map(url => <div key={url}>
+                    <span>{url}</span>
+                    {setIssueStatus && <Button size="small" onClick={() => void updateIssueStatus(
+                      [{ url, rule: setting.rule }], "open",
+                    )}>恢复检查（取消单页忽略）</Button>}
+                  </div>)}
                 </div>}
               </>,
               trailing: setRuleIgnored ? <Button size="small" variant={setting.ignored ? "quiet" : "secondary"} onClick={() => void ignoreIssueRule(setting.rule, !setting.ignored)}>{setting.ignored ? "恢复此规则" : "忽略此规则"}</Button> : undefined,

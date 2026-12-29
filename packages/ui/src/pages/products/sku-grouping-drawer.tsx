@@ -36,7 +36,7 @@ export function SkuGroupingRuleDrawer({
   grouping,
   rule,
   title = "SKU 父子规则预览",
-  helpText = "预览由 Core 计算，不代表父 SKU 的库存或在线率。",
+  helpText = "分组预览不代表父 SKU 的库存或在线率。",
   notice,
   onOpenSettings,
 }: SkuGroupingRuleDrawerProps) {
@@ -78,7 +78,7 @@ export function SkuGroupingRuleDrawer({
       </DrawerSection>
       <DrawerState
         loading={previewQuery.isLoading}
-        loadingLabel="正在通过 Core 计算 SKU 分组预览…"
+        loadingLabel="正在计算 SKU 分组预览…"
         error={previewQuery.isError ? previewQuery.error : null}
         errorLabel="SKU 分组预览加载失败。"
         onRetry={() => void previewQuery.refetch()}

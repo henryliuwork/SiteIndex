@@ -70,3 +70,22 @@ it("缺少副本路径时不猜测删除目标", async () => {
   expect(await screen.findByText("未返回冲突副本路径，无法安全删除。")).toBeTruthy();
   expect(mockApi.files.repair).not.toHaveBeenCalled();
 });
+
+it("新版文件目录按用途分组，筛选后可从抽屉打开目录并修复", async () => {
+  const catalog = { ...file, path: "_site-index/catalog/skus.jsonl", repair: "autofix" as const };
+  const { mockApi } = setup([catalog, { ...file, path: ".siteindex-skills/demo/SKILL.md", status: "ok" }]);
+  const open = vi.spyOn(mockApi.shell, "openPath").mockResolvedValue();
+  mockApi.files.repair = vi.fn(async () => ({ ...catalog, status: "ok" as const }));
+  mockApi.files.validate = vi.fn(async () => report([{ ...catalog, status: "ok" }]));
+  await screen.findByText("商品与库存");
+  expect(screen.getByText("Agent 与 Skill")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /冲突副本\s*0/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /错误\s*1/ }));
+  await waitFor(() => expect(screen.queryByText("Agent 与 Skill")).toBeNull());
+  fireEvent.click(screen.getByText(catalog.path));
+  const drawer = within(await screen.findByRole("dialog"));
+  fireEvent.click(drawer.getByRole("button", { name: "打开所在文件夹" }));
+  expect(open).toHaveBeenCalledWith(expect.stringMatching(/_site-index\/catalog$/));
+  fireEvent.click(drawer.getByRole("button", { name: "修复文件" }));
+  await waitFor(() => expect(mockApi.files.repair).toHaveBeenCalledWith("demo", catalog.path, "autofix"));
+});

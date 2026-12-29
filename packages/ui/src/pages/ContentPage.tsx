@@ -3,10 +3,11 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import type { ColumnDef } from "@tanstack/react-table";
 import { ExternalLink } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import type { BlogFilters, BlogPost, JobProgress, JobResult, Keyword, KeywordFilters, ListQuery } from "@siteindex/shared";
+import type { AgentGscSnapshot, BlogFilters, BlogPost, JobProgress, JobResult, Keyword, KeywordFilters, ListQuery } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
 import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { AnalyticsPageMetrics, ApiErrorNotice, Button, Chip, DataTable, DetailPanel, DrawerState, FilterBar, FilterPill, InfoTooltip, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, TableToolbar, formatDateTime, useToast } from "../components";
+import { AnalyticsPageMetrics, ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerSection, DrawerFooter, DrawerKeyValueList, DrawerState, matchAnalyticsPage, FilterBar, FilterPill, InfoTooltip, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, TableToolbar, formatDateTime, useToast } from "../components";
+import { sortRows } from "../components/utils";
 import { blogIndexNotice, blogRecognitionCounts, blogRecognitionNeedsRecrawl, getBlogRecognitionConfigUpdatedAt, hasBlogRecognitionConfig } from "./content/blog-recognition";
 import { CopyContentUpdateBriefButton } from "./content/copy-content-update-brief";
 import { buildContentOpportunityInstruction, buildContentReviewInstruction } from "./task-instructions";
@@ -17,8 +18,8 @@ export const SHOW_KEYWORD_MAPPING = false;
 type IssueFilter = BlogFilters["issue"] | "all";
 type RoleFilter = KeywordFilters["role"] | "all";
 type StatusFilter = KeywordFilters["status"] | "all";
-const initialBlogQuery: ListQuery<BlogFilters> = { page: 1, pageSize: 20, filters: {} };
-const initialKeywordQuery: ListQuery<KeywordFilters> = { page: 1, pageSize: 20, filters: {} };
+const initialBlogQuery: ListQuery<BlogFilters> = { page: 1, pageSize: 50, filters: {} };
+const initialKeywordQuery: ListQuery<KeywordFilters> = { page: 1, pageSize: 50, filters: {} };
 function issueFromUrl(params: URLSearchParams): BlogFilters["issue"] | undefined {
   const issue = params.get("issue");
   return issue === "no_links" || issue === "no_schema" || issue === "links_oos" ? issue : undefined;
@@ -57,7 +58,11 @@ function isAllMissing<T>(rows: readonly T[], valueFor: (row: T) => unknown): boo
   });
 }
 
-export function blogColumns(rows: readonly BlogPost[] = [], onOpenUrl?: (url: string) => void): ColumnDef<BlogPost, unknown>[] {
+export function blogColumns(rows: readonly BlogPost[] = [], onOpenUrl?: (url: string) => void, gsc?: AgentGscSnapshot): ColumnDef<BlogPost, unknown>[] {
+  const metrics = new Map(rows.map(post => {
+    const match = gsc && matchAnalyticsPage(gsc, post.url);
+    return [post.url, match?.state === "matched" ? match.page : undefined];
+  }));
   return [
     { id: "title", accessorKey: "title", header: "标题", meta: { width: 340, grow: 2, minWidth: 220, text: "clamp2" }, enableHiding: false, cell: ({ row }) => <span className="si-content-title-cell"><strong>{row.original.title}</strong><code>{row.original.slug}</code></span>, enableSorting: true },
     { id: "published_at", accessorKey: "published_at", header: "发布", meta: { width: 112, grow: 0, minWidth: 100, text: "single" }, cell: ({ row }) => <code className="si-content-date">{row.original.published_at}</code>, enableSorting: true },
@@ -66,8 +71,8 @@ export function blogColumns(rows: readonly BlogPost[] = [], onOpenUrl?: (url: st
     { id: "links_internal", accessorKey: "links_internal", header: "内链 出/入", meta: { width: 104, grow: 0, minWidth: 96, align: "end", text: "single" }, cell: ({ row }) => (row.original.links_internal.length + " / " + (row.original.links_in ?? 0)), enableSorting: false },
     { id: "schema", accessorKey: "has_article_schema", header: "文章 Schema", meta: { width: 176, grow: 0, minWidth: 164, text: "single" }, cell: ({ row }) => <Chip tone={row.original.has_article_schema === true ? "ok" : row.original.has_article_schema === false ? "danger" : "neutral"}>{articleSchemaLabel(row.original)}</Chip>, enableSorting: rows.some((row) => row.has_article_schema !== undefined) },
     { id: "has_faq", accessorKey: "has_faq", header: "FAQ", meta: { width: 80, minWidth: 72, text: "single" }, cell: ({ row }) => row.original.has_faq ? "有" : "无", enableSorting: true },
-    { id: "impressions", header: "展现", meta: { width: 88, grow: 0, minWidth: 80, defaultHidden: true, text: "single" }, cell: () => "—" },
-    { id: "clicks", header: "点击", meta: { width: 88, grow: 0, minWidth: 80, defaultHidden: true, text: "single" }, cell: () => "—" },
+    { id: "impressions", header: "展现", meta: { width: 88, grow: 0, minWidth: 80, align: "end", text: "single", allEmpty: isAllMissing(rows, row => metrics.get(row.url)?.impressions) }, cell: ({ row }) => metrics.get(row.original.url)?.impressions ?? "—" },
+    { id: "clicks", header: "点击", meta: { width: 88, grow: 0, minWidth: 80, align: "end", text: "single", allEmpty: isAllMissing(rows, row => metrics.get(row.url)?.clicks) }, cell: ({ row }) => metrics.get(row.original.url)?.clicks ?? "—" },
     { id: "actions", header: "链接", meta: { width: 64, grow: 0, minWidth: 64, sticky: "right", align: "center", text: "single" }, enableHiding: false, enableSorting: false, cell: ({ row }) => <Button size="small" variant="quiet" icon={<ExternalLink size={14} />} aria-label={`打开 ${row.original.title}`} title="打开文章" onClick={(event) => { event.stopPropagation(); onOpenUrl?.(row.original.url); }} /> },
   ];
 }
@@ -111,21 +116,29 @@ export function ContentPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const projectQuery = useQuery({ queryKey: projectQueryKeys.detail(id), queryFn: () => api.projects.get(id) });
-  const analyticsOverviewQuery = useQuery({ queryKey: ["overview", id], queryFn: () => api.overview.get(id), enabled: selectedKey?.kind === "blog" });
+  const analyticsOverviewQuery = useQuery({ queryKey: ["overview", id], queryFn: () => api.overview.get(id) });
   const summaryQuery = useQuery({ queryKey: ["content", "summary", id], queryFn: () => api.content.summary(id) });
   const seoSummaryQuery = useQuery({ queryKey: ["seo", "summary", id], queryFn: () => api.seo.summary(id) });
   const jobHistoryQuery = useQuery({ queryKey: ["job-history", id], queryFn: () => api.jobs.history(id, 30) });
   const blogListQuery = useQuery({ queryKey: ["content", "blogs", id, blogQuery], queryFn: () => api.content.listBlog(id, blogQuery.sort?.field === "schema"
     ? { ...blogQuery, sort: { ...blogQuery.sort, field: "has_article_schema" } }
     : blogQuery), placeholderData: keepPreviousData });
-  const keywordListQuery = useQuery({ queryKey: ["content", "keywords", id, keywordQuery], queryFn: () => api.content.listKeywords(id, keywordQuery), placeholderData: keepPreviousData });
+  const keywordListQuery = useQuery({ queryKey: ["content", "keywords", id, keywordQuery], queryFn: () => api.content.listKeywords(id, keywordQuery), enabled: SHOW_KEYWORD_MAPPING, placeholderData: keepPreviousData });
+  const currentArticle = selectedKey?.kind === "blog" ? blogListQuery.data?.rows.find(post => post.url === selectedKey.key) : undefined;
   const selectedBlogsQuery = useQuery({ queryKey: ["content", "blogs-calendar", id],
-    queryFn: () => api.content.listBlog(id, { page: 1, pageSize: 0, filters: {} }), enabled: selectedKey?.kind === "blog" });
-  const selected = selectedKey?.kind === "blog" ? selectedBlogsQuery.data?.rows.find((post) => post.url === selectedKey.key) ?? null
+    queryFn: () => api.content.listBlog(id, { page: 1, pageSize: 0, filters: {} }), enabled: selectedKey?.kind === "blog" && view !== "calendar" && !currentArticle && blogListQuery.isSuccess && !blogListQuery.isFetching });
+  const selected = selectedKey?.kind === "blog" ? (view === "calendar" ? undefined : currentArticle) ?? selectedBlogsQuery.data?.rows.find((post) => post.url === selectedKey.key) ?? null
     : selectedKey?.kind === "keyword" ? keywordListQuery.data?.rows.find((item) => item.keyword === selectedKey.key) ?? null : null;
   const project = projectQuery.data?.summary;
   const summary = summaryQuery.data;
   const blogs = blogListQuery.data;
+  // 排序指示立即变化，临时保留的行同步排序，响应到达后采用服务端分页结果。
+  const blogRows = useMemo(() => {
+    const rows = blogs?.rows ?? [];
+    if (!blogListQuery.isPlaceholderData || !blogQuery.sort) return rows;
+    return sortRows(rows, blogQuery.sort, (post, field) =>
+      field === "schema" ? post.has_article_schema : post[field as keyof BlogPost]);
+  }, [blogs?.rows, blogListQuery.isPlaceholderData, blogQuery.sort]);
   const keywords = keywordListQuery.data;
   const blogConfig = projectQuery.data?.config.content;
   const blogConfigCounts = blogRecognitionCounts(blogConfig);
@@ -161,7 +174,8 @@ export function ContentPage() {
     try { await api.shell.openExternal(url); toast.success(`已打开${label}。`); }
     catch (cause) { toast.error(apiErrorMessage(cause, `无法打开${label}。`)); }
   };
-  const blogColumnDefs = useMemo(() => blogColumns(blogs?.rows ?? [], (url) => void openExternal(url, "文章")), [blogs?.rows]);
+  const gsc = analyticsOverviewQuery.data?.analytics?.gsc;
+  const blogColumnDefs = useMemo(() => blogColumns(blogs?.rows ?? [], (url) => void openExternal(url, "文章"), gsc?.state === "ready" ? gsc.data : undefined), [blogs?.rows, gsc]);
   const keywordColumnDefs = useMemo(() => keywordColumns(keywords?.rows ?? []), [keywords?.rows]);
 
   useEffect(() => {
@@ -212,7 +226,7 @@ export function ContentPage() {
   };
   const exportRows = async () => {
     try {
-      if (view === "blog") {
+      if (view !== "keywords") {
         const result = await api.content.listBlog(id, { ...blogQuery, page: 1, pageSize: 0, sort: blogQuery.sort?.field === "schema" ? { ...blogQuery.sort, field: "has_article_schema" } : blogQuery.sort });
         downloadCsv(id + "-blog-content.csv", ["标题", "Slug", "发布日期", "字数", "主关键词", "内链出", "内链入", "链接产品", "缺货产品", "文章 Schema", "FAQ"], result.rows.map((row) => [row.title, row.slug, row.published_at, row.word_count, row.primary_keyword, row.links_internal.join("; "), row.links_in, row.links_products.join("; "), row.linked_out_of_stock?.join("; "), articleSchemaLabel(row), row.has_faq ? "有" : "无"]));
       } else if (view === "keywords") {
@@ -246,6 +260,8 @@ export function ContentPage() {
   };
 
   const blogRecognitionNote = `博客识别配置：Sitemap ${blogConfigCounts.sitemaps} 条、URL 规则 ${blogConfigCounts.rules} 条；最近识别${seoSummaryQuery.isLoading ? "时间读取中" : seoSummaryQuery.isError ? "时间读取失败" : lastRecognizedAt ? `于 ${formatDateTime(lastRecognizedAt)}` : "时间未知"}`;
+  const productLinks = (keys?: string[]) => keys?.length ? <span className="si-content-links">{keys.map(key =>
+    <Link key={key} to={'/p/' + id + '/products?' + new URLSearchParams({ q: key, sku: key })}>{key}</Link>)}</span> : "无";
   const tableToolbar = <TableToolbar className="si-content-toolbar si-content-toolbar-table"
     left={<>
       <SearchInput value={(view === "blog" ? blogQuery : keywordQuery).search ?? ""} onSearch={setSearch} label="搜索内容" placeholder={view === "keywords" ? "搜索关键词或主题簇" : "搜索标题或关键词"} />
@@ -264,7 +280,7 @@ export function ContentPage() {
   return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="content" hasTabPanel actions={<><Button variant="primary" disabled={recrawlStarting || Boolean(recrawlRunId) || !project.path} onClick={() => void recrawlBlogs()}>{recrawlStarting ? "正在启动…" : recrawlRunId ? "抓取中…" : "重新抓取博客"}</Button><Button onClick={() => navigate(`/p/${id}/settings/config?section=blog-recognition`)}>博客识别设置</Button></>} overflow={[
     { label: "导出 CSV", onSelect: () => void exportRows() },
     ]} instructions={[
-    { label: "内容选题规划", description: "交由 Agent 基于关键词映射缺口与在售商品规划本期博客选题与大纲。", onSelect: () => void copyPageInstruction(buildContentOpportunityInstruction(taskContext), "内容任务指令") },
+    { label: "内容选题规划", description: "交由 Agent 基于核心关键词覆盖与在售商品规划本期博客选题与大纲。", onSelect: () => void copyPageInstruction(buildContentOpportunityInstruction(taskContext), "内容任务指令") },
     { label: "文章结果复核", description: "交由 Agent 复核当前或近期博客文章的内链、关联商品库存与 SEO 要素。", onSelect: () => void copyPageInstruction(buildContentReviewInstruction(taskContext, selected && "title" in selected ? selected.url : undefined), "内容结果复核指令") },
   ]} />}>
     <div className="si-page si-content-page">
@@ -280,8 +296,8 @@ export function ContentPage() {
         <ContentCalendarView projectId={id} onSelectPost={setSelected} onOpenUrl={(url) => void openExternal(url, "文章")} />
       ) : activeQuery.isLoading && !activeQuery.data ? <div className="si-query-loading" role="status">正在加载{view === "blog" ? "博客文章" : "关键词映射"}…</div> : activeQuery.isError && !activeQuery.data ? <ApiErrorNotice label={`${view === "blog" ? "博客文章" : "关键词映射"}加载失败。`} error={activeQuery.error} onRetry={() => void activeQuery.refetch()} /> : <>
         {activeQuery.isError && <ApiErrorNotice label={`${view === "blog" ? "博客文章" : "关键词映射"}更新失败，仍显示上次结果。`} error={activeQuery.error} onRetry={() => void activeQuery.refetch()} />}
-        {view === "blog" && <DataTable tableId="content.blog" rows={activeQuery.isFetching || showBlogRecognitionEmpty ? [] : blogs?.rows ?? []} total={showBlogRecognitionEmpty ? 0 : blogs?.total ?? 0} columns={blogColumnDefs} query={blogQuery} onQueryChange={setBlogQuery} onRowClick={setSelected} getRowId={(row) => row.url} height="fill" rowHeight={52} showPagination emptyTitle={activeQuery.isFetching ? "正在更新博客文章…" : showBlogRecognitionEmpty ? "" : "没有博客文章"} emptyDescription={activeQuery.isFetching || showBlogRecognitionEmpty ? "" : "调整筛选条件或检查内容目录。"} toolbar={tableToolbar} />}
-        {view === "keywords" && <DataTable tableId="content.keywords" rows={activeQuery.isFetching ? [] : keywords?.rows ?? []} total={keywords?.total ?? 0} columns={keywordColumnDefs} query={keywordQuery} onQueryChange={setKeywordQuery} onRowClick={setSelected} getRowId={(row) => row.keyword} height="fill" rowHeight={52} showPagination emptyTitle={activeQuery.isFetching ? "正在更新关键词…" : "没有关键词"} emptyDescription={activeQuery.isFetching ? "" : "在关键词台账中添加目标关键词。"} toolbar={tableToolbar} />}
+        {view === "blog" && <DataTable tableId="content.blog" rows={showBlogRecognitionEmpty ? [] : blogRows} total={showBlogRecognitionEmpty ? 0 : blogs?.total ?? 0} columns={blogColumnDefs} query={blogQuery} onQueryChange={setBlogQuery} onRowClick={setSelected} getRowId={(row) => row.url} height="fill" rowHeight={52} showPagination emptyTitle={activeQuery.isFetching ? "正在更新博客文章…" : showBlogRecognitionEmpty ? "" : "没有博客文章"} emptyDescription={activeQuery.isFetching || showBlogRecognitionEmpty ? "" : "调整筛选条件或检查内容目录。"} toolbar={tableToolbar} />}
+        {view === "keywords" && <DataTable tableId="content.keywords" rows={keywords?.rows ?? []} total={keywords?.total ?? 0} columns={keywordColumnDefs} query={keywordQuery} onQueryChange={setKeywordQuery} onRowClick={setSelected} getRowId={(row) => row.keyword} height="fill" rowHeight={52} showPagination emptyTitle={activeQuery.isFetching ? "正在更新关键词…" : "没有关键词"} emptyDescription={activeQuery.isFetching ? "" : "在关键词台账中添加目标关键词。"} toolbar={tableToolbar} />}
         {view === "blog" && showBlogRecognitionEmpty && <div className="si-content-blog-empty">
           {blogEmptyState === "unconfigured" && <><strong>尚未配置博客识别</strong><p>请添加博客 Sitemap 或 URL 规则，设置后系统会在 SEO 抓取中识别博客文章。</p><Link to={`/p/${id}/settings/config?section=blog-recognition`}>去设置</Link></>}
           {blogEmptyState === "checking" && <p role="status">正在确认最近一次 SEO 抓取是否使用了当前博客配置…</p>}
@@ -289,22 +305,54 @@ export function ContentPage() {
           {blogEmptyState === "never-crawled" && <><strong>已配置博客识别，但尚无成功的 SEO 抓取记录。</strong><p>重新抓取后，系统会按当前博客 Sitemap 和 URL 规则识别文章。</p></>}
           {blogEmptyState === "history-error" && <><strong>已配置博客识别，但暂时无法读取最近抓取记录。</strong><p>可重新抓取以确认当前配置对应的博客数据。</p></>}
           {blogEmptyState === "no-match" && <><strong>已配置博客识别，最近抓取未发现符合规则的文章。</strong><p>请检查博客 Sitemap 和 URL 规则。</p></>}
+          {blogEmptyState !== "checking" && blogEmptyState !== "unconfigured" && <div className="si-content-links">
+            <Button onClick={() => void recrawlBlogs()} disabled={recrawlStarting || Boolean(recrawlRunId) || !project.path}>重新抓取博客</Button>
+            <Button onClick={() => navigate('/p/' + id + '/settings/config?section=blog-recognition')}>博客识别设置</Button>
+          </div>}
+
         </div>}
       </>}
     </div>
-    <DetailPanel open={Boolean(selectedKey)} onClose={() => setSelected(null)} title={selected && "title" in selected ? selected.title : selected && "keyword" in selected ? selected.keyword : "内容详情"}>
-      {selectedKey?.kind === "blog" && <DrawerState loading={selectedBlogsQuery.isFetching} error={selectedBlogsQuery.isError ? selectedBlogsQuery.error : null} onRetry={() => void selectedBlogsQuery.refetch()} empty={!selectedBlogsQuery.isFetching && !selectedBlogsQuery.isError && !selected} emptyTitle="文章已不在最新索引中" />}
-      {selected && !selectedBlogsQuery.isError && "title" in selected && <div className="si-content-detail"><div><span>Slug</span><code>{selected.slug}</code></div><div><span>发布日期</span><code>{selected.published_at}</code></div><div><span>类别</span>{selected.category || "—"}</div><div><span>字数</span>{selected.word_count ?? "未统计"}</div><div><span>主关键词</span>{selected.primary_keyword || "未登记"}</div><div><span>内链</span>{selected.links_internal.length} 出 / {selected.links_in ?? 0} 入</div><div><span>链接产品</span>{selected.links_products.length ? selected.links_products.map((key) => <Link key={key} to={`/p/${id}/products?${new URLSearchParams({ q: key, sku: key })}`}>{key}</Link>) : "无"}</div><div><span>缺货产品</span>{selected.linked_out_of_stock?.length ? selected.linked_out_of_stock.map((key) => <Link key={key} to={`/p/${id}/products?${new URLSearchParams({ q: key, sku: key })}`}>{key}</Link>) : "无"}</div><div><span>文章 Schema</span>{articleSchemaLabel(selected)}</div><div><span>FAQ</span>{selected.has_faq ? "有" : "无"}</div><div className="full"><span>Meta description</span>{selected.meta_description || "缺失"}</div><CopyContentUpdateBriefButton projectId={id} url={selected.url} article={selected}
-        analytics={analyticsOverviewQuery.data?.analytics} analyticsUnavailable={analyticsOverviewQuery.isError && !analyticsOverviewQuery.data}
-        analyticsLoading={analyticsOverviewQuery.isLoading && !analyticsOverviewQuery.data} /><Button size="small" onClick={() => void openExternal(selected.url, "文章")}><ExternalLink size={13} />打开文章</Button>
-        {analyticsOverviewQuery.data && <>
-          <div className="full"><AnalyticsPageMetrics source="ga4" state={analyticsOverviewQuery.data.analytics?.ga4 ?? { state: "missing" }} pageUrl={selected.url} /></div>
-          <div className="full"><AnalyticsPageMetrics source="gsc" state={analyticsOverviewQuery.data.analytics?.gsc ?? { state: "missing" }} pageUrl={selected.url} /></div>
-        </>}
-        {analyticsOverviewQuery.isError && !analyticsOverviewQuery.data && <div className="full"><Notice tone="error" title="分析页面数据读取失败" action={<Button size="small" onClick={() => void analyticsOverviewQuery.refetch()}>重试</Button>}>项目分析快照读取失败。</Notice></div>}
-      </div>}
-      {selected && "keyword" in selected && <div className="si-content-detail"><div><span>类型</span>{selected.role === "primary" ? "主词" : "次词"}</div><div><span>搜索意图</span>{intentLabels[selected.intent]}</div><div><span>主题簇</span>{selected.cluster}</div><div><span>状态</span>{keywordStatusLabels[selected.status]}</div><div><span>目标页面</span><code>{selected.target_url || "未分配"}</code></div><div><span>搜索量</span>{selected.search_volume ?? "预留"}</div><div><span>当前排名</span>{selected.current_rank ?? "预留"}</div><div className="full"><span>备注</span>{selected.note || "—"}</div>{selected.target_url && <Button size="small" onClick={() => void openExternal(selected.target_url!, "目标页面")}><ExternalLink size={13} />打开目标页面</Button>}</div>}
-    </DetailPanel>
+    <Drawer open={Boolean(selected) || selectedKey?.kind === "blog"} onOpenChange={open => { if (!open) setSelected(null); }} width="standard"
+      title={selected && "title" in selected ? selected.title : "内容详情"}
+      description={selected && "url" in selected ? (/^https?:\/\//i.test(selected.url) ? selected.url : "博客文章 · " + selected.url.replace(/[。！？]/g, "").slice(0, 38)) : undefined}
+      footer={<DrawerFooter>
+        <Button onClick={() => setSelected(null)}>关闭</Button>
+        {selected && "title" in selected && <Button variant="primary" onClick={() => void openExternal(selected.url, "文章")}>打开文章页面</Button>}
+        {selected && "keyword" in selected && selected.target_url && <Button variant="primary" onClick={() => void openExternal(selected.target_url!, "目标页面")}>打开目标页面</Button>}
+      </DrawerFooter>}>
+      {selectedKey?.kind === "blog" && !selected && <DrawerState loading={blogListQuery.isLoading || selectedBlogsQuery.isFetching}
+        error={selectedBlogsQuery.error ?? blogListQuery.error} onRetry={() => void selectedBlogsQuery.refetch()}
+        empty emptyTitle="文章已不在最新索引中" />}
+      {selected && "title" in selected && <>
+        <DrawerSection title="文章信息" actions={<CopyContentUpdateBriefButton projectId={id} url={selected.url} article={selected}
+          analytics={analyticsOverviewQuery.data?.analytics} analyticsUnavailable={analyticsOverviewQuery.isError && !analyticsOverviewQuery.data}
+          analyticsLoading={analyticsOverviewQuery.isLoading && !analyticsOverviewQuery.data} />}>
+          <DrawerKeyValueList items={[
+            { label: "发布日期", value: selected.published_at }, { label: "字数", value: selected.word_count ?? "未统计" },
+            { label: "类别", value: selected.category || "—" }, { label: "主关键词", value: selected.primary_keyword || "未登记" },
+            { label: "Slug", value: selected.slug }, { label: "页面描述", value: selected.meta_description || "缺失" },
+            { label: "结构化数据", value: articleSchemaLabel(selected) }, { label: "FAQ", value: selected.has_faq ? "有" : "无" },
+          ]} />
+        </DrawerSection>
+        <DrawerSection title="内链与商品"><DrawerKeyValueList items={[
+          { label: "内链出 / 入", value: selected.links_internal.length + " / " + (selected.links_in ?? 0) },
+          { label: "关联商品", value: productLinks(selected.links_products) },
+          { label: "缺货关联商品", value: productLinks(selected.linked_out_of_stock) },
+        ]} /></DrawerSection>
+        <DrawerState loading={analyticsOverviewQuery.isLoading} error={analyticsOverviewQuery.error} onRetry={() => void analyticsOverviewQuery.refetch()}>
+          <AnalyticsPageMetrics source="ga4" state={analyticsOverviewQuery.data?.analytics?.ga4 ?? { state: "missing" }} pageUrl={selected.url} />
+          <AnalyticsPageMetrics source="gsc" state={gsc ?? { state: "missing" }} pageUrl={selected.url} />
+        </DrawerState>
+      </>}
+      {selected && "keyword" in selected && <DrawerSection title={selected.keyword}><DrawerKeyValueList items={[
+        { label: "类型", value: selected.role === "primary" ? "主词" : "次词" },
+        { label: "搜索意图", value: intentLabels[selected.intent] }, { label: "主题簇", value: selected.cluster },
+        { label: "状态", value: keywordStatusLabels[selected.status] }, { label: "目标页面", value: selected.target_url || "未分配" },
+        { label: "搜索量", value: selected.search_volume ?? "预留" }, { label: "当前排名", value: selected.current_rank ?? "预留" },
+        { label: "备注", value: selected.note || "—" },
+      ]} /></DrawerSection>}
+    </Drawer>
     </ProjectTabPanel>
     </div>
   </PageFrame>;

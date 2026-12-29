@@ -60,13 +60,15 @@ describe("ContentPage 博客重新抓取", () => {
 
     const table = await screen.findByRole("region", { name: "content.blog 数据表" });
     const input = within(table).getByRole("searchbox", { name: "搜索内容" }) as HTMLInputElement;
+    const previousRow = table.querySelector("tbody tr");
+    expect(previousRow).toBeTruthy();
     input.focus();
     await typeSearchAt100ms(input, "abc");
     await waitFor(() => expect(listBlog).toHaveBeenCalledWith("demo", expect.objectContaining({ search: "abc" })));
 
     if (delayMs > 0) expect(searchSettled).toBe(false);
     expectSearchSurfaceStable(table, input);
-    if (delayMs > 0) expect(await within(table).findByText("正在更新博客文章…")).toBeTruthy();
+    if (delayMs > 0) expect(table.contains(previousRow)).toBe(true);
     await waitFor(() => expect(searchSettled).toBe(true), { timeout: delayMs + 1500 });
     expectSearchSurfaceStable(table, input);
   });
@@ -154,7 +156,8 @@ describe("ContentPage 博客重新抓取", () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(listKeywords).toHaveBeenCalled());
+    await waitFor(() => expect(listBlog).toHaveBeenCalledWith("demo", expect.objectContaining({ pageSize: 50 })));
+    expect(listKeywords).not.toHaveBeenCalled();
     const refreshButton = await screen.findByRole("button", { name: "重新抓取博客" });
     expect(await screen.findByRole("button", { name: /无站内链接/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /缺 schema/i })).toBeTruthy();
@@ -263,11 +266,23 @@ describe("ContentPage DataTable 列契约", () => {
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     render(<QueryClientProvider client={client}><ToastProvider><MemoryRouter initialEntries={["/p/demo/content"]}><Routes><Route path="/p/:id/content" element={<ContentPage />} /></Routes></MemoryRouter></ToastProvider></QueryClientProvider>);
     expect(await screen.findByText("有文章 Schema")).toBeTruthy();
+    const table = within(screen.getByRole("region", { name: "content.blog 数据表" }));
+    expect(await table.findByText("82")).toBeTruthy();
+    expect(table.getByText("5")).toBeTruthy();
+    fireEvent.click(screen.getByText("合成文章"));
+    const details = within(await screen.findByRole("dialog"));
+    expect(details.getByText("关联商品")).toBeTruthy();
+    expect(api.content.listBlog).not.toHaveBeenCalledWith("demo", expect.objectContaining({ pageSize: 0 }));
+    fireEvent.click(details.getByRole("button", { name: "关闭抽屉" }));
     fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "导出 CSV" }));
     await waitFor(() => expect(csv).toContain('"有文章 Schema","无"'));
     fireEvent.click(screen.getByRole("button", { name: "内容日历" }));
     expect(await screen.findByText("有文章 Schema")).toBeTruthy();
+    csv = "";
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "导出 CSV" }));
+    await waitFor(() => expect(csv).toContain("合成文章"));
     fireEvent.click(screen.getByText("合成文章"));
     const drawer = await screen.findByRole("dialog");
     expect(await within(drawer).findByText("有文章 Schema")).toBeTruthy();

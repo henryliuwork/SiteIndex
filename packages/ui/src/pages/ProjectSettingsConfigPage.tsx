@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import type { ConfigSaveOptions, FeedInspectResult, SiteConfig, SiteConfigPatch, WatchedCategory } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectDataQueries, invalidateProjectSummary, projectQueryKeys } from "../project-queries";
@@ -13,7 +13,7 @@ import { invalidateInventoryForCategoryChange } from "./project-settings-config/
 import { didBlogRecognitionConfigChange, markBlogRecognitionConfigUpdated } from "./content/blog-recognition";
 import { ProjectSettingsCategoriesPage } from "./ProjectSettingsCategoriesPage";
 import { ProjectSettingsFilesPage } from "./ProjectSettingsFilesPage";
-import { ReadmeEditorPanel } from "./ReadmePage";
+import { SettingsReadmeEditor } from "./project-settings-config/settings-readme-editor";
 import { GscSettingsCard } from "./project-settings-config/gsc-settings-card";
 import { McpSettingsPanel, mcpServersQueryKey } from "./project-settings-config/mcp-settings-panel";
 import { SeoRulesConfigCard } from "./project-settings-config/seo-rules-card";
@@ -240,6 +240,10 @@ function withParsedDiscountTiers(config: SiteConfig, raw: string, dirty: boolean
   return { ...config, edm: { ...config.edm, discount_tiers: parsed.tiers } };
 }
 
+function parseMarkets(raw: string) {
+  return raw.split(/[,，]/).map(value => value.trim()).filter(Boolean);
+}
+
 function protectedConfigPatch(before: SiteConfig, after: SiteConfig): { patch: SiteConfigPatch; options: ConfigSaveOptions } {
   const dirty_paths: string[] = [];
   const clear: string[] = [];
@@ -329,8 +333,13 @@ export function ProjectSettingsConfigPage() {
   const handledRequestedLocation = useRef<string | null>(null);
   const initializedProjectId = useRef<string | null>(null);
   const [saveError, setSaveError] = useState<unknown>(null);
+  const [marketsDraft, setMarketsDraft] = useState("");
+  const [readmeDirty, setReadmeDirty] = useState(false);
+  const readmeEditor = useRef<SettingsEditor | null>(null);
   const [categoryDirty, setCategoryDirty] = useState(false);
   const [workspaceUpdateOpen, setWorkspaceUpdateOpen] = useState(false);
+  const fileValidation = useRef<(() => Promise<void>) | null>(null);
+  const [validatingFiles, setValidatingFiles] = useState(false);
   const categoryEditor = useRef<SettingsEditor | null>(null);
   const loadedRevision = useRef<string | null>(null);
 
@@ -342,6 +351,7 @@ export function ProjectSettingsConfigPage() {
     setDraft(projectQuery.data.config);
     setLineDrafts(lineDraftsFromConfig(projectQuery.data.config));
     setDirtyLineFields(new Set());
+    setMarketsDraft((projectQuery.data.config.markets ?? []).join(", "));
     setDiscountTiersDraft(formatDiscountTiers(projectQuery.data.config.edm?.discount_tiers));
     setDiscountTiersDirty(false);
     setOverrideText(JSON.stringify(projectQuery.data.config.crawl.overrides ?? {}, null, 2));
@@ -452,6 +462,8 @@ export function ProjectSettingsConfigPage() {
     patch("categories", { ...draft.categories, watched: (draft.categories.watched ?? []).filter((item) => !sameCategory(item, category)) });
   };
 
+  const withMarkets = (config: SiteConfig): SiteConfig =>
+    marketsDraft === (config.markets ?? []).join(", ") ? config : { ...config, markets: parseMarkets(marketsDraft) };
   const save = async (next: SiteConfig = draft!) => {
     if (!next || saving) return false;
     if (skuRuleError) { toast.error(skuRuleError); return false; }
@@ -460,7 +472,7 @@ export function ProjectSettingsConfigPage() {
     try {
       const overrides: unknown = JSON.parse(overrideText);
       if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) throw new Error("数据修正必须是 JSON 对象");
-      const withLines = withParsedLineDrafts(next, lineDrafts, dirtyLineFields);
+      const withLines = withParsedLineDrafts(withMarkets(next), lineDrafts, dirtyLineFields);
       const prepared = withParsedDiscountTiers(withLines, discountTiersDraft, discountTiersDirty);
       config = { ...prepared, crawl: { ...prepared.crawl, overrides: overrides as SiteConfig["crawl"]["overrides"] } };
     } catch (error) {
@@ -484,6 +496,10 @@ export function ProjectSettingsConfigPage() {
         ...changes.options, ...(loadedRevision.current ? { revision: loadedRevision.current } : {}),
       });
       const refreshed = await api.projects.get(id);
+      if (changes.options.dirty_paths?.includes("markets") && JSON.stringify(refreshed.config.markets ?? []) !== JSON.stringify(config.markets ?? []))
+        throw new Error("目标市场回读不一致，请重新载入确认。");
+      if (changes.options.dirty_paths?.some(path => path.startsWith("edm.image_host")) && refreshed.config.edm?.image_host?.type !== config.edm?.image_host?.type)
+        throw new Error("图片托管方式回读不一致，请重新载入确认。");
       if (changes.patch.sku_grouping && config.sku_grouping) {
         const actual = refreshed.config.sku_grouping;
         const expected = config.sku_grouping;
@@ -503,6 +519,7 @@ export function ProjectSettingsConfigPage() {
       setDraft(refreshed.config);
       setLineDrafts(lineDraftsFromConfig(refreshed.config));
       setDirtyLineFields(new Set());
+      setMarketsDraft((refreshed.config.markets ?? []).join(", "));
       setDiscountTiersDraft(formatDiscountTiers(refreshed.config.edm?.discount_tiers));
       setDiscountTiersDirty(false);
       setOverrideText(JSON.stringify(refreshed.config.crawl.overrides ?? {}, null, 2));
@@ -530,6 +547,7 @@ export function ProjectSettingsConfigPage() {
     setDraft(config);
     setLineDrafts(lineDraftsFromConfig(config));
     setDirtyLineFields(new Set());
+    setMarketsDraft((config.markets ?? []).join(", "));
     setDiscountTiersDraft(formatDiscountTiers(config.edm?.discount_tiers));
     setDiscountTiersDirty(false);
     setOverrideText(JSON.stringify(config.crawl.overrides ?? {}, null, 2));
@@ -555,18 +573,23 @@ export function ProjectSettingsConfigPage() {
   const configDirty = Boolean(draft && loadedConfig.current && (
     JSON.stringify(draft) !== JSON.stringify(loadedConfig.current)
     || JSON.stringify(lineDrafts) !== JSON.stringify(lineDraftsFromConfig(loadedConfig.current))
+    || marketsDraft !== (loadedConfig.current.markets ?? []).join(", ")
     || discountTiersDraft !== formatDiscountTiers(loadedConfig.current.edm?.discount_tiers)
     || overrideText !== JSON.stringify(loadedConfig.current.crawl.overrides ?? {}, null, 2)
     || skuRuleError
     || discountTiersError
   ));
 
-  const navigation = useSettingsNavigation(configDirty || categoryDirty, {
-    save: async () => {
-      if (categoryDirty && !await categoryEditor.current?.save()) return false;
-      return await save(draft && loadedConfig.current ? { ...draft, categories: { ...loadedConfig.current.categories, watched: draft.categories.watched } } : undefined);
-    },
-    discard: discardConfig,
+  const saveAll = async () => {
+    if (readmeDirty && !await readmeEditor.current?.save()) return false;
+    if (categoryDirty && !await categoryEditor.current?.save()) return false;
+    if (!configDirty && (readmeDirty || categoryDirty)) return true;
+    return await save(categoryDirty && draft && loadedConfig.current
+      ? { ...draft, categories: { ...loadedConfig.current.categories, watched: draft.categories.watched } } : draft!);
+  };
+  const navigation = useSettingsNavigation(configDirty || categoryDirty || readmeDirty, {
+    save: saveAll,
+    discard: () => { readmeEditor.current?.discard(); discardConfig(); },
   });
 
   const inspectFeed = async () => {
@@ -589,7 +612,7 @@ export function ProjectSettingsConfigPage() {
   };
 
   const openJson = () => {
-    const withLines = draft ? withParsedLineDrafts(draft, lineDrafts, dirtyLineFields) : null;
+    const withLines = draft ? withParsedLineDrafts(withMarkets(draft), lineDrafts, dirtyLineFields) : null;
     const prepared = withLines ? withParsedDiscountTiers(withLines, discountTiersDraft, discountTiersDirty) : null;
     setJsonText(JSON.stringify(prepared, null, 2));
     setJsonError("");
@@ -605,6 +628,7 @@ export function ProjectSettingsConfigPage() {
       setDraft(config);
       setLineDrafts(lineDraftsFromConfig(config));
       setDirtyLineFields(new Set());
+      setMarketsDraft((config.markets ?? []).join(", "));
       setDiscountTiersDraft(formatDiscountTiers(config.edm?.discount_tiers));
       setDiscountTiersDirty(false);
       setOverrideText(JSON.stringify(config.crawl.overrides ?? {}, null, 2));
@@ -633,7 +657,11 @@ export function ProjectSettingsConfigPage() {
             project={project}
             activeTab="settings"
             hasTabPanel
-            actions={
+            actions={activeGroup === "files" ? (
+              <Button variant="primary" disabled={validatingFiles} onClick={() => void fileValidation.current?.()}>
+                {validatingFiles ? "校验中…" : "校验全部并保存报告"}
+              </Button>
+            ) : (
               <>
                 <DialogPrimitive.Trigger asChild>
                   <Button type="button">以 JSON 编辑</Button>
@@ -641,12 +669,12 @@ export function ProjectSettingsConfigPage() {
                 <Button
                   variant="primary"
                   disabled={saving || Boolean(skuRuleError) || Boolean(discountTiersError)}
-                  onClick={() => void save()}
+                  onClick={() => void saveAll()}
                 >
                   {saving ? "保存中…" : "保存配置"}
                 </Button>
               </>
-            }
+            )}
             overflow={[{ label: "检查并更新项目目录", onSelect: () => setWorkspaceUpdateOpen(true) }]}
           />
         }
@@ -662,7 +690,7 @@ export function ProjectSettingsConfigPage() {
                 action={
                   <>
                     <Button onClick={() => void reloadConfig()}>载入最新配置</Button>
-                    <Button onClick={() => void save()}>重试</Button>
+                    <Button onClick={() => void saveAll()}>重试</Button>
                   </>
                 }
               >
@@ -718,8 +746,9 @@ export function ProjectSettingsConfigPage() {
                         placeholder="US, CA, UK"
                         tooltip={<InfoTooltip label="目标市场说明" content="写入 AI 全局认知简报与外链/内容 Skill，指导目标国家或区域的选词与表达。" />}
                         span2
-                        value={(draft.markets ?? []).join(", ")}
-                        onChange={(value) => patch("markets", value.split(",").map((item) => item.trim()).filter(Boolean))}
+                        value={marketsDraft}
+                        onChange={setMarketsDraft}
+                        onBlur={() => { if (marketsDraft !== (draft.markets ?? []).join(", ")) patch("markets", parseMarkets(marketsDraft)); }}
                       />
                     </div>
                   </ConfigCard>
@@ -747,7 +776,7 @@ export function ProjectSettingsConfigPage() {
                   </ConfigCard>
 
                   <section className="si-config-card is-span-2" id="readme-card" aria-labelledby="readme-heading">
-                    <ReadmeEditorPanel projectId={project.id} projectPath={project.path} embedded />
+                    <SettingsReadmeEditor key={project.id} projectId={project.id} projectPath={project.path} editorRef={readmeEditor} onDirtyChange={setReadmeDirty} />
                   </section>
                 </div>
               </div>
@@ -1131,7 +1160,7 @@ export function ProjectSettingsConfigPage() {
                         onChange={(value) => patchSeo("max_url_length", value === "" ? undefined : Number(value))}
                       />
                     </div>
-                    <GscSettingsCard />
+                    <GscSettingsCard project={project} />
                   </ConfigCard>
 
                   <SeoRulesConfigCard
@@ -1168,6 +1197,14 @@ export function ProjectSettingsConfigPage() {
                         ]}
                         onChange={(value) => patchEdm("platform", value as NonNullable<SiteConfig["edm"]>["platform"])}
                       />
+                      <div className="si-config-grid">
+                        <SelectField label="图片托管方式"
+                          tooltip={<InfoTooltip label="图片托管方式说明" content="启用后可在 EDM 页将 WebP 等商品图自动转换并上传至 WordPress 媒体库。" />}
+                          value={draft.edm?.image_host?.type ?? "none"}
+                          options={[{ value: "none", label: "不启用" }, { value: "wordpress", label: "WordPress 站点媒体库" }]}
+                          onChange={value => patchEdm("image_host", value === "wordpress" ? { type: "wordpress" } : undefined)} />
+                        <Link to="/settings">配置本机 WordPress 凭据</Link>
+                      </div>
                       <TextField
                         label="每封推荐产品数"
                         required min={1} max={24} step={1}
@@ -1317,7 +1354,7 @@ export function ProjectSettingsConfigPage() {
                 className="si-config-group-panel"
               >
                 <div className="si-config-cards-grid">
-                  <ProjectSettingsFilesPage embedded />
+                  <ProjectSettingsFilesPage embedded validationRef={fileValidation} onValidatingChange={setValidatingFiles} />
                 </div>
               </div>
             )}

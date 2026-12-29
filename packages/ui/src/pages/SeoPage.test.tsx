@@ -364,6 +364,38 @@ describe("SeoPage 问题处理", () => {
     expect(await screen.findByRole("button", { name: "状态：已忽略" })).toBeTruthy();
   });
 
+  it("新版列表不查询旧表，孤立页面按入链数筛选且可取消选择", async () => {
+    const api = createMockApi({ seoIssueStatus: true });
+    const source = await api.seo.listPageRows!("demo", { page: 1, pageSize: 50 });
+    const row = source.rows[0]!;
+    api.seo.listPageRows = vi.fn(async () => ({ ...source, rows: [
+      { ...row, title: "有入链的合成页面", links_internal_in: 1 },
+      { ...row, url: "https://demo.example.test/alone", title: "零入链合成页面", indexable: true, links_internal_in: 0 },
+    ] }));
+    const oldQueries = [vi.spyOn(api.seo, "listPages"), vi.spyOn(api.seo, "listIssues"), vi.spyOn(api.seo, "listLinks"), vi.spyOn(api.seo, "orphanPages")];
+    await renderSeoPage(api, "/p/demo/seo", true);
+    await screen.findByText("有入链的合成页面");
+    fireEvent.click(screen.getByRole("button", { name: "孤立页面（入链 0）" }));
+    await screen.findByText("零入链合成页面");
+    oldQueries.forEach(query => expect(query).not.toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择第 1 行" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消选择" }));
+    expect(screen.queryByRole("button", { name: "取消选择" })).toBeNull();
+  });
+
+  it("规则设置只恢复指定 URL 的单条忽略", async () => {
+    const api = createMockApi({ seoIssueStatus: true });
+    const target = { url: "https://demo.example.test/ignored", rule: "title_missing" as const };
+    api.seo.getRuleSettings = vi.fn(async () => [{ rule: target.rule, name: "缺少标题", description: "标题为空",
+      severity: "high" as const, ignored: false, ignored_urls: [target.url], pending_count: 0 }]);
+    api.seo.setIssueStatus = vi.fn(async () => ({ updated: 1 }));
+    await renderSeoPage(api, "/p/demo/seo", true);
+    fireEvent.click(await screen.findByRole("button", { name: "规则设置" }));
+    await screen.findByText(target.url);
+    fireEvent.click(screen.getByRole("button", { name: "恢复检查（取消单页忽略）" }));
+    expect(api.seo.setIssueStatus).toHaveBeenCalledWith("demo", { targets: [target], status: "open" });
+  });
+
   it("规则设置 Drawer 使用规则查询，方法缺失时明确提示", async () => {
     const mockApi = createMockApi();
     await renderSeoPage(mockApi);
@@ -454,6 +486,8 @@ describe("SeoPage 单页面表", () => {
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining("2 条"));
     fireEvent.click(screen.getByRole("button", { name: "导出" }));
     await waitFor(() => expect(csv).toContain(extra.url));
+    expect(csv).toContain("已抓取");
+    expect(csv).not.toContain("抓取状态未确认");
     expect(api.seo.listPageRows).toHaveBeenLastCalledWith("demo", expect.objectContaining({ page: 1, pageSize: 0, scope: "filtered", search: "match", filters: expect.objectContaining({ page_type: "product", severity: "high", summary: "new" }) }));
   });
 

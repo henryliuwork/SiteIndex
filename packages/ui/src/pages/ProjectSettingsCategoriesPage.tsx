@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import type { CategoryMatchType, CategoriesConfig, CategoryPreview, ListQuery, ManualCategory, SiteConfig } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, DataTable, DetailPanel, InfoTooltip, InputWithAction, Notice, ProjectHeader, ProjectTabPanel, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerFooter, DrawerSection, SearchInput, InfoTooltip, InputWithAction, Notice, ProjectHeader, ProjectTabPanel, useToast } from "../components";
 import { sortRows } from "../components/utils";
 import type { ColumnDef } from "@tanstack/react-table";
 import { categoryUrlPatternError, joinCategoryUrlPatterns, splitCategoryUrlPatterns } from "./project-settings-categories/url-patterns";
@@ -60,7 +60,10 @@ export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved,
   const [showRuleError, setShowRuleError] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [candidateSearch, setCandidateSearch] = useState("");
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const beforeEdit = useRef<CategoriesConfig | null>(null);
+  const editCategory = (index: number) => { beforeEdit.current = draft; setSelectedIndex(index); };
   const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -122,13 +125,14 @@ export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved,
   const urlPatterns = splitCategoryUrlPatterns(draft?.url_pattern);
   const urlRuleError = draft?.mode === "url_rule" ? categoryUrlPatternError(urlPatterns) : null;
   const updateUrlPatterns = (patterns: string[]) => setDraft((current) => current ? { ...current, url_pattern: joinCategoryUrlPatterns(patterns) } : current);
+  const candidates = (preview?.candidates ?? []).filter(candidate => candidate.url.toLowerCase().includes(candidateSearch.toLowerCase()));
   const selected = selectedIndex === null ? null : rows[selectedIndex] ?? null;
   const columns = useMemo<ColumnDef<CategoryRow, unknown>[]>(() => [
     { id: "category", header: "分类", meta: { width: 280, grow: 2, minWidth: 200, text: "single" }, cell: ({ row }) => <div className="si-category-name-cell"><strong>{row.original.name || "未命名分类"}</strong><code>{row.original.slug}</code></div> },
     { id: "url", accessorKey: "url", header: "分类页 URL", meta: { width: 320, grow: 2, minWidth: 220, text: "single" }, cell: ({ row }) => <code className="si-category-url-cell">{row.original.url || "—"}</code> },
     { id: "match", header: "匹配规则（满足任一条）", meta: { width: 220, grow: 1, minWidth: 160, text: "single" }, cell: ({ row }) => <div className="si-category-rule-list">{row.original.match.length ? row.original.match.map((rule, index) => <span className="si-category-rule-chip" key={`${row.original.rowId}-${index}`}>{matchTypeOptions.find((option) => option.value === rule.type)?.label} “{rule.value}”</span>) : <span className="si-muted">未设置</span>}</div> },
     { id: "skuCount", accessorKey: "skuCount", header: "SKU", meta: { width: 88, grow: 0, minWidth: 80, align: "end", text: "single" }, cell: ({ getValue }) => <Chip tone={Number(getValue()) > 0 ? "ok" : "warn"}>{Number(getValue()).toLocaleString("zh-CN")}</Chip> },
-    { id: "actions", header: "操作", meta: { width: 88, grow: 0, minWidth: 80, text: "single" }, cell: ({ row }) => <Button size="small" variant="quiet" onClick={() => setSelectedIndex(Number(row.original.rowId.slice(9)))}>编辑</Button> },
+    { id: "actions", header: "操作", meta: { width: 88, grow: 0, minWidth: 80, text: "single" }, cell: ({ row }) => <Button size="small" variant="quiet" onClick={() => editCategory(Number(row.original.rowId.slice(9)))}>编辑</Button> },
   ], []);
 
   const previewConfig = async () => {
@@ -211,7 +215,7 @@ export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved,
     const slug = categorySlug(url || "new-category");
     const index = draft?.manual?.length ?? 0;
     setDraft((current) => current ? { ...current, mode: "manual", manual: [...(current.manual ?? []), { slug, name: "", url, match: [{ type: "url_contains", value: slug }] }] } : current);
-    setSelectedIndex(index);
+    editCategory(index);
   };
 
   const addCandidate = (url: string) => {
@@ -220,7 +224,7 @@ export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved,
     const name = slug.split("-").filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
     const index = draft?.manual?.length ?? 0;
     setDraft((current) => current ? { ...current, mode: "manual", manual: [...(current.manual ?? []), { slug, name, url, match: [{ type: "url_contains", value: slug }] }] } : current);
-    setSelectedIndex(index);
+    editCategory(index);
   };
 
   const importFeedCategories = () => {
@@ -261,24 +265,33 @@ export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved,
     {draft.mode === "url_rule" && <section className="si-category-url-rule">
       <div className="si-category-url-rule-heading"><strong>分类 URL 前缀</strong><InfoTooltip label="分类 URL 前缀说明" content="每条规则用 {slug} 表示分类名；按列表顺序匹配，可填写 /shop/{slug} 等路径。" /></div>
       <div className="si-category-url-rule-list">{urlPatterns.map((pattern, index) => <InputWithAction key={index} action={<Button size="small" variant="quiet" aria-label={`删除分类 URL 规则 ${index + 1}`} disabled={urlPatterns.length === 1} onClick={() => updateUrlPatterns(urlPatterns.filter((_, itemIndex) => itemIndex !== index))}>删除</Button>}>
-        <input className="si-text-field si-category-mono" aria-label={`分类 URL 规则 ${index + 1}`} value={pattern} placeholder={index === 0 ? "/shop/{slug}" : "/product-category/{slug}"} onChange={(event) => updateUrlPatterns(urlPatterns.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} />
+        <input className="si-text-field" aria-label={`分类 URL 规则 ${index + 1}`} value={pattern} placeholder={index === 0 ? "/shop/{slug}" : "/product-category/{slug}"} onChange={(event) => updateUrlPatterns(urlPatterns.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} />
       </InputWithAction>)}</div>
       <Button size="small" onClick={() => updateUrlPatterns([...urlPatterns, ""])} disabled={urlPatterns.some((pattern) => !pattern.trim())}>+ 添加前缀</Button>
       {showRuleError && urlRuleError && <span className="si-category-url-rule-error" role="alert">{urlRuleError}</span>}
       <div className="si-category-url-rule-preview" aria-live="polite">{previewing ? "正在预览分类匹配…" : previewedRuleKey !== (draft.url_pattern ?? "") ? "规则已修改，预览后可查看匹配的分类。" : preview ? <><strong>预览匹配 {preview.categories.length} 个分类</strong>{preview.categories.length ? <ul>{preview.categories.slice(0, 6).map((category) => <li key={category.slug}><code>{category.url || category.slug}</code><span>{category.sku_count} 个 SKU</span></li>)}</ul> : <span>当前数据未匹配到分类。</span>}</> : "暂无预览结果。"}</div>
     </section>}
-    {draft.mode === "feed" && <section className="si-category-feed-note"><strong>使用 Feed 分类字段</strong><span>分类层级读取当前项目配置中的主分类层级；可在「配置 → 数据源」中调整。</span></section>}
+    {draft.mode === "feed" && <section className="si-category-feed-note"><strong>使用 Feed 分类字段</strong><span>分类层级取自「数据抓取」中的商品数据源。</span><Link to={"/p/" + id + "/settings/config?section=source"}>前往数据抓取</Link></section>}
     {draft.mode === "manual" && <div className="si-category-layout">
       <section className="si-category-table-card"><div className="si-category-card-heading"><div><h2>手动分类 · {rows.length}</h2><p>规则按顺序匹配，第一个命中的作为主分类。</p></div><Button size="small" onClick={() => addCategory()}>+ 新增分类</Button></div>
-        <DataTable<CategoryRow> tableId="categories.manual" scopeId={id} rows={sortedRows} total={rows.length} columns={columns} query={query} onQueryChange={setQuery} onRowClick={(row) => setSelectedIndex(Number(row.rowId.slice(9)))} getRowId={(row) => row.rowId} height="fill" rowHeight={50} showPagination={false} emptyTitle="还没有手动分类" emptyDescription="新增分类并添加匹配规则，预览后保存。" />
+        <DataTable<CategoryRow> tableId="categories.manual" scopeId={id} rows={sortedRows} total={rows.length} columns={columns} query={query} onQueryChange={setQuery} onRowClick={(row) => editCategory(Number(row.rowId.slice(9)))} getRowId={(row) => row.rowId} height="fill" rowHeight={50} showPagination={false} emptyTitle="还没有手动分类" emptyDescription="新增分类并添加匹配规则，预览后保存。" />
         <div className="si-category-table-summary">未归类 SKU <strong>{preview?.uncategorized ?? "—"}</strong><span>属于多个分类 <strong>{preview?.multi_matched ?? "—"}</strong></span><span>规则按顺序匹配</span></div>
       </section>
-      <aside className="si-category-candidates"><div className="si-category-card-heading"><div><h2>从 sitemap 发现的候选分类页</h2><p>非产品、非博客页面上列出多个产品的 URL</p></div></div>{(preview?.candidates ?? []).map((candidate) => <div className="si-category-candidate" key={candidate.url}><div><code>{candidate.url}</code><span>{candidate.configured ? "已配置" : `页面列出 ${candidate.product_links} 个产品`}</span></div>{candidate.configured || (draft.manual ?? []).some((category) => category.url === candidate.url) ? <Chip tone="ok">已加入</Chip> : <Button size="small" onClick={() => addCandidate(candidate.url)}>加入</Button>}</div>)}{!preview?.candidates.length && <p className="si-category-empty">暂无候选分类页。预览匹配结果以刷新列表。</p>}<Button size="small" onClick={importFeedCategories}>从 feed 导入分类</Button></aside>
+      <aside className="si-category-candidates"><div className="si-category-card-heading"><div><h2>从 sitemap 发现的候选分类页</h2><p>非产品、非博客页面上列出多个产品的 URL</p></div></div>
+        <SearchInput value={candidateSearch} onSearch={setCandidateSearch} label="搜索候选分类" placeholder="搜索分类网址" />
+        <div className="si-category-candidate-list">{candidates.map((candidate) => <div className="si-category-candidate" key={candidate.url}><div><code>{candidate.url}</code><span>{candidate.configured ? "已配置" : `页面列出 ${candidate.product_links} 个产品`}</span></div>{candidate.configured || (draft.manual ?? []).some((category) => category.url === candidate.url) ? <Chip tone="ok">已加入</Chip> : <Button size="small" onClick={() => addCandidate(candidate.url)}>加入</Button>}</div>)} {!candidates.length && Boolean(preview?.candidates.length) && <p>未找到匹配的候选分类。</p>}</div>{!preview?.candidates.length && <p className="si-category-empty">暂无候选分类页。预览匹配结果以刷新列表。</p>}<Button size="small" onClick={importFeedCategories}>从 feed 导入分类</Button></aside>
     </div>}
-    <DetailPanel open={Boolean(selected)} onClose={() => setSelectedIndex(null)} title={selected?.name || "编辑分类"}>{selected && selectedIndex !== null && <div className="si-category-editor">
+    <Drawer open={Boolean(selected)} width="standard" onOpenChange={open => { if (!open) { setDraft(beforeEdit.current); setSelectedIndex(null); } }}
+      title={selected?.name || "编辑分类"} description={selected ? "分类 · " + (selected.slug.replace(/[。！？]/g, "").trim().slice(0, 38) || "未命名") : undefined}
+      hasUnsavedChanges={JSON.stringify(beforeEdit.current) !== JSON.stringify(draft)}
+      footer={<DrawerFooter>
+        {selectedIndex !== null && <Button variant="danger" onClick={() => removeCategory(selectedIndex)}>删除分类</Button>}
+        <Button variant="primary" onClick={() => setSelectedIndex(null)}>完成编辑</Button>
+      </DrawerFooter>}>
+      {selected && selectedIndex !== null && <DrawerSection title="分类与匹配规则"><div className="si-category-editor">
       <label>分类名称<input className="si-text-field" value={selected.name} onChange={(event) => updateCategory(selectedIndex, { name: event.target.value })} placeholder="例如 示例分类" /></label>
-      <label>Slug<input className="si-text-field si-category-mono" value={selected.slug} onChange={(event) => updateCategory(selectedIndex, { slug: event.target.value })} placeholder="demo-category-1" /></label>
-      <label>分类页 URL<input className="si-text-field si-category-mono" value={selected.url} onChange={(event) => updateCategory(selectedIndex, { url: event.target.value })} placeholder="/collections/demo-category-1" /></label>
+      <label>Slug<input className="si-text-field" value={selected.slug} onChange={(event) => updateCategory(selectedIndex, { slug: event.target.value })} placeholder="demo-category-1" /></label>
+      <label>分类页 URL<input className="si-text-field" value={selected.url} onChange={(event) => updateCategory(selectedIndex, { url: event.target.value })} placeholder="/collections/demo-category-1" /></label>
       <fieldset><legend>匹配规则（按顺序）</legend>{selected.match.map((rule, ruleIndex) => <div className="si-category-editor-rule" key={`${selected.rowId}-${ruleIndex}`}>
         <select className="si-text-field" aria-label={`匹配规则类型 ${ruleIndex + 1}`} value={rule.type} onChange={(event) => updateMatch(selectedIndex, ruleIndex, { type: event.target.value as CategoryMatchType })}>{matchTypeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
         <InputWithAction action={<Button aria-label={`删除匹配规则 ${ruleIndex + 1}`} onClick={() => setDraft((current) => current ? { ...current, manual: (current.manual ?? []).map((category, index) => index === selectedIndex ? { ...category, match: category.match.filter((_, itemIndex) => itemIndex !== ruleIndex) } : category) } : current)} disabled={selected.match.length <= 1}>删除</Button>}>
@@ -286,8 +299,8 @@ export function ProjectSettingsCategoriesPage({ embedded = false, onConfigSaved,
         </InputWithAction>
       </div>)}<Button size="small" onClick={() => setDraft((current) => current ? { ...current, manual: (current.manual ?? []).map((category, index) => index === selectedIndex ? { ...category, match: [...category.match, { type: "product_type_contains", value: "" }] } : category) } : current)}>+ 添加匹配规则</Button></fieldset>
       <p className="si-category-editor-count">当前预览命中 {selected.skuCount.toLocaleString("zh-CN")} 个 SKU。编辑后请重新预览匹配结果。</p>
-      <div className="si-category-editor-actions"><Button variant="danger" onClick={() => removeCategory(selectedIndex)}>删除分类</Button><Button variant="primary" onClick={() => setSelectedIndex(null)}>完成编辑</Button></div>
-    </div>}</DetailPanel>
+      </div></DrawerSection>}
+    </Drawer>
   </>;
 
   if (embedded) return <section id="categories" className="si-category-embedded" aria-labelledby="categories-heading">

@@ -88,6 +88,40 @@ async function renderSettings(initialEntry: string, omitGsc = false, initialGscP
 }
 
 describe("项目设置横向分组与双列配置", () => {
+  it("目标市场保留原始中英文分隔符，页头保存同时写入 README 并回读", async () => {
+    const { mockApi, updateConfig } = await renderSettings("/p/demo/settings/config");
+    const saveBlocks = vi.spyOn(mockApi.readme, "saveUserBlocks");
+    const markets = await screen.findByLabelText("目标市场（逗号分隔）") as HTMLInputElement;
+    fireEvent.change(markets, { target: { value: "US, CA， NZ, " } });
+    expect(markets.value).toBe("US, CA， NZ, ");
+    fireEvent.change(await screen.findByLabelText("本月重点与注意事项"), { target: { value: "演示草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() => expect(saveBlocks).toHaveBeenCalledWith("demo", expect.objectContaining({ focus: "演示草稿" }), expect.objectContaining({ dirty_paths: ["focus"] })));
+    await waitFor(() => expect(updateConfig).toHaveBeenCalledWith("demo", { markets: ["US", "CA", "NZ"] }, expect.objectContaining({ dirty_paths: ["markets"] })));
+    await screen.findByText("配置已保存。");
+    fireEvent.change(screen.getByLabelText("本月重点与注意事项"), { target: { value: "另一份草稿" } });
+    fireEvent.click(screen.getByRole("tab", { name: "本地文件" }));
+    expect(await screen.findByText("有未保存的修改")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    await screen.findByText("本地文件校验");
+    expect(screen.queryByRole("button", { name: "保存配置" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "以 JSON 编辑" })).toBeNull();
+  });
+
+  it("图片托管启用后可以显式清除，不覆盖其他设置", async () => {
+    const { updateConfig } = await renderSettings("/p/demo/settings/config?section=edm");
+    const host = await screen.findByLabelText("图片托管方式") as HTMLSelectElement;
+    fireEvent.change(host, { target: { value: "wordpress" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await screen.findByText("配置已保存。");
+    expect(updateConfig).toHaveBeenCalledWith("demo", { edm: { image_host: { type: "wordpress" } } }, expect.objectContaining({ clear: [] }));
+    fireEvent.change(host, { target: { value: "none" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+    await waitFor(() => expect(updateConfig).toHaveBeenLastCalledWith("demo", { edm: { image_host: null } }, expect.objectContaining({ clear: ["edm.image_host"] })));
+    await waitFor(() => expect((screen.getByRole("button", { name: "保存配置" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(host.value).toBe("none");
+  });
+
   it("MCP配置分组挂载 ERP 设置表单且没有嵌套表单", async () => {
     await renderSettings("/p/demo/settings/config?section=integrations");
     const endpoint = await screen.findByLabelText("ERP 接口地址");
@@ -777,7 +811,7 @@ describe("项目设置横向分组与双列配置", () => {
     expect((await screen.findByLabelText("域名") as HTMLInputElement).value).toBe("saved.example.test");
 
     fireEvent.click(screen.getByRole("tab", { name: "本地文件" }));
-    fireEvent.click(await screen.findByRole("button", { name: "一键校验全部" }));
+    fireEvent.click(await screen.findByRole("button", { name: "校验全部并保存报告" }));
     await waitFor(() => expect(validateFiles).toHaveBeenCalledWith("demo"));
   }, 20_000);
 

@@ -308,7 +308,7 @@ describe("EdmPage SKU 图集", () => {
 
     await waitFor(() => expect(setManualImage).toHaveBeenCalledWith("demo", sku, urls[1]));
     await waitFor(() => expect(within(gallery).getByText("当前手动首图")).toBeTruthy());
-    expect(within(dialog).getByText(urls[1]!)).toBeTruthy();
+    expect(within(dialog).getByDisplayValue(urls[1]!)).toBeTruthy();
     expect(invalidateQueries).toHaveBeenCalledWith({ predicate: expect.any(Function) }, { throwOnError: true });
   }, 30_000);
 
@@ -741,6 +741,7 @@ describe("EdmPage media preparation prototype", () => {
     fireEvent.click(button);
 
     expect(await screen.findByText("上传 1，记录 2，已有 URL 跳过 1")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "查看逐 SKU 明细" }));
     const results = screen.getByRole("list", { name: "模拟逐 SKU 结果" });
     expect(within(results).getByText("已上传（模拟）")).toBeTruthy();
     expect(within(results).getAllByText("原图 URL 已记录（模拟）")).toHaveLength(2);
@@ -766,6 +767,7 @@ describe("EdmPage media preparation prototype", () => {
     fireEvent.click((await screen.findAllByRole("button", { name: /模拟获取图片 URL/ }))[0]!);
 
     expect(await screen.findByText(new RegExp(errorCode + ".*模拟批次提前停止.*尚未开始"))).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "查看逐 SKU 明细" }));
     const results = screen.getByRole("list", { name: "模拟逐 SKU 结果" });
     expect(within(results).getAllByText("尚未开始（模拟）")).toHaveLength(3);
     expect(within(results).queryByText("已有 URL，已跳过（模拟）")).toBeNull();
@@ -790,6 +792,7 @@ describe("EdmPage media preparation prototype", () => {
 
     expect(await screen.findByText(/本批次没有触发权限失败/)).toBeTruthy();
     expect(screen.queryByText(/模拟批次提前停止/)).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "查看逐 SKU 明细" }));
     const results = screen.getByRole("list", { name: "模拟逐 SKU 结果" });
     expect(within(results).getByText("已有 URL，已跳过（模拟）")).toBeTruthy();
     expect(within(results).getAllByText("原图 URL 已记录（模拟）")).toHaveLength(2);
@@ -1166,6 +1169,12 @@ describe("EdmPage media preparation prototype", () => {
     expect(await screen.findByText(/本机仍保留未清除的另存状态/)).toBeTruthy();
     fireEvent.click(button);
     expect(exportIndex).not.toHaveBeenCalled();
+    window.localStorage.setItem("siteindex:edm-export-attempt:other", "unknown");
+    fireEvent.click(screen.getByRole("button", { name: "已核对位置，恢复导出" }));
+    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+    expect(window.localStorage.getItem("siteindex:edm-export-attempt:demo")).toBeNull();
+    expect(window.localStorage.getItem("siteindex:edm-export-attempt:other")).toBe("unknown");
+    expect(exportIndex).not.toHaveBeenCalled();
   });
 
   it("无法持久化另存门闩时不调用 IPC，并提供本机恢复路径", async () => {
@@ -1306,6 +1315,7 @@ describe("EdmPage media preparation prototype", () => {
       media_not_started_skus: ["DEMO-REAL-WEBP-002"],
     });
 
+    fireEvent.click(await screen.findByRole("button", { name: "查看逐 SKU 明细" }));
     const results = await screen.findByRole("list", { name: "图片准备逐 SKU 结果" });
     expect(within(results).getByText("原图 URL 已记录")).toBeTruthy();
     expect(within(results).getByText("失败")).toBeTruthy();
@@ -1334,8 +1344,10 @@ describe("EdmPage media preparation prototype", () => {
     });
     resolveMediaPrepare();
 
+    fireEvent.click(await screen.findByRole("button", { name: "查看逐 SKU 明细" }));
     const results = await screen.findByRole("list", { name: "图片准备逐 SKU 结果" });
     expect(within(results).getByText("已上传")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "关闭抽屉" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "上传图片到 WordPress（1）" }).hasAttribute("disabled")).toBe(false));
   }, 15_000);
 
@@ -1399,6 +1411,7 @@ describe("EdmPage media preparation prototype", () => {
     expect(activeSubscriptions()).toEqual({ progress: 0, finished: 0 });
 
     fireEvent.click(screen.getByRole("button", { name: "返回 EDM" }));
+    fireEvent.click(await screen.findByRole("button", { name: "查看逐 SKU 明细" }));
     const results = await screen.findByRole("list", { name: "图片准备逐 SKU 结果" });
     expect(within(results).getByText("DEMO-BACKGROUND-001")).toBeTruthy();
     expect(within(results).getByText("已上传")).toBeTruthy();
@@ -1754,11 +1767,11 @@ describe("EdmPage DataTable 列契约", () => {
     const image = within(dialog).getByRole("img", { name: row.sku + " 当前使用图片" });
     if (used === "none") {
       expect(image.getAttribute("src")).toBeNull();
-      expect(within(dialog).queryByRole("button", { name: "打开图片" })).toBeNull();
+      expect(within(dialog).queryByRole("button", { name: "打开原图" })).toBeNull();
     } else {
       const url = used === "manual" ? row.manual_image_url : row.feed_image_url;
       expect(image.getAttribute("src")).toBe(url);
-      fireEvent.click(within(dialog).getByRole("button", { name: "打开图片" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "打开原图" }));
       await waitFor(() => expect(mockApi.shell.openExternal).toHaveBeenCalledWith(url));
     }
   });

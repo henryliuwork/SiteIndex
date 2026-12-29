@@ -7,14 +7,14 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { EdmCommandInput, EdmSkuIndexExportResult, JobResult, ListQuery, MediaPrepareSkuResult, RunLog, SkuImageFilters, SkuImageRow, StockStatus } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, DetailPanel, Drawer, DrawerFooter, DrawerSection, DrawerState, FilterBar, FilterCheckbox, FilterPill, FilterPopover, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, DrawerKeyValueList, DrawerList, Drawer, DrawerFooter, DrawerSection, DrawerState, FilterBar, FilterCheckbox, FilterPill, FilterPopover, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
 import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
 import { isSkuGroupingActive } from "./project-settings-config/sku-grouping-preview";
 import { SkuGroupingRuleDrawer } from "./products/sku-grouping-drawer";
 import { getEdmMediaCapability } from "./edm/media-capability";
 import { edmMediaJobMonitor, type EdmMediaRunSnapshot } from "./edm/media-job-monitor";
 import { getEdmExportCapability, isEdmExportDefinitiveNoWrite, isEdmExportOutcomeUnknown } from "./edm/export-capability";
-import { beginEdmExportAttempt, getEdmExportSafetyState, keepEdmExportAttemptBlocked, resolveEdmExportAttempt, subscribeEdmExportSafety } from "./edm/export-retry-state";
+import { resumeEdmExportAfterReview, beginEdmExportAttempt, getEdmExportSafetyState, keepEdmExportAttemptBlocked, resolveEdmExportAttempt, subscribeEdmExportSafety } from "./edm/export-retry-state";
 import { getMediaRecoveryDisplay, getMediaRetryReviewSkus, mediaRecoveryErrorMessage, type MediaRecoveryDisplay, type MediaRecoveryRowStatus } from "./edm/media-recovery";
 import { EDM_MEDIA_HISTORY_LIMIT, selectEdmMediaDisplay } from "./edm/media-history";
 import { EdmWorkflowPrototype } from "./edm/workflow-prototype";
@@ -148,7 +148,7 @@ function mediaRecoverySummary(recovery: MediaRecoveryDisplay): string {
   const authMessage = recovery.errorCode ? mediaRecoveryErrorMessage(recovery.errorCode) : "";
   if (recovery.kind === "legacy") return [authMessage, "旧版任务记录没有逐 SKU 恢复字段，无法确认已处理、结果未知或尚未开始的 SKU。请先核对图片 URL 与台账，再决定是否重新处理。"].filter(Boolean).join(" ");
   if (recovery.kind === "invalid") return [authMessage, "任务恢复数据不完整或分区不一致，无法安全推断 SKU 状态。请先核对图片 URL 与台账。"].filter(Boolean).join(" ");
-  const batchMessage = recovery.batchState === "interrupted" ? "最近批次已中断；“已确认未开始”仅来自 Core 明确返回的未开始清单。"
+  const batchMessage = recovery.batchState === "interrupted" ? "最近批次已中断；“已确认未开始”仅依据任务返回的未开始清单。"
     : recovery.batchState === "outcome_unknown" ? "至少一个 SKU 的外部处理结果未知。请先核对图片 URL 与台账，再决定是否重试。"
       : "最近批次的逐 SKU 结果已确认。";
   return [authMessage, batchMessage].filter(Boolean).join(" ");
@@ -171,7 +171,7 @@ function mediaRetryConfirmationDescription(input: { reviewSkus: string[]; histor
   if (input.historyMayBeTruncated) {
     parts.push("最近任务查询已达到 " + EDM_MEDIA_HISTORY_LIMIT + " 条上限，可能有更早的记录未显示。");
   }
-  parts.push("请先核对 WordPress 媒体库和项目中的图片 URL。继续后会重新调用 Core；若之前上传成功但结果未能写回台账，可能再次上传。");
+  parts.push("请先核对 WordPress 媒体库和项目中的图片 URL。继续后会重新发起图片处理；若之前上传成功但结果未能写回台账，可能再次上传。");
   return parts.join(" ");
 }
 
@@ -181,11 +181,9 @@ function MediaHistoryRecovery({ run, stale = false }: { run: RunLog; stale?: boo
   return <section className="si-edm-history-recovery" aria-label="最近一次图片处理恢复结果">
     <Notice tone={tone} title="最近一次图片处理记录">{mediaRecoverySummary(recovery)}</Notice>
     <p className="si-edm-history-limit">{stale && "历史刷新失败，以下为缓存记录，可能不是最新。"}查询范围：最近 {EDM_MEDIA_HISTORY_LIMIT} 条任务记录（包含所有任务类型）；更早记录可能不在结果中。</p>
-    {recovery.rows.length > 0 && <ul className="si-edm-media-demo-results" aria-label="最近任务逐 SKU 恢复结果">
-      {recovery.rows.map(({ sku, status, reason }) => <li key={sku}>
-        <code>{sku}</code><Chip tone={mediaStatusTones[status]}>{mediaStatusLabels[status]}</Chip>{reason && <small>{reason}</small>}
-      </li>)}
-    </ul>}
+    {recovery.rows.length > 0 && <DrawerList ariaLabel="最近任务逐 SKU 恢复结果" items={recovery.rows.map(({ sku, status, reason }) => ({
+      key: sku, primary: sku, secondary: reason, trailing: <Chip tone={mediaStatusTones[status]}>{mediaStatusLabels[status]}</Chip>,
+    }))} />}
   </section>;
 }
 
@@ -266,7 +264,10 @@ function ImageThumbnail({ src, label }: { src: string | null; label: string }) {
 type ManualImageDraftMap = Record<string, string>;
 function manualImageDraftKey(projectId: string, sku: string): string { return `${projectId}\0${sku}`; }
 
-function ManualImageCell({ projectId, row, draftsRef }: { projectId: string; row: SkuImageRow; draftsRef: { current: ManualImageDraftMap } }) {
+function ManualImageCell({ projectId, row, draftsRef, onSaved, onDirty }: {
+  projectId: string; row: SkuImageRow; draftsRef: { current: ManualImageDraftMap };
+  onSaved?: (updated: SkuImageRow) => void; onDirty?: (value: boolean) => void;
+}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const key = manualImageDraftKey(projectId, row.sku);
@@ -275,6 +276,7 @@ function ManualImageCell({ projectId, row, draftsRef }: { projectId: string; row
   const mutation = useMutation({
     mutationFn: () => api.edm.setManualImage(projectId, row.sku, url.trim() || null),
     onSuccess: async (updated) => {
+      onSaved?.(updated);
       const refreshed = await refreshEdmImageQueries(queryClient, projectId);
       if (refreshed) {
         delete draftsRef.current[key];
@@ -285,12 +287,13 @@ function ManualImageCell({ projectId, row, draftsRef }: { projectId: string; row
     onError: (cause) => toast.error(apiErrorMessage(cause, "手动首图保存失败。")),
   });
   const dirty = url.trim() !== (row.manual_image_url ?? "").trim();
+  useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
   return <InputWithAction className="si-edm-manual-cell" action={<Button disabled={!dirty || mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? "保存中" : "保存"}</Button>}>
     <Input type="url" aria-label={row.sku + " 手动首图地址"} value={url} disabled={mutation.isPending} placeholder="粘贴 Mailchimp 等图片地址" onChange={(event) => { setUrl(event.target.value); draftsRef.current[key] = event.target.value; }} />
   </InputWithAction>;
 }
 
-function ImageSourceCell({ projectId, row }: { projectId: string; row: SkuImageRow }) {
+function ImageSourceCell({ projectId, row, onSaved }: { projectId: string; row: SkuImageRow; onSaved?: (updated: SkuImageRow) => void }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const sourceApi = api.edm;
@@ -312,7 +315,8 @@ function ImageSourceCell({ projectId, row }: { projectId: string; row: SkuImageR
       if (typeof sourceApi.setImageSource !== "function") throw new Error("当前桌面版暂不支持切换 Agent 使用的图片来源。");
       return sourceApi.setImageSource(projectId, row.sku, source);
     },
-    onSuccess: async (_result, source) => {
+    onSuccess: async (updated, source) => {
+      onSaved?.(updated);
       const refreshed = await refreshEdmImageQueries(queryClient, projectId);
       if (refreshed) toast.success(`Agent 使用来源已切换为${source === "feed" ? "抓取首图" : "手动首图"}。`);
       else toast.error("图片来源已保存，但相关数据刷新失败，请重新加载。");
@@ -364,7 +368,7 @@ function imageColumns(projectId: string, manualDraftsRef: { current: ManualImage
       const variant = visibleVariantTitle(row.original.variant_title);
       return <span className="si-edm-product-cell"><ImageThumbnail src={previewImageUrl(row.original)} label={row.original.sku + " 首图"} /><span className="si-edm-product"><span className="si-edm-product-title" title={row.original.title}>{row.original.title}</span>{variant && <small title={variant}>{variant}</small>}</span></span>;
     }, enableSorting: true },
-    { id: "stock_status", accessorKey: "stock_status", header: "库存", meta: { cellTitle: false, width: 88, grow: 0, minWidth: 84, text: "single", defaultHidden: true }, cell: ({ row }) => <Chip tone={stockTone[row.original.stock_status]}>{stockLabels[row.original.stock_status]}</Chip>, enableSorting: true },
+    { id: "stock_status", accessorKey: "stock_status", header: "库存状态", meta: { cellTitle: false, width: 104, grow: 0, minWidth: 96, text: "single" }, cell: ({ row }) => <Chip tone={stockTone[row.original.stock_status]}>{stockLabels[row.original.stock_status]}</Chip>, enableSorting: true },
     { id: "feed_image_url", accessorKey: "feed_image_url", header: "抓取到的首图 URL", meta: { width: 300, grow: 2, minWidth: 210, text: "single", defaultHidden: true }, cell: ({ row }) => <code className="si-edm-feed-url" title={row.original.feed_image_url ?? undefined}>{feedImageLabel(row.original.feed_image_url)}</code> },
     { id: "manual_image_url", accessorKey: "manual_image_url", header: "手动输入的首图 URL", meta: { cellTitle: false, width: 300, grow: 2, minWidth: 260, text: "single" }, cell: ({ row }) => <ManualImageCell key={`${projectId}:${row.original.sku}`} projectId={projectId} row={row.original} draftsRef={manualDraftsRef} /> },
     { id: "used", accessorKey: "used", header: "Agent 使用", meta: { cellTitle: false, width: 140, grow: 0, minWidth: 124, text: "single" }, cell: ({ row }) => <ImageSourceCell projectId={projectId} row={row.original} />, enableSorting: true },
@@ -441,13 +445,20 @@ function EdmPageContent({
     return { page: 1, pageSize: 50, filters: { view: view === "all" ? undefined : view, ...(parentOnly ? { parent_only: true } : {}) } };
   });
   const [selected, setSelected] = useState<SkuImageRow | null>(null);
+  const [selectionVersion, setSelectionVersion] = useState(0);
+  const [drawerDirty, setDrawerDirty] = useState(false);
+  const drawerDrafts = useRef<ManualImageDraftMap>({});
+  const closeImage = () => { drawerDrafts.current = {}; setDrawerDirty(false); setSelected(null); };
+  const updateSelectedImage = (updated: SkuImageRow) => {
+    if (currentProjectIdRef.current !== id) return;
+    setSelected(current => current?.sku === updated.sku
+      ? { ...current, ...updated, gallery_urls: updated.gallery_urls ?? current.gallery_urls } : current);
+  };
   const [dismissedMediaErrorKey, setDismissedMediaErrorKey] = useState("");
   const galleryImageMutation = useMutation({
     mutationFn: ({ projectId, sku, url }: { projectId: string; sku: string; url: string }) => api.edm.setManualImage(projectId, sku, url),
-    onSuccess: async (updated, { projectId, sku }) => {
-      if (currentProjectIdRef.current === projectId) {
-        setSelected((current) => current?.sku === sku ? { ...current, ...updated, gallery_urls: updated.gallery_urls ?? current.gallery_urls } : current);
-      }
+    onSuccess: async (updated, { projectId }) => {
+      updateSelectedImage(updated);
       const refreshed = await refreshEdmImageQueries(queryClient, projectId);
       if (currentProjectIdRef.current === projectId) {
         if (refreshed) toast.success("手动首图已保存。");
@@ -527,6 +538,14 @@ function EdmPageContent({
   const refreshedMediaCacheStateRef = useRef({ runKey: "", handledQueryKeys: new Set<string>() });
   const exportSafetyBlocked = exportSafetyState !== "ready" || exportSafetyUnavailableProjectId === id;
   const currentExportFeedback = exportFeedbackByProject[id] ?? null;
+  const restoreExport = <Button size="small" onClick={() => {
+    if (!resumeEdmExportAfterReview(id)) {
+      toast.error("仍有另存请求正在处理或无法清除本机状态，请稍后重试。");
+      return;
+    }
+    setProjectExportFeedback(id, null);
+    setExportSafetyUnavailableProjectId(null);
+  }}>已核对位置，恢复导出</Button>;
   const exportMutation = useMutation({
     mutationFn: async ({ projectId }: { projectId: string; attemptId: string }) => {
       if (!exportCapability.available || !exportIndex) throw new Error("EDM 清单导出尚未就绪。");
@@ -574,7 +593,7 @@ function EdmPageContent({
         parent_only: input.parentOnly,
         include_excluded: true,
       });
-      if (!result.data) throw new Error("Core 暂无可用的 EDM 商品数据，未复制交接文本。");
+      if (!result.data) throw new Error("暂无可用的 EDM 商品数据，未复制交接文本。");
       const text = buildEdmAgentHandoff(input.projectName, input.rows, result.data.rows);
       await api.shell.copyText(text);
       return input.rows.length;
@@ -613,6 +632,9 @@ function EdmPageContent({
   const mediaRunTone = displayedMediaSnapshot?.state === "failed" || displayedMediaSnapshot?.result?.status === "failed" || mediaRunRecovery?.errorCode ? "error"
     : displayedMediaSnapshot?.result?.status === "partial" || mediaRunRecovery?.kind === "invalid" || mediaRunRecovery?.kind === "legacy" || (mediaRunRecovery?.kind === "available" && mediaRunRecovery.batchState !== "complete") ? "warn" : "info";
   const mediaRunStatuses = displayedMediaSnapshot ? getMediaRunStatuses(displayedMediaSnapshot.skus, displayedMediaSnapshot.state, displayedMediaSnapshot.result) : {};
+  const statusEntries = Object.entries(isMockApi ? mediaDemoStatuses : mediaRunStatuses);
+  const showDetails = statusEntries.length > 0 || Boolean(recoveredMediaRun);
+  const detailsAction = showDetails ? <Button size="small" onClick={() => setMediaHistoryDrawerOpen(true)}>查看逐 SKU 明细</Button> : undefined;
   const mediaHistoryCheckPending = canUploadToWordPress && mediaCapability.available && !isMockApi
     && (mediaHistoryQuery.isLoading || mediaHistoryQuery.isFetching || mediaHistoryQuery.isError);
   const selectedMediaRetryReviewSkus = getMediaRetryReviewSkus(
@@ -669,7 +691,7 @@ function EdmPageContent({
   useEffect(() => {
     if (lastResetProjectIdRef.current === id) return;
     lastResetProjectIdRef.current = id;
-    setSelected(null);
+    closeImage();
     setSelectedRows([]);
     setMediaDemoStatuses({});
     setMediaDemoRunning(false);
@@ -921,7 +943,7 @@ function EdmPageContent({
   };
   return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="edm" hasTabPanel actions={exportCapability.available ? <Button variant="primary" disabled={exportMutation.isPending || exportSafetyBlocked} onClick={startExport}>{exportMutation.isPending ? "正在准备 SKU 清单…" : "导出 SKU 清单"}</Button> : undefined} overflow={[
       ...(isMockApi ? [{ label: "交互模拟（仅本地演示，不会上传或写入台账）", onSelect: () => setMediaDemoOpen(true) }] : []),
-      ...(!isMockApi && recoveredMediaRun ? [{ label: "最近图片任务结果", onSelect: () => setMediaHistoryDrawerOpen(true) }] : []),
+      ...(!isMockApi && showDetails ? [{ label: "最近图片任务结果", onSelect: () => setMediaHistoryDrawerOpen(true) }] : []),
     ]} instructions={[
     { label: "本期选品与出稿", description: "结合项目路径与在售商品池生成提示词，交由 Agent 完成本期邮件选品与正文出稿。", onSelect: () => void copyPageInstruction(buildEdmPlanningInstruction(taskContext), "EDM 任务指令") },
     { label: "活动结果复核", description: "生成复核提示词，交由 Agent 核对邮件草稿的价格、库存、首图与追踪链接。", onSelect: () => void copyPageInstruction(buildEdmReviewInstruction(taskContext), "EDM 结果复核指令") },
@@ -929,20 +951,20 @@ function EdmPageContent({
     <div className="si-page si-edm-page">
     <ProjectTabPanel projectId={project.id} tab="edm">
     {summaryQuery.isError && <ApiErrorNotice label="EDM 概览加载失败。" error={summaryQuery.error} onRetry={() => void summaryQuery.refetch()} />}
-    {showStatusArea && <div className="si-edm-status-area" role="region" aria-label="EDM 任务与提示" tabIndex={0}>
+    {showStatusArea && <div className="si-edm-status-area" role="region" aria-label="EDM 任务与提示">
     {!isMockApi && <div className="si-edm-live-workflows">
       {exportCapability.available && <div className="si-edm-export-control">
         {exportSafetyBlocked && !exportMutation.isPending && exportSafetyState === "blocked"
-          && !(currentExportFeedback && "localWarning" in currentExportFeedback) && <Notice tone="warn" title="另存操作已暂停">
+          && !(currentExportFeedback && "localWarning" in currentExportFeedback) && <Notice tone="warn" title="另存操作已暂停" action={restoreExport}>
           本机仍保留未清除的另存状态，可能来自上次操作中断或状态无法同步。为避免重复写入，此项目的另存已暂停；请先检查所选保存位置和本机状态。
         </Notice>}
         {(exportSafetyState === "unavailable" || exportSafetyUnavailableProjectId === id) && <Notice tone="warn" title="无法记录另存状态">
           本机存储不可用，另存请求不会发送。请恢复应用本地存储后重新进入此页，再重新尝试。
         </Notice>}
-        {currentExportFeedback && "result" in currentExportFeedback && <Notice tone={currentExportFeedback.safetyWarning ? "warn" : "info"} title="EDM SKU 清单保存结果">
+        {currentExportFeedback && "result" in currentExportFeedback && <Notice tone={currentExportFeedback.safetyWarning ? "warn" : "info"} title="EDM SKU 清单保存结果" onDismiss={() => setProjectExportFeedback(id, null)}>
           {exportResultMessage(currentExportFeedback.result)}{currentExportFeedback.safetyWarning && <> {currentExportFeedback.safetyWarning}</>}
         </Notice>}
-        {currentExportFeedback && "localWarning" in currentExportFeedback && <Notice tone="warn" title="本机另存状态未清除">
+        {currentExportFeedback && "localWarning" in currentExportFeedback && <Notice tone="warn" title="本机另存状态未清除" action={restoreExport}>
           {currentExportFeedback.localWarning}
         </Notice>}
         {currentExportFeedback && "error" in currentExportFeedback && <Notice tone={currentExportFeedback.error.tone} title={exportSafetyUnavailableProjectId === id ? "另存请求未发送" : currentExportFeedback.error.tone === "warn" ? "保存结果尚未确认" : "清单保存失败"}>
@@ -967,33 +989,25 @@ function EdmPageContent({
         <Button variant="primary" disabled={selectedRows.length === 0 || mediaDemoRunning} onClick={simulateMediaPreparation}>{mediaDemoRunning ? "模拟处理中…" : `模拟获取图片 URL（${selectedRows.length}）`}</Button>
       </div>
       {mediaDemoRunning && <p role="status">模拟批次正在排队处理选中 SKU…</p>}
-      {mediaDemoMessage && <Notice tone={mediaDemoOutcome === "complete" ? "info" : "warn"} title="模拟批次结果">{mediaDemoMessage}</Notice>}
-      {selectedRows.some((row) => mediaDemoStatuses[row.sku]) && <ul className="si-edm-media-demo-results" aria-label="模拟逐 SKU 结果">
-        {selectedRows.filter((row) => mediaDemoStatuses[row.sku]).map((row) => {
-          const state = mediaDemoStatuses[row.sku]!;
-          return <li key={row.sku}><code>{row.sku}</code><Chip tone={mediaStatusTones[state.status]}>{mediaStatusLabels[state.status]}（模拟）</Chip>{state.reason && <small>{state.reason}</small>}</li>;
-        })}
-      </ul>}
+      {mediaDemoMessage && <Notice tone={mediaDemoOutcome === "complete" ? "info" : "warn"} title="模拟批次结果" action={detailsAction}>{mediaDemoMessage}</Notice>}
       <EdmWorkflowPrototype key={id} projectName={project.name} projectSkuCount={summary?.total ?? 0} selectedSkus={selectedRows.map((row) => row.sku)} />
     </div> : !isMockApi && canUploadToWordPress && mediaCapability.available && (mediaRunBusy || Boolean(visibleMediaRunMessage)) ? <div className="si-edm-media-demo">
-      {mediaRunProgress && <p role="status">{mediaRunProgress}</p>}
-      {visibleMediaRunMessage && <Notice tone={mediaRunTone} title={displayedMediaSnapshot?.state === "failed" && !displayedMediaSnapshot.runId ? "图片准备未启动" : "图片准备任务结果"} onDismiss={failedMediaErrorKey ? () => setDismissedMediaErrorKey(failedMediaErrorKey) : undefined}>{visibleMediaRunMessage}</Notice>}
-      {Object.keys(mediaRunStatuses).length > 0 && <ul className="si-edm-media-demo-results" aria-label="图片准备逐 SKU 结果">
-        {Object.entries(mediaRunStatuses).map(([sku, state]) => {
-          return <li key={sku}><code>{sku}</code><Chip tone={mediaStatusTones[state.status]}>{mediaStatusLabels[state.status]}</Chip>{state.reason && <small>{state.reason}</small>}</li>;
-        })}
-      </ul>}
+      <Notice tone={mediaRunTone} action={detailsAction} onDismiss={failedMediaErrorKey ? () => setDismissedMediaErrorKey(failedMediaErrorKey) : undefined}
+        title={mediaRunBusy ? "正在准备图片" : failedMediaErrorKey ? "图片准备未启动" : "图片准备任务结果"}>
+        <span className="si-edm-task-summary" title={mediaRunProgress || visibleMediaRunMessage}>{mediaRunProgress || visibleMediaRunMessage || "正在启动…"}</span>
+      </Notice>
     </div> : null}
     </div>}
     {listQuery.isLoading && !listQuery.data ? <div className="si-query-loading" role="status">正在加载 SKU 图片…</div> : listQuery.isError && !listQuery.data ? <ApiErrorNotice label="SKU 图片列表加载失败。" error={listQuery.error} onRetry={() => void listQuery.refetch()} /> : <>
     {listQuery.isError && <ApiErrorNotice label="SKU 图片列表更新失败，仍显示上次结果。" error={listQuery.error} onRetry={() => void listQuery.refetch()} />}
     <DataTable
-      tableId="edm.images" rows={listQuery.data?.rows ?? []} total={listQuery.data?.total ?? 0} columns={columns}
+      key={id + ":" + selectionVersion} tableId="edm.images" rows={listQuery.data?.rows ?? []} total={listQuery.data?.total ?? 0} columns={columns}
       query={query} onQueryChange={setQuery} onRowClick={setSelected} getRowId={(row) => row.sku} height="fill" rowHeight={56}
       selectable onSelectionChange={setSelectedRows}
       emptyTitle={listQuery.isFetching && !listQuery.data?.rows.length ? "正在更新 SKU 图片…" : "没有 SKU 图片记录"} emptyDescription={listQuery.isFetching ? "" : "检查产品目录与 Feed 图片地址。"}
       toolbar={selectedRows.length > 0 ? <div className="si-edm-selection-toolbar">
         <span>已选 {selectedRows.length} 个 SKU</span>
+        <Button size="small" onClick={() => { setSelectedRows([]); setSelectionVersion(value => value + 1); }}>取消选择</Button>
         <Button size="small" onClick={() => void copySelectedSkus()}>复制 SKU</Button>
         <Button size="small" disabled={agentHandoffMutation.isPending} onClick={() => agentHandoffMutation.mutate({
           projectId: id,
@@ -1019,46 +1033,67 @@ function EdmPageContent({
       />}
     />
     </>}
-    <DetailPanel open={Boolean(selected)} onClose={() => setSelected(null)} title={selected?.title ?? "SKU 图片详情"}>
-      {selected && <div className="si-edm-detail">
-        <ImageThumbnail src={previewImageUrl(selected)} label={selected.sku + " 当前使用图片"} />
-        {selected.gallery_urls?.length ? <section className="si-edm-gallery full" aria-label="已抓取图片">
-          <h3>已抓取图片</h3>
+    <Drawer open={Boolean(selected)} onOpenChange={open => { if (!open) closeImage(); }} width="standard"
+      title={selected?.title ?? "SKU 图片详情"} description={selected ? "SKU " + selected.sku : undefined}
+      hasUnsavedChanges={drawerDirty}
+      footer={<DrawerFooter>
+        {selected && previewImageUrl(selected) && <Button onClick={() => void openSelectedImage()}><ExternalLink size={13} />打开原图</Button>}
+        <Button onClick={() => { if (!drawerDirty || window.confirm("放弃未保存的手动首图地址？")) closeImage(); }}>关闭</Button>
+      </DrawerFooter>}>
+      {selected && <>
+        <DrawerSection className="si-edm-image-preview">
+          <ImageThumbnail src={previewImageUrl(selected)} label={selected.sku + " 当前使用图片"} />
+        </DrawerSection>
+        <DrawerSection title="手动首图">
+          <ManualImageCell projectId={id} row={selected} draftsRef={drawerDrafts} onSaved={updateSelectedImage} onDirty={setDrawerDirty} />
+        </DrawerSection>
+        <DrawerSection title="图片来源偏好">
+          <ImageSourceCell projectId={id} row={selected} onSaved={updateSelectedImage} />
+        </DrawerSection>
+        {selected.gallery_urls?.length ? <DrawerSection title="已抓取图集" className="si-edm-gallery">
+          <div role="region" aria-label="已抓取图片">
           <ul>{selected.gallery_urls.map((url, index) => <li key={`${url}-${index}`}>
             <ImageThumbnail src={url} label={`${selected.sku} 图片 ${index + 1}`} />
-            <code title={url}>{feedImageLabel(url)}</code>
+            <span title={url}>{feedImageLabel(url)}</span>
             {((selected.used === "manual") || (selected.preferred_source === "manual" && rowNeedsConversion(selected))) && selected.manual_image_url === url
               ? <Chip tone="info">当前手动首图</Chip>
-              : <Button disabled={galleryImageMutation.isPending} onClick={() => galleryImageMutation.mutate({ projectId: id, sku: selected.sku, url })}>
+              : <Button disabled={drawerDirty || galleryImageMutation.isPending} onClick={() => galleryImageMutation.mutate({ projectId: id, sku: selected.sku, url })}>
                 {galleryImageMutation.isPending && galleryImageMutation.variables?.url === url ? "保存中…" : "设为手动首图"}
               </Button>}
           </li>)}</ul>
-        </section> : null}
-        <div><span>SKU</span><code>{selected.sku}</code></div><div><span>变体</span>{selected.variant_title || "默认款"}</div>
-        <div><span>库存状态</span><Chip tone={stockTone[selected.stock_status]}>{stockLabels[selected.stock_status]}</Chip></div>
-        <div><span>Agent 使用</span>{selected.used === "manual" ? "手动首图" : selected.used === "feed" ? "抓取首图" : rowNeedsConversion(selected) ? "待转换" : "缺图"}</div>
-        <div className="full"><span>抓取到的首图 URL</span><code>{selected.feed_image_url || "未抓取"}</code></div>
-        <div className="full"><span>手动输入的首图 URL</span><code>{selected.manual_image_url || "未设置"}</code></div>
-        {previewImageUrl(selected) && <Button size="small" onClick={() => void openSelectedImage()}><ExternalLink size={13} />打开图片</Button>}
-      </div>}
-    </DetailPanel>
+          </div>
+        </DrawerSection> : null}
+        <DrawerSection title="商品信息"><DrawerKeyValueList items={[
+          { label: "SKU", value: selected.sku },
+          { label: "变体", value: selected.variant_title || "默认款" },
+          { label: "库存状态", value: <span><Chip tone={stockTone[selected.stock_status]}>{stockLabels[selected.stock_status]}</Chip></span> },
+          { label: "抓取首图 URL", value: selected.feed_image_url || "未抓取" },
+        ]} /></DrawerSection>
+      </>}
+    </Drawer>
     <SkuGroupingRuleDrawer
       open={groupingDrawerOpen}
       onOpenChange={setGroupingDrawerOpen}
       projectId={id}
       grouping={skuGrouping}
       title="配置父子 SKU 规则"
-      helpText="仅当项目启用分组后，EDM 图片列表才会筛选父 SKU。预览由 Core 计算。"
+      helpText="仅当项目启用分组后，EDM 图片列表才会筛选父 SKU。"
       notice={<Notice tone="warn" title="当前未启用父子 SKU 分组">“仅展示父 SKU”暂时不会改变 EDM 图片列表。先在项目设置中启用规则，再返回这里筛选。</Notice>}
       onOpenSettings={openGroupingSettings}
     />
     <Drawer open={mediaHistoryDrawerOpen} onOpenChange={setMediaHistoryDrawerOpen} title="最近图片任务结果">
       <DrawerState
-        empty={!recoveredMediaRun}
+        empty={!showDetails}
         emptyTitle="暂无图片任务结果"
         emptyDescription="暂无可显示的图片任务结果。"
       >
-        {recoveredMediaRun && <MediaHistoryRecovery run={recoveredMediaRun} stale={mediaHistoryQuery.isError} />}
+        {recoveredMediaRun ? <DrawerSection><MediaHistoryRecovery run={recoveredMediaRun} stale={mediaHistoryQuery.isError} /></DrawerSection>
+          : <DrawerSection title={isMockApi ? "模拟批次" : "图片处理明细"}>
+            <DrawerList ariaLabel={isMockApi ? "模拟逐 SKU 结果" : "图片准备逐 SKU 结果"} items={statusEntries.map(([sku, state]) => ({
+              key: sku, primary: sku, secondary: state.reason,
+              trailing: <Chip tone={mediaStatusTones[state.status]}>{mediaStatusLabels[state.status]}{isMockApi && "（模拟）"}</Chip>,
+            }))} />
+          </DrawerSection>}
       </DrawerState>
     </Drawer>
     <Drawer

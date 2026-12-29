@@ -581,10 +581,21 @@ describe("合并后的产品管理表", () => {
     expect(await screen.findByText("历史数据不足，部分摘要指标暂不可用。")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /长期缺货/ })).toBeNull();
   });
+  it("从文章深链带入搜索词，只自动打开一次对应子 SKU 的父商品", async () => {
+    await renderProductsPage({ initialPath: "/p/demo/products?q=DEMO001A02&sku=DEMO001A02" });
+    const dialog = await screen.findByRole("dialog", { name: parent.title });
+    expect(within(dialog).getByText("SKU " + parent.product_id)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭抽屉" }));
+    expect((await screen.findByRole("searchbox", { name: "搜索产品与 SKU" }) as HTMLInputElement).value).toBe("DEMO001A02");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("无 Feed 自动采集已配置时不提示商品来源未配置", async () => {
     await renderProductsPage({ feedlessCollection: true });
-    expect(await screen.findByText("无 Feed 自动采集已启用")).toBeTruthy();
-    expect(screen.getByText("首次及每日同步自动按站点平台特征（Shopify / WooCommerce / Magento）采集商品，失败时回退商品 Sitemap/HTML。")).toBeTruthy();
+    const help = await screen.findByRole("button", { name: "来源说明" });
+    expect(screen.queryByText("无 Feed 自动采集已启用")).toBeNull();
+    fireEvent.focus(help);
+    expect(await screen.findByText(/无 Feed 自动采集已启用/)).toBeTruthy();
     expect(screen.queryByText(/未配置商品来源|每日库存同步未启用/)).toBeNull();
   }, 15_000);
 
