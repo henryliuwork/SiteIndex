@@ -117,7 +117,13 @@ describe("README concurrency and formal refresh", () => {
     const copyText = vi.spyOn(mock.shell, "copyText");
     const project = await mock.projects.get("demo");
 
-    fireEvent.click(screen.getByRole("button", { name: "复制 README 编辑指令" }));
+    expect(screen.getByRole("button", { name: "在编辑器中打开" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "刷新 README" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "复制指令" }));
+    const item = await screen.findByRole("menuitem", { name: "维护项目说明" });
+    act(() => item.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe("复制带用户区块边界的提示词，交由 Agent 更新项目概况与本月重点，不改动自动生成段。");
+    fireEvent.click(item);
     await waitFor(() => expect(copyText).toHaveBeenCalledOnce());
     const copied = copyText.mock.calls[0]?.[0] ?? "";
     expect(copied).toContain(project.summary.path);

@@ -191,7 +191,18 @@ export function ReadmePage() {
   if (projectQuery.isLoading) return <PageFrame kind="project" scroll="content" header={stateHeader}><div className="si-page-loading" role="status">正在加载项目信息…</div></PageFrame>;
   if (projectQuery.isError || !project) return <PageFrame kind="project" scroll="content" header={stateHeader}><ApiErrorNotice page label="项目 README 页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} /></PageFrame>;
 
-  return <PageFrame kind="project" scroll="content" header={<ProjectHeader project={project} activeTab="settings" hasTabPanel actions={<><Button onClick={() => void onOpen()}>在编辑器中打开</Button><Button onClick={() => void onCopy()}>复制 README 编辑指令</Button><Button variant="primary" disabled={refreshing} onClick={() => void refresh()}>{refreshing ? "刷新中…" : "刷新 README"}</Button></>} />}><div className="si-page si-readme-page">
+  return <PageFrame kind="project" scroll="content" header={<ProjectHeader
+    project={project} activeTab="settings" hasTabPanel
+    actions={<>
+      <Button onClick={() => void onOpen()}>在编辑器中打开</Button>
+      <Button variant="primary" disabled={refreshing} onClick={() => void refresh()}>{refreshing ? "刷新中…" : "刷新 README"}</Button>
+    </>}
+    instructions={[{
+      label: "维护项目说明",
+      description: "复制带用户区块边界的提示词，交由 Agent 更新项目概况与本月重点，不改动自动生成段。",
+      onSelect: () => void onCopy(),
+    }]}
+  />}><div className="si-page si-readme-page">
     <ProjectTabPanel projectId={project.id} tab="settings">
       <ReadmeEditorPanel projectId={project.id} projectPath={project.path} />
     </ProjectTabPanel>

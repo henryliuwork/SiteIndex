@@ -1,3 +1,5 @@
+import * as Popover from "@radix-ui/react-popover";
+import { ReleaseNotesMarkdown } from "./release-notes-markdown";
 import { CheckCircle2, Download, RefreshCw } from "lucide-react";
 import { api, apiErrorMessage } from "../api";
 import { ApiErrorNotice } from "./ApiErrorNotice";
@@ -54,6 +56,8 @@ export function UpdateReminder({ collapsed }: { collapsed: boolean }) {
     </div>;
   }
 
+  const notes = status.state !== "error" && status.notes?.trim() ? status.notes : null;
+  const notesTitle = `v${displayVersion(status.latest)} 更新说明`;
   return <section className={`si-update-reminder si-update-${status.state}`} aria-label="软件更新" aria-live="polite">
     <div className="si-update-reminder-heading">
       {status.state === "error" ? <ApiErrorNotice className="si-update-error-notice" label={label} error={controller.query.error} detail={status.error} /> : <strong>{label}</strong>}
@@ -66,8 +70,19 @@ export function UpdateReminder({ collapsed }: { collapsed: boolean }) {
     {status.state === "ready" && runningQuery.isLoading && <small className="si-update-deferred" role="status">正在读取当前任务状态…</small>}
     {status.state === "ready" && runningQuery.projectsQuery.isError && <ApiErrorNotice className="si-update-error-notice" label="项目列表读取失败，暂时无法确认当前是否有任务运行。" error={runningQuery.projectsQuery.error} onRetry={() => void runningQuery.projectsQuery.refetch()} />}
     {status.state === "ready" && runningQuery.isError && <ApiErrorNotice className="si-update-error-notice" label="当前任务状态读取失败。" error={runningQuery.error} onRetry={() => void runningQuery.refetch()} />}
-    {action && <Button size="small" variant={status.state === "ready" ? "primary" : "default"} disabled={Boolean(controller.busy) || (status.state === "ready" && (runningQuery.isLoading || runningQuery.projectsQuery.isError || runningQuery.isError))} onClick={() => void runAction()}>
-      {controller.busy === "check" ? "检查中…" : controller.busy === "download" ? "开始下载…" : controller.busy === "install" ? "正在重启…" : buttonLabel(status)}
-    </Button>}
+    {(action || notes) && <div className="si-update-reminder-actions">
+      {action && <Button size="small" variant={status.state === "ready" ? "primary" : "default"} disabled={Boolean(controller.busy) || (status.state === "ready" && (runningQuery.isLoading || runningQuery.projectsQuery.isError || runningQuery.isError))} onClick={() => void runAction()}>
+        {controller.busy === "check" ? "检查中…" : controller.busy === "download" ? "开始下载…" : controller.busy === "install" ? "正在重启…" : buttonLabel(status)}
+      </Button>}
+      {notes && <Popover.Root>
+        <Popover.Trigger asChild><Button size="small" variant="secondary">更新说明</Button></Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content className="si-update-notes-popover" aria-label={notesTitle} side="right" align="end" sideOffset={8}>
+            <h2>{notesTitle}</h2>
+            <ReleaseNotesMarkdown content={notes} />
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>}
+    </div>}
   </section>;
 }

@@ -5,7 +5,7 @@ import * as Tooltip from "@radix-ui/react-tooltip";
 import { Cloud, FolderOpen, MoreHorizontal } from "lucide-react";
 import type { ProjectSummary } from "@siteindex/shared";
 import { api } from "../api";
-import { PageHeaderActions, type PageHeaderOverflowAction } from "./layout-primitives";
+import { PageHeaderActions, type HeaderInstructionAction, type PageHeaderOverflowAction } from "./layout-primitives";
 import { usePageFrameKind } from "./page-frame";
 import { Button, TabPanel, Tabs } from "./primitives";
 import { formatDateTime } from "./utils";
@@ -121,10 +121,11 @@ function ProjectFolderButton({ path }: { path?: string }) {
   </Tooltip.Provider>;
 }
 
-function ProjectHeaderActions({ activeTab, projectPath, actions, overflow = [] }: {
+function ProjectHeaderActions({ activeTab, projectPath, actions, instructions, overflow = [] }: {
   activeTab: ProjectTab;
   projectPath?: string;
   actions?: ReactNode;
+  instructions?: readonly HeaderInstructionAction[];
   overflow?: readonly PageHeaderOverflowAction[];
 }) {
   const slotRef = useRef<HTMLDivElement>(null);
@@ -167,6 +168,7 @@ function ProjectHeaderActions({ activeTab, projectPath, actions, overflow = [] }
     <PageHeaderActions
       actions={actions}
       promoted={secondary.slice(0, visibleCount)}
+      instructions={instructions}
       overflow={overflow.slice(visibleCount)}
       trailing={<ProjectFolderButton path={projectPath} />}
       className="si-project-header-actions"
@@ -258,6 +260,7 @@ export function ProjectHeader({
   pageTitle,
   pageMeta,
   actions,
+  instructions,
   overflow,
   hasTabPanel = false,
 }: {
@@ -270,13 +273,14 @@ export function ProjectHeader({
   /** 页面标题的次要信息（例如数据日期或项目状态）。 */
   pageMeta?: ReactNode;
   actions?: ReactNode;
+  instructions?: readonly HeaderInstructionAction[];
   overflow?: readonly PageHeaderOverflowAction[];
   hasTabPanel?: boolean;
 }) {
   const inProjectFrame = usePageFrameKind() === "project";
   if (inProjectFrame) return <div className="si-project-header si-project-header-single">
     <ProjectNavigation projectId={project.id} activeTab={activeTab} hasTabPanel={hasTabPanel} />
-    <ProjectHeaderActions activeTab={activeTab} projectPath={project.path} actions={actions} overflow={overflow} />
+    <ProjectHeaderActions activeTab={activeTab} projectPath={project.path} actions={actions} instructions={instructions} overflow={overflow} />
   </div>;
 
   const projectSubtitle = subtitle ?? `${project.domain} · ${platformLabels[project.platform]}`;
@@ -311,7 +315,7 @@ export function ProjectHeader({
         {normalizedPageMeta && <div className="si-project-header-page-meta">{normalizedPageMeta}</div>}
       </div>}
       <div className="si-project-header-action-slot">
-        <PageHeaderActions actions={actions} overflow={overflow} className="si-project-header-actions" />
+        <PageHeaderActions actions={actions} instructions={instructions} overflow={overflow} className="si-project-header-actions" />
       </div>
     </div>
   </div>;
