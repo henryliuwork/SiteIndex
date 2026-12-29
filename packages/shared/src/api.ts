@@ -802,7 +802,7 @@ export interface SkuImageRow {
 }
 
 export interface SkuImageFilters {
-  view?: "in_stock" | "no_feed" | "has_manual" | "none";
+  view?: "in_stock" | "no_feed" | "no_manual" | "has_manual" | "none";
   parent_only?: boolean;
 }
 
