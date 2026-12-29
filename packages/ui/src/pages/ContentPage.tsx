@@ -263,8 +263,9 @@ export function ContentPage() {
 
   return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="content" hasTabPanel actions={<><Button variant="primary" disabled={recrawlStarting || Boolean(recrawlRunId) || !project.path} onClick={() => void recrawlBlogs()}>{recrawlStarting ? "正在启动…" : recrawlRunId ? "抓取中…" : "重新抓取博客"}</Button><Button onClick={() => navigate(`/p/${id}/settings/config?section=blog-recognition`)}>博客识别设置</Button></>} overflow={[
     { label: "导出 CSV", onSelect: () => void exportRows() },
-    { label: "复制本期内容任务指令", onSelect: () => void copyPageInstruction(buildContentOpportunityInstruction(taskContext), "内容任务指令") },
-    { label: "复制内容结果复核指令", onSelect: () => void copyPageInstruction(buildContentReviewInstruction(taskContext, selected && "title" in selected ? selected.url : undefined), "内容结果复核指令") },
+    ]} instructions={[
+    { label: "内容选题规划", description: "交由 Agent 基于关键词映射缺口与在售商品规划本期博客选题与大纲。", onSelect: () => void copyPageInstruction(buildContentOpportunityInstruction(taskContext), "内容任务指令") },
+    { label: "文章结果复核", description: "交由 Agent 复核当前或近期博客文章的内链、关联商品库存与 SEO 要素。", onSelect: () => void copyPageInstruction(buildContentReviewInstruction(taskContext, selected && "title" in selected ? selected.url : undefined), "内容结果复核指令") },
   ]} />}>
     <div className="si-page si-content-page">
     <ProjectTabPanel projectId={project.id} tab="content">

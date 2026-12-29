@@ -7,7 +7,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { EdmCommandInput, EdmSkuIndexExportResult, JobResult, ListQuery, MediaPrepareSkuResult, RunLog, SkuImageFilters, SkuImageRow, StockStatus } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, DetailPanel, Drawer, DrawerFooter, DrawerSection, DrawerState, FilterBar, FilterCheckbox, FilterPill, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, CopyableCell, DataTable, DetailPanel, Drawer, DrawerFooter, DrawerSection, DrawerState, FilterBar, FilterCheckbox, FilterPill, FilterPopover, InfoTooltip, Input, InputWithAction, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Select, TableToolbar, stockTone, useToast } from "../components";
 import { resolveParentSkuPreference, writeParentSkuPreference } from "./parent-sku-preference";
 import { isSkuGroupingActive } from "./project-settings-config/sku-grouping-preview";
 import { SkuGroupingRuleDrawer } from "./products/sku-grouping-drawer";
@@ -25,13 +25,48 @@ import { buildEdmPlanningInstruction, buildEdmReviewInstruction } from "./edm/ta
 type ImageView = NonNullable<SkuImageFilters["view"]> | "all";
 function viewFromUrl(params: URLSearchParams): ImageView {
   const view = params.get("view");
-  return view === "none" || view === "in_stock" || view === "no_feed" || view === "has_manual" ? view : "all";
+  return view === "none" || view === "in_stock" || view === "no_feed" || view === "no_manual" || view === "has_manual" ? view : "all";
 }
 const stockLabels: Record<StockStatus, string> = { in_stock: "有货", out_of_stock: "缺货", preorder: "预售", unknown: "未知" };
 const viewOptions: { value: ImageView; label: string }[] = [
-  { value: "all", label: "全部" }, { value: "in_stock", label: "有货" }, { value: "none", label: "缺图" }, { value: "no_feed", label: "未抓取到首图" },
+  { value: "all", label: "全部" }, { value: "in_stock", label: "有货" }, { value: "none", label: "缺图" },
+  { value: "no_manual", label: "缺手动首图" }, { value: "no_feed", label: "未抓取到首图" },
   { value: "has_manual", label: "已填手动图" },
 ];
+
+function ImageViewFilters({ current, missingCount, onChange }: {
+  current: ImageView; missingCount?: number; onChange: (view: ImageView) => void;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(Infinity);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setWidth(entry.contentRect.width);
+    });
+    observer.observe(container.current!);
+    return () => observer.disconnect();
+  }, []);
+  // 保持缺手动首图直接可用，窄布局将低频筛选收进浮层。
+  const inline = viewOptions.filter(({ value }) => {
+    if (width >= 560 || value === "no_manual") return true;
+    if (value === "none") return width >= 310;
+    if (value === "all") return width >= 370;
+    if (value === "in_stock") return width >= 440;
+    return false;
+  });
+  const more = viewOptions.filter(item => !inline.includes(item));
+  const pill = (item: typeof viewOptions[number]) => <FilterPill key={item.value} currentValue={current} value={item.value}
+    onValueChange={value => onChange(value || "all")}>
+    {item.value === "none" && missingCount !== undefined ? `缺图 ${missingCount}` : item.label}
+  </FilterPill>;
+  return <div className="si-edm-filterbar" ref={container}>
+    <FilterBar>{inline.map(pill)}
+      {more.length > 0 && <FilterPopover label="更多图片筛选" trigger={<Button>更多筛选{more.some(item => item.value === current && current !== "all") ? " · 1" : ""}</Button>}>
+        <FilterBar>{more.map(pill)}</FilterBar>
+      </FilterPopover>}
+    </FilterBar>
+  </div>;
+}
 
 type WordPressCredentialState = "configured" | "not_configured" | "needs_reentry" | "unavailable";
 type WordPressCredentialsBridge = { status?: (siteUrl: string) => Promise<{ state: WordPressCredentialState }> };
@@ -887,8 +922,9 @@ function EdmPageContent({
   return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="edm" hasTabPanel actions={exportCapability.available ? <Button variant="primary" disabled={exportMutation.isPending || exportSafetyBlocked} onClick={startExport}>{exportMutation.isPending ? "正在准备 SKU 清单…" : "导出 SKU 清单"}</Button> : undefined} overflow={[
       ...(isMockApi ? [{ label: "交互模拟（仅本地演示，不会上传或写入台账）", onSelect: () => setMediaDemoOpen(true) }] : []),
       ...(!isMockApi && recoveredMediaRun ? [{ label: "最近图片任务结果", onSelect: () => setMediaHistoryDrawerOpen(true) }] : []),
-    { label: "复制本期 EDM 任务指令", onSelect: () => void copyPageInstruction(buildEdmPlanningInstruction(taskContext), "EDM 任务指令") },
-    { label: "复制 EDM 结果复核指令", onSelect: () => void copyPageInstruction(buildEdmReviewInstruction(taskContext), "EDM 结果复核指令") },
+    ]} instructions={[
+    { label: "本期选品与出稿", description: "结合项目路径与在售商品池生成提示词，交由 Agent 完成本期邮件选品与正文出稿。", onSelect: () => void copyPageInstruction(buildEdmPlanningInstruction(taskContext), "EDM 任务指令") },
+    { label: "活动结果复核", description: "生成复核提示词，交由 Agent 核对邮件草稿的价格、库存、首图与追踪链接。", onSelect: () => void copyPageInstruction(buildEdmReviewInstruction(taskContext), "EDM 结果复核指令") },
     ]} />}>
     <div className="si-page si-edm-page">
     <ProjectTabPanel projectId={project.id} tab="edm">
@@ -971,7 +1007,7 @@ function EdmPageContent({
       </div> : <TableToolbar className="si-edm-toolbar"
         left={<>
           <SearchInput value={query.search ?? ""} onSearch={setSearch} label="搜索 SKU 图片" placeholder="搜索 SKU、标题" />
-          <FilterBar className="si-edm-filterbar">{viewOptions.map((item) => <FilterPill key={item.value} currentValue={currentView} value={item.value} onValueChange={(value) => setView(value || "all")}>{item.value === "none" && missingImageCount !== undefined ? `缺图 ${missingImageCount}` : item.label}</FilterPill>)}</FilterBar>
+          <ImageViewFilters current={currentView} missingCount={missingImageCount} onChange={setView} />
         </>}
         right={<>
           {missingImageCount !== undefined && <div className="si-edm-summary">

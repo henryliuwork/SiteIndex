@@ -19,7 +19,7 @@ import { InventoryTrendDrawer } from "./products/trend-drawer";
 import { formatInStockVariants, formatPriceRange, formatProductPrice, isPositivePrice, productStockStatus, matchesFilteredStockRows, matchesProductManagementSearch, mergeProductAndStockRows, productManagementSortValue, resolveRowStockStatus, type ProductManagementRow } from "./products/merged-rows";
 import { ProductScenarioSection } from "./products/drawer/scenario-sections";
 import { ErpResultsDrawer, erpResultColumns } from "./products/erp-results-drawer";
-import { buildStockReportInstruction } from "./task-instructions";
+import { buildStockReportInstruction, projectTaskIdentity } from "./task-instructions";
 
 const stockOptions = [
   { value: "all", label: "全部" }, { value: "in_stock", label: "有货" }, { value: "out_of_stock", label: "缺货" },
@@ -69,7 +69,6 @@ function productColumns(onOpen: (row: ProductManagementRow) => void, onOpenUrl: 
       return <span className="si-product-main-cell">
         <ProductThumbnail src={product.manual_image_url ?? product.feed_image_url ?? product.image_url} />
         <span className="si-product-main-copy"><strong title={product.title}>{product.title}</strong></span>
-        {row.original.kind === "parent" && (product.variant_count ?? 0) > 0 && <Chip tone="info">{product.variant_count} 变体</Chip>}
         {row.original.kind === "child" && product.parent_sku && <Chip className="si-product-family">
           <span title={product.parent_sku}>父 {product.parent_sku}</span>
         </Chip>}
@@ -648,14 +647,19 @@ export function ProductsPage() {
     catch (cause) { toast.error(apiErrorMessage(cause, "无法打开商品页。")); }
   };
   const copyStockReportInstruction = async () => {
-    if (!project || !erpSnapshot || !showErpResults) return;
-    const instruction = buildStockReportInstruction({
+    if (!project) return;
+    const context = {
       projectId: id,
       projectName: project.name,
       projectPath: project.path,
       domain: project.domain,
       baseUrl: config?.base_url ?? "",
-    }, erpSnapshot);
+    };
+    const instruction = [
+      showErpResults && erpSnapshot ? buildStockReportInstruction(context, erpSnapshot)
+        : [projectTaskIdentity(context), "仅读取本项目已同步的站点数据，不使用 ERP 数据，不执行写入或发布。"].join("\n"),
+      "请按最新同步记录整理库存与调价简报，列出缺货风险、近期价格变化与重点分类表现。标明数据来源与时间，缺失或过期的信息单独说明。",
+    ].join("\n\n");
     try {
       await api.shell.copyText(instruction);
       toast.success("运营建议指令已复制。");
@@ -890,6 +894,9 @@ export function ProductsPage() {
   if (projectQuery.isError || !project) return <ApiErrorNotice page label="项目产品管理页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
   return <PageFrame kind="project" scroll="table" header={<ProjectHeader project={project} activeTab="products" hasTabPanel
        actions={<Button variant="primary" icon={<RefreshCw size={14} />} disabled={Boolean(activeRunId)} onClick={() => void runSync()}>{activeRunId ? "同步中…" : "立即同步"}</Button>}
+      instructions={[
+        { label: "库存与调价简报", description: "交由 Agent 基于最新同步数据梳理缺货风险、近期调价与重点分类表现。", onSelect: () => void copyStockReportInstruction() },
+      ]}
       overflow={[
          { label: "趋势与分类在线率", onSelect: () => setTrendDrawerOpen(true), icon: <TrendingUp size={14} /> },
          { label: "导出 CSV", onSelect: exportCsv, icon: <Download size={14} /> },

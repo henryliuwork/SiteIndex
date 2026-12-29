@@ -4,7 +4,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { EXIT, type JobName, type JobProgress, type JobResult, type JobSchedule, type RunLog, type RunLogStep, type RunnerState, type ScheduleConfig, type ScheduleRuntimeStatus, type SchedulableJob, type Weekday } from "@siteindex/shared";
-import { Activity, CalendarClock, Clipboard, ClipboardCheck, FileText, FolderOpen, Palette, Pencil, RefreshCw, Square } from "lucide-react";
+import { Activity, Clipboard, FolderOpen, Pencil, Square } from "lucide-react";
 import { api, apiErrorMessage } from "../api";
 import { invalidateProjectDataQueries, invalidateProjectSummary, projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Chip, ConfirmDialog, formatDateTime, InfoTooltip, Notice, PageFrame, Popover, ProjectHeader, ProjectTabPanel, Segmented, useToast } from "../components";
@@ -14,20 +14,13 @@ import "./runs/page.css";
 const jobLabels: Record<string, string> = {
   daily: "每日同步", weekly: "每周同步", monthly: "每月同步", validate: "数据校验", readme: "刷新 README", design: "提取设计规范", "index-check": "检查 Google 索引", views: "重建视图", init: "项目初始化", media: "图片 URL 处理",
 };
-const jobCards: { job: JobName; title: string; description: string; icon: typeof RefreshCw }[] = [
-  { job: "daily", title: "每日同步", description: "Feed → SKU、库存、日报、视图", icon: RefreshCw },
-  { job: "weekly", title: "每周同步", description: "Sitemap → 页面、博客、分类", icon: Activity },
-  { job: "monthly", title: "每月同步", description: "站点概况、设计规范、归档", icon: CalendarClock },
-  { job: "design", title: "提取设计规范", description: "用浏览器打开页面提取 tokens", icon: Palette },
-  { job: "readme", title: "刷新 README", description: "更新 README 自动区块", icon: FileText },
-  { job: "validate", title: "数据校验", description: "逐个校验数据文件与引用", icon: ClipboardCheck },
-];
-const scheduleItems: { key: SchedulableJob; title: string; hint: string }[] = [
-  { key: "daily", title: "每日同步", hint: "feed、库存、日报与视图" },
-  { key: "validate", title: "数据校验", hint: "检查数据文件与引用" },
-  { key: "weekly", title: "每周同步（页面 / 博客 / SEO）", hint: "Sitemap 页面、内容与分类" },
-  { key: "readme", title: "刷新 README", hint: "更新自动区块" },
-  { key: "monthly", title: "每月同步（站点概况 / 设计规范）", hint: "生成月度归档" },
+const taskItems: { key: SchedulableJob | "design"; hint: string; description: string }[] = [
+  { key: "daily", hint: "商品与库存", description: "读取 Feed，更新 SKU、库存、日报和视图。" },
+  { key: "weekly", hint: "页面、博客与 SEO", description: "读取 Sitemap，更新页面、博客和分类。" },
+  { key: "monthly", hint: "站点概况与归档", description: "更新站点概况和设计规范，生成月度归档。" },
+  { key: "design", hint: "站点视觉样式", description: "用浏览器打开页面，提取颜色、字体等设计规范。" },
+  { key: "validate", hint: "本地文件检查", description: "逐个校验数据文件与引用。" },
+  { key: "readme", hint: "项目说明", description: "刷新 README 的自动生成区块。" },
 ];
 const weekdays: { value: Weekday; label: string }[] = [
   { value: 1, label: "一" }, { value: 2, label: "二" }, { value: 3, label: "三" }, { value: 4, label: "四" },
@@ -388,7 +381,7 @@ export function RunsPage() {
     finally { setClaimingRunner(false); }
   };
 
-  const [activeTab, setActiveTab] = useState<"status" | "schedule" | "history" | "agent">(() => focusedRunId ? "history" : "status");
+  const [activeTab, setActiveTab] = useState<"tasks" | "history" | "agent">(() => focusedRunId ? "history" : "tasks");
   useEffect(() => { if (focusedRunId) setActiveTab("history"); }, [focusedRunId]);
 
   if (projectQuery.isLoading) return <div className="si-page-loading" role="status">正在加载项目信息…</div>;
@@ -396,53 +389,38 @@ export function RunsPage() {
   const project = projectQuery.data.summary;
   const scheduleState = scheduleQuery.data;
   const runnerState: RunnerState | undefined = runnerQuery.data;
-  const currentDevice = runnerState?.this_device.device_name ?? "本机";
+  const idle = !activeRun && !startingJob && !runResult && !runningQuery.isError;
+  const plan = scheduleQuery.isSuccess ? draft : null;
 
   return <DialogPrimitive.Root open={Boolean(editingScheduleJob)} onOpenChange={(open) => { if (!open) { setEditingScheduleJob(null); setScheduleDialogDraft(null); } }}>
-    <PageFrame kind="project" header={<ProjectHeader project={project} activeTab="runs" hasTabPanel actions={<Popover align="end" trigger={<Button variant="primary" disabled={Boolean(activeRun) || startingJob}>立即运行</Button>}><div className="si-runs-job-menu">{jobCards.map(({ job, title }) => <PopoverPrimitive.Close asChild key={job}><Button variant="quiet" onClick={() => void startJob(job)}>{title}</Button></PopoverPrimitive.Close>)}</div></Popover>} />}>
+    <PageFrame kind="project" scroll="content" header={<ProjectHeader project={project} activeTab="runs" hasTabPanel actions={<Popover align="end" trigger={<Button variant="primary" disabled={Boolean(activeRun) || startingJob}>立即运行</Button>}><div className="si-runs-job-menu">{taskItems.map(({ key: job }) => <PopoverPrimitive.Close asChild key={job}><Button variant="quiet" onClick={() => void startJob(job)}>{jobLabels[job]}</Button></PopoverPrimitive.Close>)}</div></Popover>} />}>
     <div className="si-page si-runs-page si-runs-page-v2">
       <ProjectTabPanel projectId={project.id} tab="runs">
       <div className="si-runs-tabs">
         <Segmented
           value={activeTab}
           options={[
-            { value: "status", label: "任务状态" },
-            { value: "schedule", label: "定时计划" },
-            { value: "history", label: "任务历史" },
+            { value: "tasks", label: "任务与计划" },
+            { value: "history", label: "运行历史" },
             { value: "agent", label: "Agent 活动" },
           ]}
           onChange={setActiveTab}
           ariaLabel="抓取任务板块"
         />
       </div>
-      {activeRun && progress && <Notice tone="info" title={`${jobLabels[activeRun.job]}进行中`}>{progress.pct}% · {progress.message}</Notice>}
+      {activeTab !== "tasks" && activeRun && progress && <Notice tone="info" title={`${jobLabels[activeRun.job]}进行中`}>{progress.pct}% · {progress.message}</Notice>}
 
-      {activeTab === "status" && <section className="si-runs-block si-runs-execution">
-        <div className="si-runs-block-heading"><div><h2>任务状态</h2></div>
-          <div className="si-runs-device-inline">
-            {runnerQuery.isLoading ? <span className="si-muted">正在读取执行设备…</span> : runnerQuery.isError || !runnerState ? <ApiErrorNotice className="si-runs-inline-error" label="执行设备信息加载失败。" error={runnerQuery.error} onRetry={() => void runnerQuery.refetch()} /> : <>
-              <Activity size={16} aria-hidden="true" /><span>计划执行设备：<strong>{runnerState.runner?.device_name ?? "尚未指定"}{runnerState.is_this_device ? "（本机）" : ""}</strong></span>
-              {!runnerState.is_this_device && <Button size="small" disabled={claimingRunner} onClick={() => void claimRunner()}>{claimingRunner ? "设置中…" : "改为本机"}</Button>}
-            </>}
-          </div>
-        </div>
-        <div className="si-runs-job-grid" aria-label="任务概览">{jobCards.map(({ job, title, description, icon: Icon }) => {
-          const last = lastByJob.get(job);
-          return <div key={job} className="si-run-job-card">
-            <span className="si-run-job-heading"><strong>{title}</strong><span className="si-run-job-help"><Icon size={16} aria-hidden="true" /><InfoTooltip label={`${title}说明`} content={description} /></span></span>
-            <small>{historyQuery.isError ? "上次运行：无法读取" : last ? `上次运行：${statusLabel(last.status)}` : historyQuery.isLoading ? "正在读取上次运行…" : "尚未运行"}</small>
-          </div>;
-        })}</div>
-        <div className={`si-run-state${activeRun || startingJob ? " is-running" : runResult?.status === "failed" ? " is-failed" : ""}`} aria-live="polite">
-          <div className="si-run-state-heading"><div><span className="si-run-state-eyebrow">当前运行状态</span><strong>{activeRun ? jobLabels[activeRun.job] : startingJob ? "正在启动任务…" : runResult ? jobLabels[runResult.job] : "当前没有任务运行"}</strong></div>
-            {activeRun || startingJob ? <Chip tone="info">{activeRun ? "运行中" : "启动中"}</Chip> : runResult ? <Chip tone={statusTone(runResult.status)}>{statusLabel(runResult.status)}</Chip> : <Chip tone="neutral">空闲</Chip>}
+      {activeTab === "tasks" && <>
+        <div className={`si-run-state${activeRun || startingJob ? " is-running" : runResult?.status === "failed" ? " is-failed" : idle ? " is-idle" : ""}`} aria-live="polite">
+          <div className="si-run-state-heading"><div>{!idle && <span className="si-run-state-eyebrow">当前运行状态</span>}<strong>{activeRun ? jobLabels[activeRun.job] : startingJob ? "正在启动任务…" : runResult ? jobLabels[runResult.job] : runningQuery.isError ? "运行状态未知" : "当前没有任务运行"}</strong></div>
+            {activeRun || startingJob ? <Chip tone="info">{activeRun ? "运行中" : "启动中"}</Chip> : runResult ? <Chip tone={statusTone(runResult.status)}>{statusLabel(runResult.status)}</Chip> : !runningQuery.isError && <Chip tone="neutral">空闲</Chip>}
             {activeRun && <Button size="small" onClick={() => void stopJob()} icon={<Square size={12} />}>停止</Button>}
           </div>
           {activeRun ? <>
             <div className="si-run-state-progress-label"><span>{progress?.step ? `第 ${Math.max(1, [...new Set(logs.map((item) => item.step).filter((step): step is string => Boolean(step) && step !== "启动"))].indexOf(progress.step) + 1)} 步 · ${stepLabel(progress.step, 0)}` : "正在等待步骤进度"}</span><strong>{progress?.pct == null ? "进度计算中" : `${progress.pct}%`}</strong></div>
             <div className={`si-run-state-progress${progress?.pct == null ? " is-indeterminate" : ""}`} role="progressbar" aria-label="任务进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress?.pct ?? undefined}><span style={{ width: progress?.pct == null ? undefined : `${Math.max(0, Math.min(100, progress.pct))}%` }} /></div>
             <p className="si-run-state-message">{progress?.message ?? "任务已启动，正在等待执行设备反馈。"}</p>
-          </> : startingJob ? <><div className="si-run-state-progress-label"><span>正在连接执行设备</span><strong>启动中</strong></div><div className="si-run-state-progress is-indeterminate" role="progressbar" aria-label="正在启动任务"><span /></div></> : <p className="si-run-state-message">{runResult?.summary ?? (runningQuery.isError ? "运行状态暂时无法确认。" : "从页头选择任务并立即运行。")}</p>}
+          </> : startingJob ? <><div className="si-run-state-progress-label"><span>正在连接执行设备</span><strong>启动中</strong></div><div className="si-run-state-progress is-indeterminate" role="progressbar" aria-label="正在启动任务"><span /></div></> : <p className="si-run-state-message">{runResult?.summary ?? (runningQuery.isError ? "运行状态暂时无法确认。" : "可在下方任务行点击「运行」，或从页头选择「立即运行」。")}</p>}
           {runningQuery.isError && <ApiErrorNotice className="si-runs-inline-error" label="当前运行状态读取失败。" error={runningQuery.error} onRetry={() => void runningQuery.refetch()} />}
         </div>
         {(activeRun || startingJob || logs.length > 0) && <div className="si-run-console">
@@ -450,28 +428,52 @@ export function RunsPage() {
             {logs.length ? logs.map((event, index) => <div key={`${event.runId}-${index}`} className={`si-run-log si-run-log-${event.level}`}><code>{formatDateTime(event.at)}</code><span>{event.message}</span>{event.step && <small>{stepLabel(event.step, index)}</small>}</div>) : <p>正在等待日志输出…</p>}
           </div>
         </div>}
-      </section>}
-
-      {activeTab === "schedule" && <section className="si-runs-block si-runs-schedule">
-        <div className="si-runs-block-heading"><div className="si-runs-heading-with-info"><h2>定时计划</h2><InfoTooltip label="定时计划编辑说明" content="点击任务行的“编辑”调整执行时间；唤醒、补跑和失败通知在高级计划选项中设置。" /></div>
-          <div className="si-schedule-mode"><span>运行模式</span>{scheduleRuntimeQuery.isLoading ? <span className="si-muted">正在读取…</span> : scheduleRuntimeQuery.isError ? <ApiErrorNotice className="si-schedule-runtime-error" label="运行模式读取失败。" error={scheduleRuntimeQuery.error} onRetry={() => void scheduleRuntimeQuery.refetch()} /> : <Chip tone={scheduleRuntimeQuery.data?.mode === "system" ? "ok" : "neutral"}>{scheduleRuntimeQuery.data?.mode === "system" ? "系统计划任务" : scheduleRuntimeQuery.data?.mode === "resident" ? "软件常驻（关闭后不执行）" : "不可用"}</Chip>}</div>
-        </div>
-        {scheduleRuntimeQuery.data?.authorization_required && <div className="si-schedule-auth-banner"><span>需要授权才能注册系统计划任务。</span><Button size="small" disabled={!api.schedule.reauthorize || reauthorizingSchedule} onClick={() => void reauthorizeSchedule()}>{reauthorizingSchedule ? "授权中…" : "重新授权注册"}</Button></div>}
-        {scheduleQuery.isLoading || (!scheduleQuery.isError && !draft) ? <div className="si-query-loading" role="status">正在加载定时计划…</div> : scheduleQuery.isError || !scheduleState || !draft ? <ApiErrorNotice label="定时计划加载失败。" error={scheduleQuery.error} onRetry={() => void scheduleQuery.refetch()} /> : <>
-          <div className="si-schedule-plan-status" data-testid="runs-schedule-plan-status"><Chip tone={scheduleState.registered ? "ok" : "warn"}>{scheduleState.registered ? "已注册到任务计划程序" : "尚未注册"}</Chip><span>执行设备：{runnerState?.runner?.device_name ?? currentDevice}</span></div>
-          <div className="si-schedule-rows">{scheduleItems.map((item) => {
-            const jobSchedule = draft[item.key];
-            const monthly = item.key === "monthly";
-            const nextRun = scheduleState.next_runs.find((run) => run.job === item.key)?.at ?? null;
-            return <article className="si-schedule-row" data-testid={`runs-schedule-row-${item.key}`} key={item.key}>
-              <div className="si-schedule-row-title"><strong>{item.title}</strong><small>{item.hint}</small></div>
-              <div className="si-schedule-row-meta"><Chip tone={jobSchedule.enabled ? "ok" : "neutral"}>{jobSchedule.enabled ? "已启用" : "已停用"}</Chip><span>{monthly ? `每月 ${jobSchedule.day_of_month ?? 1} 日 ${jobSchedule.time}` : `${weekdaySummary(jobSchedule.days)} · ${jobSchedule.time}`}</span><span>下次：{jobSchedule.enabled ? nextRun ? formatDateTime(nextRun) : "等待计算" : "—"}</span></div>
-              <Button size="small" icon={<Pencil size={13} />} onClick={() => openScheduleEditor(item.key)}>编辑</Button>
+        <section className="si-runs-block si-runs-schedule">
+          <div className="si-runs-block-heading"><div className="si-runs-heading-with-info"><h2>任务与定时调度</h2><InfoTooltip label="任务与定时调度说明" content="运行只执行一次。编辑计划可调整执行时间，唤醒、补跑和失败通知可在高级计划选项中设置。" /></div>
+            <div className="si-schedule-mode"><span>运行模式</span>{scheduleRuntimeQuery.isLoading ? <span className="si-muted">正在读取…</span> : scheduleRuntimeQuery.isError ? <ApiErrorNotice className="si-schedule-runtime-error" label="运行模式读取失败。" error={scheduleRuntimeQuery.error} onRetry={() => void scheduleRuntimeQuery.refetch()} /> : <Chip tone={scheduleRuntimeQuery.data?.mode === "system" ? "ok" : "neutral"}>{scheduleRuntimeQuery.data?.mode === "system" ? "系统计划任务" : scheduleRuntimeQuery.data?.mode === "resident" ? "软件常驻（关闭后不执行）" : "不可用"}</Chip>}</div>
+          </div>
+          {scheduleRuntimeQuery.data?.authorization_required && <div className="si-schedule-auth-banner"><span>需要授权才能注册系统计划任务。</span><Button size="small" disabled={!api.schedule.reauthorize || reauthorizingSchedule} onClick={() => void reauthorizeSchedule()}>{reauthorizingSchedule ? "授权中…" : "重新授权注册"}</Button></div>}
+          <div className="si-schedule-plan-status" data-testid="runs-schedule-plan-status">
+            {scheduleQuery.isError
+              ? <ApiErrorNotice label="定时计划加载失败。" error={scheduleQuery.error} onRetry={() => void scheduleQuery.refetch()} />
+              : !scheduleState || !plan ? <span role="status">正在加载定时计划…</span>
+              : <Chip tone={scheduleState.registered ? "ok" : "warn"}>{scheduleState.registered ? "已注册到任务计划程序" : "尚未注册"}</Chip>}
+            <div className="si-runs-device-inline">
+              {runnerQuery.isLoading ? <span className="si-muted">正在读取执行设备…</span> : runnerQuery.isError || !runnerState ? <ApiErrorNotice className="si-runs-inline-error" label="执行设备信息加载失败。" error={runnerQuery.error} onRetry={() => void runnerQuery.refetch()} /> : <>
+                <Activity size={16} aria-hidden="true" /><span>计划执行设备：<strong>{runnerState.runner?.device_name ?? "尚未指定"}{runnerState.is_this_device ? "（本机）" : ""}</strong></span>
+                {!runnerState.is_this_device && <Button size="small" disabled={claimingRunner} onClick={() => void claimRunner()}>{claimingRunner ? "设置中…" : "改为本机"}</Button>}
+              </>}
+            </div>
+          </div>
+          <div className="si-schedule-rows">{taskItems.map(({ key, hint, description }) => {
+            const title = jobLabels[key];
+            const last = lastByJob.get(key);
+            const jobSchedule = key !== "design" ? plan?.[key] : null;
+            const nextRun = scheduleState?.next_runs.find(run => run.job === key)?.at;
+            return <article className="si-schedule-row" data-testid={`runs-schedule-row-${key}`} key={key}>
+              <div className="si-schedule-row-title">
+                <div className="si-runs-heading-with-info"><strong>{title}</strong><InfoTooltip label={`${title}说明`} content={description} /></div>
+                <small>{hint}</small>
+              </div>
+              <div className="si-schedule-row-meta">
+                {key === "design" ? <Chip tone="neutral">按需手动</Chip> : jobSchedule ? <>
+                  <Chip tone={jobSchedule.enabled ? "ok" : "neutral"}>{jobSchedule.enabled ? "已启用" : "已停用"}</Chip>
+                  <span>{key === "monthly" ? `每月 ${jobSchedule.day_of_month ?? 1} 日 ${jobSchedule.time}` : `${weekdaySummary(jobSchedule.days)} · ${jobSchedule.time}`}</span>
+                  <span>下次：{jobSchedule.enabled ? nextRun ? formatDateTime(nextRun) : "等待计算" : "—"}</span>
+                </> : <span>{scheduleQuery.isError ? "计划读取失败" : "正在读取计划…"}</span>}
+                <span>{historyQuery.isError ? "上次运行：无法读取" : last ? `上次运行：${statusLabel(last.status)}` : historyQuery.isLoading ? "正在读取上次运行…" : "尚未运行"}</span>
+              </div>
+              <div className="si-schedule-row-actions">
+                <Button size="small" aria-label={`运行${title}`} disabled={Boolean(activeRun) || startingJob} onClick={() => void startJob(key)}>运行</Button>
+                {key !== "design" && <Button size="small" icon={<Pencil size={13} />} disabled={!plan} onClick={() => openScheduleEditor(key)}>编辑计划</Button>}
+              </div>
             </article>;
           })}</div>
-          <details className="si-schedule-options-details"><summary>高级计划选项</summary><div className="si-schedule-options">{optionLabels.map((option) => <label key={option.key}><input type="checkbox" checked={draft.options[option.key]} onChange={(event) => setDraft((current) => current ? { ...current, options: { ...current.options, [option.key]: event.target.checked } } : current)} /><span>{option.label}</span></label>)}</div><div className="si-schedule-actions"><Button variant="primary" disabled={savingSchedule} onClick={() => void saveSchedule()}>{savingSchedule ? "保存中…" : "保存计划"}</Button></div></details>
-        </>}
-      </section>}
+          {plan &&
+            <details className="si-schedule-options-details"><summary>高级计划选项</summary><div className="si-schedule-options">{optionLabels.map((option) => <label key={option.key}><input type="checkbox" checked={plan.options[option.key]} onChange={(event) => setDraft((current) => current ? { ...current, options: { ...current.options, [option.key]: event.target.checked } } : current)} /><span>{option.label}</span></label>)}</div><div className="si-schedule-actions"><Button variant="primary" disabled={savingSchedule} onClick={() => void saveSchedule()}>{savingSchedule ? "保存中…" : "保存计划"}</Button></div></details>
+          }
+        </section>
+      </>}
 
       {activeTab === "history" && <section className="si-runs-block si-runs-history">
         <div className="si-runs-block-heading"><div><h2>运行历史</h2></div><Button size="small" onClick={() => void historyQuery.refetch()}>刷新</Button></div>
@@ -561,7 +563,7 @@ export function RunsPage() {
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="si-runs-dialog-overlay" />
         <DialogPrimitive.Content className="si-runs-dialog">
-          <div className="si-runs-dialog-heading"><DialogPrimitive.Title>{editingScheduleJob ? `编辑${scheduleItems.find((item) => item.key === editingScheduleJob)?.title ?? "任务"}计划` : "编辑计划"}</DialogPrimitive.Title><DialogPrimitive.Close asChild><Button size="small" aria-label="关闭计划编辑">关闭</Button></DialogPrimitive.Close></div>
+          <div className="si-runs-dialog-heading"><DialogPrimitive.Title>{editingScheduleJob ? `编辑${jobLabels[editingScheduleJob]}计划` : "编辑计划"}</DialogPrimitive.Title><DialogPrimitive.Close asChild><Button size="small" aria-label="关闭计划编辑">关闭</Button></DialogPrimitive.Close></div>
           <DialogPrimitive.Description>修改完成后保存一次，即更新该项目的计划任务。</DialogPrimitive.Description>
           {editingScheduleJob && scheduleDialogDraft && <>
             <label className="si-schedule-dialog-enabled"><input type="checkbox" checked={scheduleDialogDraft.enabled} onChange={(event) => updateScheduleDialog({ enabled: event.target.checked })} /><span>启用此任务</span></label>

@@ -60,6 +60,11 @@ describe("OverviewPage 布局和操作", () => {
     expect(copyText.mock.calls[0]?.[0]).toContain("DATA_ROOT/analytics/ga4.json");
     expect(copyText.mock.calls[0]?.[0]).not.toContain("DATA_ROOT/analytics/gsc.json");
 
+    for (const source of ["GA4", "GSC"]) {
+      fireEvent.click(screen.getByRole("button", { name: "复制指令" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: `更新 ${source} 快照` }));
+      await waitFor(() => expect(copyText).toHaveBeenLastCalledWith(expect.stringContaining(`DATA_ROOT/analytics/${source.toLowerCase()}.json`)));
+    }
     fireEvent.click(within(panel).getByRole("button", { name: "刷新" }));
     await waitFor(() => expect(mockApi.overview.get).toHaveBeenCalledTimes(2));
   });
@@ -324,7 +329,7 @@ describe("OverviewPage 布局和操作", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
     expect(await screen.findByRole("menuitem", { name: "校验本地数据文件" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "复制 agent 接入指令" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Agent 项目接入" })).toBeNull();
     expect(screen.getByRole("menuitem", { name: "打开 README" })).toBeTruthy();
   }, 10_000);
 
@@ -369,8 +374,8 @@ describe("OverviewPage 布局和操作", () => {
     mockApi.shell.copyText = vi.fn(async () => undefined);
     await renderOverview(mockApi);
 
-    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "复制 agent 接入指令" }));
+    fireEvent.click(await screen.findByRole("button", { name: "复制指令" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Agent 项目接入" }));
 
     expect(mockApi.shell.copyText).toHaveBeenCalledOnce();
     expect(await screen.findByText("已复制 agent 接入指令。")).toBeTruthy();

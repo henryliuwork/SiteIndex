@@ -59,15 +59,15 @@ describe("ProjectTodosPage", () => {
   it("页头复制每日简报和本周任务指令，分别调用当前项目命令", async () => {
     const mockApi = await renderTodos();
     const copyText = vi.spyOn(mockApi.shell, "copyText");
-    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "复制每日经营简报指令" }));
+    fireEvent.click(await screen.findByRole("button", { name: "复制指令" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "每日经营简报" }));
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
     expect(copyText.mock.calls[0]?.[0]).toContain("--period daily --json");
     expect(copyText.mock.calls[0]?.[0]).toContain("siteindex-data");
     expect(await screen.findByText("每日经营简报指令已复制。")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "复制本周任务指令" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制指令" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "本周优先任务" }));
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(2));
     expect(copyText.mock.calls[1]?.[0]).toContain("--period weekly --json");
     expect(copyText.mock.calls[1]?.[0]).toContain("最多 5 项");

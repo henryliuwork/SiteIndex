@@ -95,14 +95,16 @@
 
 .si-page-frame .si-edm-toolbar .si-search-input,
 .si-page-frame .si-edm-toolbar-left .si-search-input {
-  width: min(148px, 100%);
+  width: min(var(--table-search-width), 100%);
 }
 
-.si-edm-filterbar { min-width: 0; flex: 0 1 auto; }
+.si-edm-filterbar { min-width: 0; flex: 1 1 0; }
 
 @media (min-width: 1101px) {
   .si-edm-toolbar,
-  .si-edm-toolbar-left { flex-wrap: nowrap; }
+  .si-edm-toolbar .si-table-toolbar-left { flex-wrap: nowrap; }
+  .si-edm-toolbar .si-search-input { flex: none; }
+  .si-edm-filterbar .si-filter-bar-items { flex-wrap: nowrap; gap: var(--gap-inline); }
 
   .si-edm-page .si-table-toolbar {
     min-height: var(--control-height);
@@ -119,7 +121,8 @@
 
 @media (min-width: 1101px) and (max-width: 1399px) {
   .si-edm-toolbar,
-  .si-edm-toolbar-left { gap: var(--space-1); }
+  .si-edm-toolbar-left { gap: var(--gap-inline); }
+  .si-page-frame .si-edm-toolbar .si-search-input { width: min(220px, 100%); }
 }
 
 .si-edm-media-demo {
