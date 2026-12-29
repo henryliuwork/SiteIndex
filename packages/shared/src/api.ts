@@ -1361,7 +1361,7 @@ export interface SiteIndexApi {
     save(id: ProjectId, config: ScheduleConfig, options?: ConfigSaveOptions): Promise<ScheduleState>;
     verify?(id: ProjectId, opts?: { repair?: boolean }): Promise<ScheduleVerification>;
     listOrphans?(): Promise<{ taskName: string; path: string; reason: string }[]>;
-    removeOrphan?(taskName: string): Promise<void>;
+    removeOrphan?(taskName: string | readonly string[]): Promise<void>;
     listSystemTasks?(): Promise<SystemTaskRow[]>;
     status?(): Promise<ScheduleRuntimeStatus>;
     reauthorize?(): Promise<ScheduleRuntimeStatus>;
