@@ -137,7 +137,8 @@ describe("NewProjectWizardPage workspace step", () => {
       </ToastProvider>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "检测" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "网站地址" }), { target: { value: "shop.example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "检测" }));
     const nextToSource = await screen.findByRole("button", { name: "下一步：数据源" });
     await waitFor(() => expect((nextToSource as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(nextToSource);
@@ -151,6 +152,10 @@ describe("NewProjectWizardPage workspace step", () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     fireEvent.focus(storageHelp);
     expect((await screen.findByRole("tooltip")).textContent).toContain("仅支持本机非同步目录");
+    const usp = screen.getByLabelText("添加核心卖点");
+    fireEvent.change(usp, { target: { value: " 轻巧 " } });
+    fireEvent.blur(usp);
+    fireEvent.change(usp, { target: { value: " 耐用 " } });
     fireEvent.click(await screen.findByRole("button", { name: "下一步：Agent 工作区" }));
 
     expect((await screen.findByRole("checkbox", { name: /创建 Agent 工作区/ }) as HTMLInputElement).checked).toBe(true);
@@ -161,9 +166,12 @@ describe("NewProjectWizardPage workspace step", () => {
     const preview = screen.getByText((_content, element) => element?.tagName === "PRE");
     expect(preview.textContent).toContain("_site-index/");
     expect(preview.textContent).toContain("esp.mailchimp.md");
+    expect(preview.textContent).toContain(".siteindex-skills/");
+    expect(preview.textContent).not.toContain(".env");
 
     fireEvent.click(screen.getByRole("button", { name: "创建项目" }));
     await waitFor(() => expect(createProject).toHaveBeenCalledWith(expect.objectContaining({
+      brand: expect.objectContaining({ usp: ["轻巧", "耐用"] }),
       feed_urls: ["https://shop.example.test/products.json"],
       auto_collect_products: false,
       workspace: { enabled: true, platform: "shopify", esp_presets: ["mailchimp"] },
@@ -171,9 +179,44 @@ describe("NewProjectWizardPage workspace step", () => {
     await waitFor(() => expect(screen.getByTestId("current-route").textContent).toBe("/new/done"));
   }, 30_000);
 
-  it("creates a project with no feed when the user chooses to configure it later", async () => {
+  it("keeps collection enabled after skipping a Shopify feed and locks navigation on completion", async () => {
+    const mockApi = createMockApi();
+    const create = vi.spyOn(mockApi.projects, "create");
+    const result = await mockApi.projects.detect("shop.example.test");
+    vi.spyOn(mockApi.projects, "detect").mockResolvedValue({
+      ...result, robots: { found: false, sitemaps: [], disallow_count: 0 }, sitemaps: [], locale: null, currency: null,
+    });
+    setTestApiOverrides({ api: mockApi, isMockApi: true });
+    render(<ToastProvider><QueryClientProvider client={new QueryClient()}><WizardDraftProvider>
+      <MemoryRouter initialEntries={["/new/url"]}><NewProjectWizardPage /></MemoryRouter>
+    </WizardDraftProvider></QueryClientProvider></ToastProvider>);
+    const url = await screen.findByRole("textbox", { name: "网站地址" }) as HTMLInputElement;
+    expect(url.value).toBe("");
+    fireEvent.change(url, { target: { value: "shop.example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "检测" }));
+    expect((await screen.findByText("未发现 Sitemap")).closest(".is-warn")).toBeTruthy();
+    expect(screen.getByText("未找到 robots.txt").closest(".is-neutral")).toBeTruthy();
+    expect(screen.getByText("未识别语言 / 未识别币种").closest(".is-neutral")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "下一步：数据源" }));
+    fireEvent.click(await screen.findByRole("button", { name: "跳过 Feed，稍后配置" }));
+    expect(await screen.findByText("商品自动采集已启用")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "下一步：Agent 工作区" }));
+    await screen.findByText("目标目录为空，可以继续。");
+    expect(screen.queryByText("尚未配置 GMC Feed")).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "创建 Agent 工作区" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建项目" }));
+    await screen.findByText("已生成的项目文件");
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ auto_collect_products: true, feed_urls: [] }));
+    expect(within(screen.getByRole("list", { name: "新建项目步骤" })).queryByRole("link")).toBeNull();
+    expect(document.querySelector("pre")?.textContent).not.toContain("_site-index/");
+    expect(document.querySelector("pre")?.textContent).toContain(".siteindex-skills/");
+  }, 30_000);
+
+  it("skips product sync when configuring the feed later on an unsupported platform", async () => {
     const mockApi = createMockApi();
     mockApi.workspace = undefined;
+    const detected = await mockApi.projects.detect("shop.example.test");
+    vi.spyOn(mockApi.projects, "detect").mockResolvedValue({ ...detected, platform: "other" });
     const initResults: JobResult[] = [];
     removeTestFinishedListener = mockApi.jobs.onFinished((result) => {
       if (result.job === "init") initResults.push(result);
@@ -195,7 +238,8 @@ describe("NewProjectWizardPage workspace step", () => {
       </ToastProvider>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "检测" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "网站地址" }), { target: { value: "shop.example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "检测" }));
     const nextToSource = await screen.findByRole("button", { name: "下一步：数据源" });
     await waitFor(() => expect((nextToSource as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(nextToSource);
@@ -241,7 +285,8 @@ describe("NewProjectWizardPage workspace step", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><WizardDraftProvider><MemoryRouter initialEntries={["/new/url"]}><Routes><Route path="/new/*" element={<NewProjectWizardPage />} /></Routes></MemoryRouter></WizardDraftProvider></QueryClientProvider></ToastProvider>);
 
-    fireEvent.click(await screen.findByRole("button", { name: "检测" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "网站地址" }), { target: { value: "shop.example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "检测" }));
     const nextToSource = await screen.findByRole("button", { name: "下一步：数据源" });
     await waitFor(() => expect((nextToSource as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(nextToSource);
@@ -263,7 +308,8 @@ describe("NewProjectWizardPage workspace step", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<ToastProvider><QueryClientProvider client={queryClient}><WizardDraftProvider><MemoryRouter initialEntries={["/new/url"]}><Routes><Route path="/new/*" element={<NewProjectWizardPage />} /></Routes></MemoryRouter></WizardDraftProvider></QueryClientProvider></ToastProvider>);
 
-    fireEvent.click(await screen.findByRole("button", { name: "检测" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "网站地址" }), { target: { value: "shop.example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "检测" }));
     const nextToSource = await screen.findByRole("button", { name: "下一步：数据源" });
     await waitFor(() => expect((nextToSource as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(nextToSource);
@@ -286,7 +332,8 @@ describe("v0.10.5 wizard timing", () => {
     setTestApiOverrides({ api: mock, isMockApi: true });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><ToastProvider><WizardDraftProvider><MemoryRouter initialEntries={["/new/url"]}><Routes><Route path="/new/*" element={<NewProjectWizardPage />} /></Routes></MemoryRouter></WizardDraftProvider></ToastProvider></QueryClientProvider>);
-    fireEvent.click(await screen.findByRole("button", { name: "检测" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "网站地址" }), { target: { value: "shop.example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "检测" }));
     const next = await screen.findByRole("button", { name: "下一步：数据源" });
     await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(next);

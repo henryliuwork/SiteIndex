@@ -35,6 +35,10 @@ describe("software settings MCP Host", () => {
     expect(accessSelect.textContent).toContain("基础只读（3 项）");
     fireEvent.click(screen.getByRole("button", { name: "启动服务" }));
     await screen.findByText("运行中 · HTTP 明文");
+    fireEvent.click(screen.getByRole("button", { name: "复制地址" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("http://192.0.2.10:9601/mcp"));
+    copyText.mockClear();
+    expect(screen.getByRole("button", { name: "授权范围说明" })).toBeTruthy();
     expect(start).toHaveBeenCalledWith({ address: "192.0.2.10", port: 9601 });
     expect(screen.queryByText("服务器公钥证书（客户端信任用）")).toBeNull();
 

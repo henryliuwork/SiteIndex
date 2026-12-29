@@ -4,7 +4,7 @@ import { Copy, RefreshCw, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { McpHostKey, McpHostStatus, ProjectId } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../../api";
-import { Button, Card, Chip, ConfirmDialog, Input, Notice, Select, formatDateTime, useToast } from "../../components";
+import { Button, Card, Chip, ConfirmDialog, InfoTooltip, Input, Notice, Select, formatDateTime, useToast } from "../../components";
 import "./mcp-host.css";
 
 const statusQueryKey = ["mcp-host", "status"] as const;
@@ -153,7 +153,9 @@ export function McpHostSettings() {
         <div className="si-mcp-host-status-row">
           <strong>服务状态</strong>
           <Chip tone={running ? "ok" : "neutral"}>{running ? `运行中 · ${actualProtocol === "https" ? "HTTPS" : actualProtocol === "http" ? "HTTP 明文" : "协议未知"}` : "已停止"}</Chip>
-          {running ? <code className="si-mcp-host-endpoint">{status.endpoint}</code> : <span className="si-mcp-host-muted">未启动；停止后授权密钥会保留。</span>}
+          {running ? <div className="si-mcp-host-address"><span className="si-mcp-host-endpoint">{status.endpoint}</span>
+            <Button size="small" icon={<Copy size={14} />} onClick={() => void copy(status.endpoint!, "已复制连接地址。", "复制连接地址失败，请重试。")}>复制地址</Button>
+          </div> : <span className="si-mcp-host-muted">未启动；停止后授权密钥会保留。</span>}
           <Button size="small" disabled={Boolean(busy)} icon={<RefreshCw size={14} />} onClick={() => void statusQuery.refetch()}>刷新</Button>
         </div>
 
@@ -191,7 +193,7 @@ export function McpHostSettings() {
           {projects.length > 0 && <div className="si-mcp-host-create-key">
             <label className="si-mcp-host-field"><span>密钥名称</span><Input aria-label="密钥名称" value={keyLabel} placeholder="例如：备用电脑" onChange={(event) => setKeyLabel(event.target.value)} /></label>
             <label className="si-mcp-host-field"><span>授权项目</span><Select ariaLabel="授权项目" value={projectId} disabled={Boolean(busy)} options={projects.map((project) => ({ value: project.id, label: project.name }))} placeholder="选择项目" onValueChange={(value) => setProjectId(value as ProjectId)} /></label>
-            <label className="si-mcp-host-field"><span>授权范围</span><Select ariaLabel="MCP 密钥授权范围" value={access} disabled={Boolean(busy)} options={[{ value: "basic", label: "基础只读（3 项）" }, { value: "operations", label: "运营只读（13 项）" }]} onValueChange={(value) => setAccess(value as McpAccess)} /></label>
+            <div className="si-mcp-host-field"><span>授权范围 <InfoTooltip label="授权范围说明" content="基础只读可查 SKU 摘要、SEO 页面摘要和 EDM 候选。运营只读还可查项目概览、商品、库存变化、ERP、SEO 问题、内容、EDM 历史、GA4、Search Console 和待办。" /></span><Select ariaLabel="MCP 密钥授权范围" value={access} disabled={Boolean(busy)} options={[{ value: "basic", label: "基础只读（3 项）" }, { value: "operations", label: "运营只读（13 项）" }]} onValueChange={(value) => setAccess(value as McpAccess)} /></div>
             <Button disabled={!running || !projectId || !keyLabel.trim() || Boolean(busy) || projectsQuery.isLoading || projectsQuery.isError} onClick={() => void createKey()}>{busy === "create-key" ? "创建中…" : "创建密钥"}</Button>
             {!running && <small>启动服务后才能生成包含连接地址的客户端配置。</small>}
           </div>}

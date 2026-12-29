@@ -1,12 +1,22 @@
-import type { Platform, WorkspaceCreateInput } from "@siteindex/shared";
+import { SITEINDEX_SKILLS_DIR, type Platform, type WorkspaceCreateInput } from "@siteindex/shared";
 
-export const workspaceDirectoryTree = (folderName: string): string => `${folderName}/
+export const workspaceDirectoryTree = (folderName: string, enabled = true): string => !enabled ? `${folderName}/
 ├── README.md
 ├── AGENTS.md
 ├── CLAUDE.md
-├── .env
+├── ${SITEINDEX_SKILLS_DIR}/
+└── index/
+    ├── site.json
+    ├── catalog/ inventory/ seo/
+    ├── content/ ledgers/ design/
+    └── views/ reports/ logs/` : `${folderName}/
+├── README.md
+├── AGENTS.md
+├── CLAUDE.md
 ├── .gitignore
-├── workspace.json
+├── ${SITEINDEX_SKILLS_DIR}/
+│   ├── manifest.json
+│   └── presets/esp.mailchimp.md
 ├── 01-brand/
 │   ├── README.md
 │   ├── assets/
@@ -25,9 +35,6 @@ export const workspaceDirectoryTree = (folderName: string): string => `${folderN
 └── _site-index/
     ├── site.json
     ├── workspace.json
-    ├── skills/
-    │   ├── manifest.json
-    │   └── presets/esp.mailchimp.md
     └── archive/ catalog/ content/ design/ edm/ inventory/
         ledgers/ reports/ seo/ site/ views/`;
 

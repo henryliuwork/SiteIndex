@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, CircleAlert, FolderOpen, LoaderCircle, Plus, X } from "lucide-react";
+import { Check, CircleAlert, Minus, FolderOpen, LoaderCircle, Plus, X } from "lucide-react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { INIT_STEPS, type DetectResult, type FeedInspectResult, type InitStepKey, type JobResult, type Platform } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
@@ -56,23 +56,24 @@ async function readCreatedProjectPath(id: string): Promise<string | null> {
 
 function WizardSteps({ active, steps }: { active: number; steps: ReturnType<typeof getVisibleWizardSteps> }) {
   return <ol className="si-wizard-steps" aria-label="新建项目步骤">{steps.map((step, index) => <li key={step.path} className={index === active ? "active" : index < active ? "complete" : ""}>
-    {index < active ? <Link to={step.path}><Check size={13} aria-hidden="true" />{index + 1} {step.label}</Link> : <span>{index + 1} {step.label}</span>}
+    {index < active && steps[active]?.key !== "done" ? <Link to={step.path}><Check size={13} aria-hidden="true" />{index + 1} {step.label}</Link> : <span>{index + 1} {step.label}</span>}
   </li>)}</ol>;
 }
 
-function ResultLine({ label, children, tone = "ok", status }: { label: string; children: ReactNode; tone?: "ok" | "warn"; status?: string }) {
-  return <div className="si-wizard-result-line"><Check size={16} aria-hidden="true" /><strong>{label}</strong><span>{children}</span><Chip tone={tone}>{status ?? (tone === "ok" ? "已识别" : "待填写")}</Chip></div>;
+function ResultLine({ label, children, tone = "ok", status }: { label: string; children: ReactNode; tone?: "ok" | "warn" | "neutral"; status?: string }) {
+  const Icon = tone === "ok" ? Check : tone === "warn" ? CircleAlert : Minus;
+  return <div className={`si-wizard-result-line is-${tone}`}><Icon size={16} aria-hidden="true" /><strong>{label}</strong><span>{children}</span><Chip tone={tone}>{status ?? (tone === "ok" ? "已识别" : "未识别")}</Chip></div>;
 }
 
 function DetectSummary({ result }: { result: DetectResult }) {
   const sitemapRoles = { product: "商品", category: "分类", blog: "文章", index: "索引", other: "其他" } as const;
   return <div className="si-wizard-detect-list">
     <ResultLine label="跳转" status={result.redirect_status ? String(result.redirect_status) : "无跳转"}>{result.redirect_status ? result.input + " → " + result.final_url : result.final_url}</ResultLine>
-    <ResultLine label="robots.txt" status={result.robots.found ? "200" : "未找到"}>{result.robots.found ? result.robots.disallow_count + " 条 Disallow，声明 " + result.robots.sitemaps.length + " 个 sitemap" : "未找到 robots.txt"}</ResultLine>
-    <ResultLine label="Sitemap" status={result.sitemaps.length ? `${result.sitemaps.length} 个` : "未发现"}>{result.sitemaps.length ? <ul className="si-wizard-sitemaps" aria-label="Sitemap 类型">{result.sitemaps.map((item) => <li key={item.url}><code title={item.url}>{item.url}</code><Chip tone="neutral">{sitemapRoles[item.role ?? (item.type === "index" ? "index" : "other")]}</Chip><small>{item.url_count} 个 URL</small></li>)}</ul> : "未发现 Sitemap"}</ResultLine>
-    <ResultLine label="平台">{platformNames[result.platform]}（{result.platform_evidence}）{result.frontend ? " · 前台 " + result.frontend : ""}</ResultLine>
-    <ResultLine label="语言 / 币种">{result.locale ?? "未识别语言"} / {result.currency ?? "未识别币种"}</ResultLine>
-    <ResultLine label="GMC Feed" tone="ok" status={result.feed_candidates.length ? "已识别" : "可选"}>{result.feed_candidates.length ? `发现 ${result.feed_candidates.length} 个候选地址` : "未发现，可直接继续"}</ResultLine>
+    <ResultLine label="robots.txt" tone={result.robots.found ? "ok" : "neutral"} status={result.robots.found ? "200" : "未找到"}>{result.robots.found ? result.robots.disallow_count + " 条 Disallow，声明 " + result.robots.sitemaps.length + " 个 sitemap" : "未找到 robots.txt"}</ResultLine>
+    <ResultLine label="Sitemap" tone={result.sitemaps.length ? "ok" : "warn"} status={result.sitemaps.length ? `${result.sitemaps.length} 个` : "未发现"}>{result.sitemaps.length ? <ul className="si-wizard-sitemaps" aria-label="Sitemap 类型">{result.sitemaps.map((item) => <li key={item.url}><code title={item.url}>{item.url}</code><Chip tone="neutral">{sitemapRoles[item.role ?? (item.type === "index" ? "index" : "other")]}</Chip><small>{item.url_count} 个 URL</small></li>)}</ul> : "未发现 Sitemap"}</ResultLine>
+    <ResultLine label="平台" tone={result.platform === "other" ? "neutral" : "ok"}>{platformNames[result.platform]}（{result.platform_evidence}）{result.frontend ? " · 前台 " + result.frontend : ""}</ResultLine>
+    <ResultLine label="语言 / 币种" tone={result.locale && result.currency ? "ok" : "neutral"} status={Boolean(result.locale) !== Boolean(result.currency) ? "部分识别" : undefined}>{result.locale ?? "未识别语言"} / {result.currency ?? "未识别币种"}</ResultLine>
+    <ResultLine label="GMC Feed" tone={result.feed_candidates.length ? "ok" : "neutral"} status={result.feed_candidates.length ? "已识别" : "可选"}>{result.feed_candidates.length ? `发现 ${result.feed_candidates.length} 个候选地址` : "未发现，可直接继续"}</ResultLine>
   </div>;
 }
 
@@ -90,7 +91,7 @@ function FeedStats({ result }: { result: FeedInspectResult }) {
     { label: "feed 条目", value: result.items, hint: "" },
     { label: "可用 SKU", value: result.usable_skus, hint: "" },
     { label: "产品（归组后）", value: result.products, hint: "" },
-    { label: "已跳过", value: skipped, hint: "重复 id " + result.skipped.duplicate + " · 缺价格或链接 " + result.skipped.missing_price_or_link },
+    { label: "已跳过", value: skipped, hint: "重复 id " + result.skipped.duplicate + " · 缺价格或链接 " + result.skipped.missing_price_or_link + " · 缺商品 ID " + result.skipped.no_id },
   ];
   return <div className="si-wizard-stats">{stats.map((stat) => <div key={stat.label}><span>{stat.label}</span><strong>{stat.value}</strong>{stat.hint && <small>{stat.hint}</small>}</div>)}</div>;
 }
@@ -233,7 +234,9 @@ export function NewProjectWizardPage() {
   }, [activeStepKey, draft.workspaceEnabled, draft.folderName, projectRoot, targetWorkspacePath, workspaceApiAvailable, workspaceCheckAttempt]);
 
   const detectSite = async (event: FormEvent) => {
-    event.preventDefault(); setBusy(true); setError("");
+    event.preventDefault();
+    if (!draft.url.trim()) return;
+    setBusy(true); setError("");
     try {
       const projects = await queryClient.fetchQuery({ queryKey: projectQueryKeys.list, queryFn: () => api.projects.list(), staleTime: 0 });
       if (findExistingProject(projects, draft.url)) {
@@ -267,11 +270,22 @@ export function NewProjectWizardPage() {
     setFeedError("");
     setCanRetryFeed(false);
     setError("");
-    update({ feedUrls: [], feedResult: null, feedSkipped: true, autoCollectProducts: false });
+    update({ feedUrls: [], feedResult: null, feedSkipped: true, autoCollectProducts: supportsFeedlessPlatform(draft.detect?.platform) });
     navigate("/new/brand");
   };
 
+  const autoCollectEnabled = supportsFeedlessPlatform(draft.detect?.platform) && draft.autoCollectProducts;
+  const commitUsp = () => {
+    const text = uspDraft.trim();
+    if (!text) return draft.brand;
+    const brand = { ...draft.brand, usp: [...(draft.brand.usp ?? []), text] };
+    update({ brand });
+    setUspDraft("");
+    return brand;
+  };
+
   const createProject = async () => {
+    const brand = commitUsp();
     const root = draft.projectsRoot || settings.data?.projects_root || "";
     if ((!draft.feedResult || feedNeedsInspection) && !draft.feedSkipped) { setError("请先检测 Feed，或选择稍后配置。"); return; }
     if (!draft.brand.name.trim() || !draft.folderName.trim() || !root.trim()) { setError("请填写品牌名、项目文件夹名和项目根目录。"); return; }
@@ -288,7 +302,7 @@ export function NewProjectWizardPage() {
         return;
       }
       const rules = categoryUrlRules(draft.categoryRules);
-      const autoCollectProducts = supportsFeedlessPlatform(draft.detect?.platform) && draft.feedSkipped && draft.autoCollectProducts;
+      const autoCollectProducts = draft.feedSkipped && autoCollectEnabled;
       creating.current = true;
       const created = await api.projects.create({
         url: draft.detect?.final_url ?? draft.url,
@@ -298,7 +312,7 @@ export function NewProjectWizardPage() {
         sku_field: draft.skuField,
         category_depth: draft.categoryDepth,
         missing_as: draft.missingAs,
-        brand: { ...draft.brand, name: draft.brand.name.trim() },
+        brand: { ...brand, name: brand.name.trim() },
         markets: draft.market.split(/[，,]/).map((item) => item.trim()).filter(Boolean),
         projects_root: root.trim(),
         folder_name: draft.folderName.trim(),
@@ -402,8 +416,8 @@ export function NewProjectWizardPage() {
       <header><h2>输入网站地址</h2><InfoTooltip label="网站检测说明" content="检测跳转、robots.txt、Sitemap、平台、语言和币种。" /></header>
       <form className="si-wizard-url-form" onSubmit={(event) => void detectSite(event)}>
         <label className="si-sr-only" htmlFor="site-url">网站地址</label>
-        <InputWithAction action={<Button type="submit" variant="primary" disabled={busy}>{busy ? "正在检测…" : "检测"}</Button>}>
-          <Input id="site-url" className="si-mono" value={draft.url} onChange={(event) => update({ url: event.target.value, detect: null, feedUrls: [], feedResult: null, feedSkipped: false, categoryRules: "", autoCollectProducts: true })} placeholder="https://shop.example.test" />
+        <InputWithAction action={<Button type="submit" variant="primary" disabled={busy || !draft.url.trim()}>{busy ? "正在检测…" : "检测"}</Button>}>
+          <Input id="site-url" value={draft.url} onChange={(event) => update({ url: event.target.value, detect: null, feedUrls: [], feedResult: null, feedSkipped: false, categoryRules: "", autoCollectProducts: true })} placeholder="https://shop.example.test" />
         </InputWithAction>
       </form>
       {detection ? <DetectSummary result={detection} /> : <EmptyState icon={<CircleAlert size={18} />}>输入网址后检测站点信息。</EmptyState>}
@@ -415,7 +429,7 @@ export function NewProjectWizardPage() {
 
     {active === 1 && detection && <div className="si-wizard-source-layout">
       <section className="si-wizard-card si-wizard-site-summary"><h2>网址检测结果</h2><dl>
-        <div><dt>最终地址</dt><dd className="si-mono">{detection.final_url}</dd></div>
+        <div><dt>最终地址</dt><dd>{detection.final_url}</dd></div>
         <div><dt>平台</dt><dd>{platformNames[detection.platform]}{detection.frontend ? "（前台 " + detection.frontend + "）" : ""}</dd></div>
         <div><dt>robots.txt</dt><dd>{detection.robots.found ? "已读取 · " + detection.robots.disallow_count + " 条 Disallow" : "未找到"}</dd></div>
         <div><dt>Sitemap</dt><dd>{detection.sitemaps.length} 个 sitemap · {detection.total_urls.toLocaleString("zh-CN")} 个 URL</dd></div>
@@ -433,7 +447,7 @@ export function NewProjectWizardPage() {
         {supportsFeedlessPlatform(detection.platform) && draft.feedSkipped && <div className="si-wizard-auto-collect"><label><input type="checkbox" checked={draft.autoCollectProducts} onChange={(event) => update({ autoCollectProducts: event.target.checked })} />自动采集商品</label><InfoTooltip label="自动采集商品说明" content="无 GMC Feed 时，按站点平台特征（Shopify / WooCommerce / Magento）采集商品；实际结果会显示在完成页。" /></div>}
         <section className="si-wizard-card">
           <div className="si-wizard-field"><div className="si-wizard-feed-heading"><label>GMC 商品 Feed 地址</label><InfoTooltip label="Feed 地址说明" content="可添加多个 Feed，按顺序合并；同一 ID 以先出现的为准。没有地址可跳过，稍后在项目设置补充。" />{!draft.feedUrls.length && <Button onClick={() => update({ feedUrls: [""], feedResult: null, feedSkipped: false })}><Plus size={14} />添加 Feed</Button>}</div>{draft.feedUrls.map((url, index) => <InputWithAction key={index} action={<>{draft.feedUrls.length > 1 && <Button aria-label="移除此 Feed" onClick={() => { setFeedError(""); setCanRetryFeed(false); update({ feedUrls: draft.feedUrls.filter((_, itemIndex) => itemIndex !== index), feedResult: null, feedSkipped: false }); }}><X size={14} /></Button>}{index === 0 && <><Button variant="primary" disabled={busy || !url.trim()} onClick={() => void inspectFeed()}>{busy ? "正在检测…" : draft.feedResult ? "重新检测" : "检测 Feed"}</Button><Button size="small" aria-label="添加 Feed" title="添加 Feed" onClick={() => update({ feedUrls: [...draft.feedUrls, ""], feedResult: null, feedSkipped: false })}><Plus size={14} /></Button></>}</>}>
-            <Input className="si-mono" value={url} onChange={(event) => { setFeedError(""); setCanRetryFeed(false); update({ feedUrls: draft.feedUrls.map((item, itemIndex) => itemIndex === index ? event.target.value : item), feedResult: null, feedSkipped: false }); }} placeholder="https://example.com/feed.xml" aria-label={"Feed 地址 " + (index + 1)} />
+            <Input value={url} onChange={(event) => { setFeedError(""); setCanRetryFeed(false); update({ feedUrls: draft.feedUrls.map((item, itemIndex) => itemIndex === index ? event.target.value : item), feedResult: null, feedSkipped: false }); }} placeholder="https://example.com/feed.xml" aria-label={"Feed 地址 " + (index + 1)} />
           </InputWithAction>)}
             {feedError && <div className="si-wizard-feed-error" role="alert"><span>{feedError}</span>{canRetryFeed && <Button size="small" disabled={busy} onClick={() => void inspectFeed()}>{busy ? "正在重试…" : "重试"}</Button>}</div>}
             {draft.feedSkipped && detection.feed_candidates.length > 0 && <Notice tone="info" title="GMC Feed 将稍后配置">创建项目后，可在项目设置补充 Feed。</Notice>}
@@ -454,7 +468,7 @@ export function NewProjectWizardPage() {
 
     {active === 2 && detection && <>
       {duplicateProject && <DuplicateProjectNotice project={duplicateProject} />}
-      {draft.feedSkipped && (supportsFeedlessPlatform(detection.platform) && draft.autoCollectProducts ? <Notice tone="info" title="商品自动采集已启用">创建时会尝试从站点采集商品，结果会显示在完成页。</Notice> : <Notice tone="warn" title="尚未配置 GMC Feed">创建项目后可在项目设置补充。未配置 Feed 时，首次商品同步会跳过；配置 Feed 后可运行每日同步。</Notice>)}
+      {draft.feedSkipped && (autoCollectEnabled ? <Notice tone="info" title="商品自动采集已启用">创建时会尝试从站点采集商品，结果会显示在完成页。</Notice> : <Notice tone="warn" title="尚未配置 GMC Feed">创建项目后可在项目设置补充。未配置 Feed 时，首次商品同步会跳过；配置 Feed 后可运行每日同步。</Notice>)}
       <div className="si-wizard-brand-layout">
         <section className="si-wizard-card">
           <header className="si-wizard-card-heading"><h2>品牌信息</h2><InfoTooltip label="品牌信息用途" content="将写入项目配置和 README，供 Agent 读取；创建后仍可修改。" /></header>
@@ -466,7 +480,8 @@ export function NewProjectWizardPage() {
             <label className="si-wizard-field">文案调性<input className="si-text-field" value={draft.brand.voice ?? ""} onChange={(event) => update({ brand: { ...draft.brand, voice: event.target.value } })} /></label>
           </div>
           <div className="si-wizard-field si-wizard-usp"><span>核心卖点</span><div className="si-wizard-usp-list">{draft.brand.usp?.map((item) => <Chip key={item}>{item}<button type="button" aria-label={"删除卖点 " + item} onClick={() => update({ brand: { ...draft.brand, usp: draft.brand.usp?.filter((value) => value !== item) } })}>×</button></Chip>)}
-            <input value={uspDraft} onChange={(event) => setUspDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); if (uspDraft.trim()) update({ brand: { ...draft.brand, usp: [...(draft.brand.usp ?? []), uspDraft.trim()] } }); setUspDraft(""); } }} placeholder="输入后按 Enter 添加" aria-label="添加核心卖点" />
+            <input value={uspDraft} onChange={(event) => setUspDraft(event.target.value)} onBlur={commitUsp}
+              onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); commitUsp(); } }} placeholder="输入后按 Enter 添加" aria-label="添加核心卖点" />
           </div></div>
         </section>
         <section className="si-wizard-card si-wizard-location-card">
@@ -478,12 +493,15 @@ export function NewProjectWizardPage() {
         </section>
       </div>
       {error && <p className="si-form-error" role="alert">{error}</p>}
-      <footer className="si-wizard-actions"><Button onClick={() => navigate("/new/source")}>上一步</Button><Button variant="primary" onClick={() => workspaceApiAvailable ? navigate("/new/agent-workspace") : void createProject()} disabled={busy || !canContinueFeed || Boolean(duplicateProject)}>{busy ? "正在创建…" : workspaceApiAvailable ? "下一步：Agent 工作区" : "创建项目"}</Button></footer>
+      <footer className="si-wizard-actions"><Button onClick={() => navigate("/new/source")}>上一步</Button><Button variant="primary" onClick={() => {
+        if (workspaceApiAvailable) { commitUsp(); navigate("/new/agent-workspace"); }
+        else void createProject();
+      }} disabled={busy || !canContinueFeed || Boolean(duplicateProject)}>{busy ? "正在创建…" : workspaceApiAvailable ? "下一步：Agent 工作区" : "创建项目"}</Button></footer>
     </>}
 
     {activeStepKey === "agent-workspace" && detection && <>
       {duplicateProject && <DuplicateProjectNotice project={duplicateProject} />}
-      {draft.feedSkipped && <Notice tone="warn" title="尚未配置 GMC Feed">创建项目后可在项目设置补充。未配置 Feed 时，首次商品同步会跳过；配置 Feed 后可运行每日同步。</Notice>}
+      {draft.feedSkipped && !autoCollectEnabled && <Notice tone="warn" title="尚未配置 GMC Feed">创建项目后可在项目设置补充。未配置 Feed 时，首次商品同步会跳过；配置 Feed 后可运行每日同步。</Notice>}
       <div className="si-wizard-workspace-layout">
         <section className="si-wizard-card si-wizard-workspace-settings">
           <header className="si-wizard-card-heading"><h2>Agent 工作区</h2><InfoTooltip label="Agent 工作区说明" content="默认创建目录与平台预设；关闭后只创建项目数据。" /></header>
@@ -498,7 +516,7 @@ export function NewProjectWizardPage() {
             <label><input type="checkbox" checked={draft.workspaceEspPresets.includes("mailchimp")} onChange={(event) => update({ workspaceEspPresets: event.target.checked ? [...new Set([...draft.workspaceEspPresets, "mailchimp"])] : draft.workspaceEspPresets.filter((preset) => preset !== "mailchimp") })} />Mailchimp</label>
           </fieldset>
           <div className={`si-wizard-workspace-check is-${workspaceCheck.state}`} role={workspaceCheck.state === "not-empty" || workspaceCheck.state === "error" ? "alert" : "status"} aria-live="polite">
-            {!draft.workspaceEnabled ? "Agent 工作区已关闭，不会创建预览中的目录。" : workspaceCheck.state === "checking" ? "正在检查目标目录是否为空…" : workspaceCheck.message ?? "等待检查目标目录。"}
+            {!draft.workspaceEnabled ? "仅创建项目数据和内置 Skill。" : workspaceCheck.state === "checking" ? "正在检查目标目录是否为空…" : workspaceCheck.message ?? "等待检查目标目录。"}
             {draft.workspaceEnabled && workspaceCheck.state === "error" && <Button size="small" onClick={() => setWorkspaceCheckAttempt((attempt) => attempt + 1)}>重试</Button>}
           </div>
           {draft.workspaceEnabled && workspaceCheck.state === "not-empty" && <p className="si-form-error" role="alert">{workspaceCheck.message}</p>}
@@ -507,14 +525,14 @@ export function NewProjectWizardPage() {
         <section className="si-wizard-card si-wizard-workspace-tree">
           <h2>将生成的目录树</h2>
           <code className="si-mono">{targetWorkspacePath || previewPath}</code>
-          <pre>{workspaceDirectoryTree(draft.folderName || "[项目文件夹]")}</pre>
+          <pre>{workspaceDirectoryTree(draft.folderName || "[项目文件夹]", draft.workspaceEnabled)}</pre>
         </section>
       </div>
       <footer className="si-wizard-actions"><Button onClick={() => navigate("/new/brand")}>上一步</Button><Button variant="primary" onClick={() => void createProject()} disabled={busy || !canContinueFeed || Boolean(duplicateProject) || (draft.workspaceEnabled && workspaceCheck.state !== "empty")}>{busy ? "正在创建…" : "创建项目"}</Button></footer>
     </>}
 
     {activeStepKey === "done" && draft.created && <div className="si-wizard-done-layout">
-      {draft.feedSkipped && !(supportsFeedlessPlatform(draft.detect?.platform) && draft.autoCollectProducts) && <Notice tone="warn" title="项目未配置 GMC Feed">创建项目后可在项目设置补充。未配置 Feed 时，首次商品同步会跳过；配置 Feed 后可运行每日同步。完成页会显示每一步的实际结果。</Notice>}
+      {draft.feedSkipped && !autoCollectEnabled && <Notice tone="warn" title="项目未配置 GMC Feed">创建项目后可在项目设置补充。未配置 Feed 时，首次商品同步会跳过；配置 Feed 后可运行每日同步。完成页会显示每一步的实际结果。</Notice>}
       {draft.created.path ? null : <p className="si-form-error" role="alert">项目已创建，但暂时无法读取实际路径。请重试读取，路径读取成功后即可打开文件夹。</p>}
       <section className="si-wizard-card si-wizard-progress-card">
         <header className="si-wizard-progress-heading"><h1>{allSucceeded ? "项目创建完成" : hasFinishedFailures ? "创建完成，但有步骤失败" : completionStatus === "skipped" ? "创建完成，部分步骤已跳过" : completionStatus === "incomplete" ? "项目创建未完成" : "正在创建 " + draft.brand.name}</h1><Chip tone={hasFinishedFailures ? "danger" : allSucceeded ? "ok" : completionStatus === "skipped" || completionStatus === "incomplete" ? "warn" : "info"}>{hasFinishedFailures ? "需处理" : allSucceeded ? "完成" : completionStatus === "skipped" ? "有步骤跳过" : completionStatus === "incomplete" ? "未完成" : completedCount + " / " + INIT_STEPS.length}</Chip></header>
@@ -532,7 +550,7 @@ export function NewProjectWizardPage() {
         {globalFailure && <p className="si-form-error" role="alert">{globalFailure}</p>}
         <div className="si-wizard-done-actions"><Link className="si-button si-button-primary" to={"/p/" + draft.created.id}>打开项目</Link><Link className="si-button" to={"/p/" + draft.created.id + "/runs"}>查看同步与运行</Link>{!draft.created.path && <Button disabled={busy} onClick={() => void retryReadCreatedPath()}>{busy ? "正在读取…" : "重试读取路径"}</Button>}<Button disabled={!draft.created.path} onClick={() => void openFolder()} icon={<FolderOpen size={15} />}>打开文件夹</Button><Link className="si-button" to="/skills">把 skill 安装到 Agent 平台</Link></div>
       </section>
-      <section className="si-wizard-card si-wizard-tree-card"><h2>已生成的项目文件</h2><code className="si-mono">{draft.created.path ?? "实际项目路径暂不可用"}</code><pre>{draft.folderName + "/\n├── README.md        项目说明\n├── AGENTS.md / CLAUDE.md\n├── _agent/skills/   内置 skill\n└── index/           网站数据（SiteIndex 维护）\n    ├── site.json\n    ├── catalog/  inventory/  seo/\n    ├── content/  ledgers/  design/\n    └── views/ reports/ logs/"}</pre></section>
+      <section className="si-wizard-card si-wizard-tree-card"><h2>已生成的项目文件</h2><code className="si-mono">{draft.created.path ?? "实际项目路径暂不可用"}</code><pre>{workspaceDirectoryTree(draft.folderName, workspaceApiAvailable && draft.workspaceEnabled)}</pre></section>
     </div>}
   </div></PageFrame>;
 }

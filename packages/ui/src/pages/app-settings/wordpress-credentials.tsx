@@ -1,8 +1,9 @@
 import { useMemo, useState, type FormEvent } from "react";
+import { Close as DialogClose } from "@radix-ui/react-dialog";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProjectSummary, SiteConfig } from "@siteindex/shared";
 import { api, apiErrorDetails, apiErrorMessage, isMockApi } from "../../api";
-import { ApiErrorNotice, Button, Card, Chip, ConfirmDialog, Drawer, DrawerFooter, EmptyState, Notice, useToast } from "../../components";
+import { ApiErrorNotice, Button, Card, Chip, ConfirmDialog, Drawer, DrawerFooter, DrawerSection, InfoTooltip, EmptyState, Notice, useToast } from "../../components";
 
 type CredentialState = "configured" | "not_configured" | "needs_reentry" | "unavailable";
 interface CredentialBridge {
@@ -107,7 +108,7 @@ export function WordPressCredentialsCard() {
     try {
       await bridge.save(input);
       await refreshStatus(editing.origin);
-      toast.success("本机凭据已保存。此状态不代表 WordPress 已验证或图片上传已启用。");
+      toast.success("本机凭据已保存。此状态不代表 WordPress 已验证。");
       closeEditor();
     } catch (error) {
       toast.error("保存本机凭据失败：" + errorMessage(error, "请稍后重试"));
@@ -136,11 +137,11 @@ export function WordPressCredentialsCard() {
 
   return (
     <Card className="si-app-settings-card si-wp-credentials-card">
-      <h2>WordPress 图片托管凭据</h2>
+      <div className="si-wp-credentials-title">
+        <h2>WordPress 图片托管凭据</h2>
+        <InfoTooltip label="本机凭据存储说明" content="凭据仅在本机加密保存，不写入项目文件。保存不会验证账号。更换设备或从旧版迁移时需重新录入，确认保存后可手动移除旧配置中的凭据。" />
+      </div>
       {isMockApi && <Notice tone="info" title="浏览器 mock 模式">此表单仅用于界面演示；输入不会保存到本机或项目文件。</Notice>}
-      <Notice tone="info" title="本机安全存储">
-        凭据只保存在当前设备的加密存储中，不会写入项目文件或云盘。保存状态只表示本机有凭据，不会测试账号密码。
-      </Notice>
 
       {targetsQuery.isLoading && <div role="status" className="si-wp-loading">正在检查 WordPress 图片托管项目…</div>}
       {targetsQuery.isError && <ApiErrorNotice label="WordPress 图片托管项目读取失败。" error={targetsQuery.error} onRetry={() => void targetsQuery.refetch()} />}
@@ -181,34 +182,29 @@ export function WordPressCredentialsCard() {
         );
       })}
 
-      <Notice tone="warn" title="图片上传尚未开放">
-        保存本机凭据不会启用图片上传。媒体准备任务尚未就绪，目前不能从 EDM 页面发起或替换 WordPress 媒体。
-      </Notice>
-      <Notice tone="info" title="旧配置与更换设备">
-        软件不会读取、扫描或删除旧的 <code>.env</code> 文件。请在上方重新录入并确认“本机凭据已保存”后，再手动从旧配置中移除凭据。更换电脑后需要在新设备重新配置。
-      </Notice>
-
       <Drawer
         open={Boolean(editing)}
         onOpenChange={(open) => { if (!open) closeEditor(); }}
         title={editingState === "configured" ? "替换 WordPress 凭据" : "配置 WordPress 凭据"}
-        description={editing ? `${editing.origin} · 关联项目：${editing.projects.join("、")}` : undefined}
+        description={editing?.origin}
         width="standard"
         hasUnsavedChanges={Boolean(editing && (username.trim() || applicationPassword.trim()))}
         footer={
           <DrawerFooter>
-            <Button onClick={closeEditor} disabled={saving}>取消</Button>
+            <DialogClose asChild><Button disabled={saving}>取消</Button></DialogClose>
             <Button variant="primary" type="submit" form="si-wp-credential-form" disabled={saving}>{saving ? "保存中…" : "保存到本机"}</Button>
           </DrawerFooter>
         }
       >
-        <form id="si-wp-credential-form" className="si-wp-credential-form" onSubmit={(event) => void saveCredentials(event)}>
-          <label htmlFor="si-wp-username">WordPress 用户名</label>
-          <input id="si-wp-username" className="si-setting-input" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required />
-          <label htmlFor="si-wp-application-password">应用程序密码</label>
-          <input id="si-wp-application-password" data-testid="app-settings-wordpress-application-password" className="si-setting-input" type="password" autoComplete="new-password" value={applicationPassword} onChange={(event) => setApplicationPassword(event.target.value)} required />
-          <small>提交后输入框会清空。密码不会回显，也不会写入项目文件。</small>
-        </form>
+        <DrawerSection title="登录凭据" meta={editing?.projects.join("、")}>
+          <form id="si-wp-credential-form" className="si-wp-credential-form" onSubmit={(event) => void saveCredentials(event)}>
+            <label htmlFor="si-wp-username">WordPress 用户名</label>
+            <input id="si-wp-username" className="si-setting-input" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required />
+            <label htmlFor="si-wp-application-password">应用程序密码</label>
+            <input id="si-wp-application-password" data-testid="app-settings-wordpress-application-password" className="si-setting-input" type="password" autoComplete="new-password" value={applicationPassword} onChange={(event) => setApplicationPassword(event.target.value)} required />
+            <small>提交后输入框会清空。密码不会回显，也不会写入项目文件。</small>
+          </form>
+        </DrawerSection>
       </Drawer>
       <ConfirmDialog
         open={Boolean(pendingDelete)}

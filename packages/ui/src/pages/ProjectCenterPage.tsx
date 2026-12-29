@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
@@ -8,7 +8,7 @@ import { Link, useNavigate } from "react-router-dom";
 import type { CreateWorkspaceOnlyInput, Kpi, ListQuery, ProjectSummary, RunLog, SeoIssue, WorkspaceCreateInput } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerKeyValueList, DrawerList, DrawerSection, DrawerState, EmptyState, formatDateTime, InfoTooltip, Input, InputWithAction, KpiCard, Notice, PageFrame, PageHeader, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerFooter, DrawerKeyValueList, DrawerList, DrawerSection, DrawerState, EmptyState, formatDateTime, InfoTooltip, Input, InputWithAction, KpiCard, Notice, PageFrame, PageHeader, Segmented, useToast } from "../components";
 import { feedConfigurationStatus, projectWarningAction } from "./project-center/feed-action";
 import { WorkspaceImportCheckDialog } from "./project-center/workspace-import-dialog";
 import { WorkspaceUpdateDialog } from "../components/workspace-update-dialog";
@@ -24,7 +24,7 @@ type ScheduleVerification = {
 type ScheduleVerificationDisplay = { state: "pending" } | { state: "complete"; result: ScheduleVerification } | { state: "error"; message: string };
 
 const jobNames: Record<string, string> = {
-  daily: "每日同步", weekly: "每周同步", monthly: "每月归档", validate: "数据校验",
+  init: "初始化项目", media: "处理图片", daily: "每日同步", weekly: "每周同步", monthly: "每月归档", validate: "数据校验",
   readme: "刷新 README", design: "提取设计规范", "index-check": "检查收录", views: "更新视图",
 };
 
@@ -41,12 +41,12 @@ function statusLabel(project: ProjectSummary): string {
 }
 
 function projectWarning(project: ProjectSummary): { tone: "warn" | "danger"; lines: string[] } | null {
-  const lines = [...project.warnings];
+  const lines = project.warnings.filter((line) => project.storage_location !== "known_cloud_sync" || !/云同步目录|第三方同步目录/.test(line));
   const stale = project.sync.at !== null && Date.now() - new Date(project.sync.at).getTime() > 36 * 60 * 60 * 1000;
   if (stale) lines.unshift("超过 36 小时未同步");
   if (project.sync.state === "failed") lines.unshift("最近一次同步失败");
   if (lines.length === 0 && project.attention === 0 && project.sync.state !== "partial") return null;
-  if (lines.length === 0) lines.push("有数据待处理");
+  if (lines.length === 0 && project.attention === 0) lines.push("有数据待处理");
   return { tone: project.sync.state === "failed" ? "danger" : "warn", lines };
 }
 
@@ -59,11 +59,15 @@ function formatRunTime(value: string): string {
   return formatDateTime(value);
 }
 
+function formatRunMessage(message: string) {
+  return message.replaceAll("unknown 库存", "待确认库存");
+}
+
 function runSummary(run: RunLog): string {
-  if (run.errors?.length) return run.errors[0] ?? "有错误需要处理";
+  if (run.errors?.length) return formatRunMessage(run.errors[0] ?? "有错误需要处理");
   const counts = run.counts;
   if (!counts || Object.keys(counts).length === 0) return run.status === "ok" ? "无变化" : "运行已结束";
-  const labels: Record<string, string> = { restock: "到货", out_of_stock: "缺货", oos: "缺货", price: "调价", new: "上新", removed: "移除" };
+  const labels: Record<string, string> = { unknown: "待确认库存", restock: "到货", out_of_stock: "缺货", oos: "缺货", price: "调价", new: "上新", removed: "移除" };
   return Object.entries(counts).slice(0, 4).map(([name, count]) => (name === "restock" ? "+" : name === "out_of_stock" || name === "oos" ? "−" : "") + count + " " + (labels[name] ?? name)).join(" · ");
 }
 
@@ -111,7 +115,7 @@ function RunDetail({ run, onCopyDiagnostic }: { run: ProjectRunLog; onCopyDiagno
             ariaLabel="运行错误列表"
             items={run.errors.map((error, index) => ({
               key: `${index}-${error.slice(0, 24)}`,
-              primary: error,
+              primary: formatRunMessage(error),
             }))}
           />
         </DrawerSection>
@@ -177,10 +181,13 @@ function ProjectRow({
   const detailQuery = useQuery({ queryKey: projectQueryKeys.detail(project.id), queryFn: () => api.projects.get(project.id) });
   const knownCloudSync = project.storage_location === "known_cloud_sync";
   const warning = projectWarning(project);
-  const feedStatus = feedConfigurationStatus(detailQuery.data?.config.crawl.feed_url);
+  const crawl = detailQuery.data?.config.crawl;
+  const feedStatus = feedConfigurationStatus(crawl?.feed_url, crawl?.auto_collect_products);
   const warningAction = projectWarningAction(project, feedStatus);
-  const showWarning = warning !== null || warningAction === "feed";
-  const warningLines = warning?.lines ?? ["尚未配置有效的商品 Feed。"];
+  const showFeed = warningAction === "feed" && !knownCloudSync;
+  const showWarning = warning !== null || showFeed;
+  const warningLines = warning?.lines ?? [];
+  if (showFeed && !warningLines.some((line) => /feed/i.test(line))) warningLines.push("尚未配置有效的商品 Feed。");
   const canImportCheckForProject = canImportCheck && !knownCloudSync;
   const canUpdateDirectoryForProject = canUpdateDirectory && !knownCloudSync;
   const chips = [
@@ -193,7 +200,7 @@ function ProjectRow({
         <div className="si-project-row-identity">
           <div className="si-project-row-title-line">
             <Link to={"/p/" + project.id} className="si-project-title">{project.name}</Link>
-            <Chip tone={warning?.tone ?? (project.sync.state === "ok" ? "ok" : "neutral")}>{statusLabel(project)}</Chip>
+            <Chip tone={statusTone(project.sync.state)}>{statusLabel(project)}</Chip>
           </div>
           <span className="si-project-domain">{project.domain} · {platformNames[project.platform]}</span>
         </div>
@@ -243,11 +250,15 @@ function ProjectRow({
       {knownCloudSync && <Notice className="si-project-storage-notice" tone="warn" title="已识别第三方同步目录 · 只读">当前版本仅支持查看。需要继续操作时，请手动复制到本机存储后重新添加；SiteIndex 不会自动迁移或删除项目文件。</Notice>}
       {scheduleVerification && <p className={"si-project-schedule-verification" + (scheduleVerification.state === "error" || (scheduleVerification.state === "complete" && scheduleVerification.result.state === "error") ? " is-error" : "")} role="status">{scheduleVerificationLabel(scheduleVerification)}</p>}
       {showWarning && <div className={"si-project-warning si-project-warning-" + (warning?.tone ?? "warn")}>
-        <div>{warningLines.map((line) => <span key={line}>{line}</span>)}{detailQuery.isError && <small>{apiErrorMessage(detailQuery.error, "暂时无法读取 Feed 配置。")}</small>}</div>
+        <div>
+          {warningLines.map((line) => <span key={line}>{line}</span>)}
+          {project.attention > 0 && <Link to={`/p/${project.id}/seo`}>{project.attention} 条 SEO 问题待处理</Link>}
+          {detailQuery.isError && <small>{apiErrorMessage(detailQuery.error, "暂时无法读取 Feed 配置。")}</small>}
+        </div>
         <div className="si-project-warning-actions">
-          {warningAction === "feed" && !knownCloudSync && <Link to={"/p/" + project.id + "/settings/config"}>填写 feed</Link>}
+          {showFeed && <Link to={"/p/" + project.id + "/settings/config?section=source"}>填写 feed</Link>}
           {warningAction === "runs" && !knownCloudSync && <Link to={"/p/" + project.id + "/runs"}>{project.sync.state === "never" ? "立即同步" : project.sync.state === "failed" || project.sync.state === "partial" ? "查看运行问题" : "查看运行记录"}</Link>}
-          {warningAction === "project" && <Link to={"/p/" + project.id}>查看项目</Link>}
+          {warningAction === "project" && warningLines.length > 0 && <Link to={"/p/" + project.id}>查看项目</Link>}
         </div>
       </div>}
     </article>
@@ -301,7 +312,18 @@ function AddExistingDialog({ open, onOpenChange, onAdded, returnFocusRef }: { op
           <Dialog.Description className="si-dialog-description">选择本机存储中的 SiteIndex 项目文件夹。未显示同步目录提示不代表路径已验证为本机。</Dialog.Description>
           <form onSubmit={submit} aria-busy={saving}>
             <label className="si-field-label" htmlFor="existing-project-path">项目文件夹路径</label>
-            <input id="existing-project-path" className="si-text-field" autoFocus value={path} disabled={saving} onChange={(event) => setPath(event.target.value)} placeholder="D:\\SiteIndex\\projects\\项目名" />
+            <InputWithAction action={<Button type="button" disabled={saving} onClick={async () => {
+              try {
+                const selected = await api.settings.chooseDirectory(path.trim() || undefined);
+                if (selected) { setPath(selected); setError(""); toast.success("项目文件夹已选择。"); }
+              } catch (cause) {
+                const message = apiErrorMessage(cause, "选择项目文件夹失败。");
+                setError(message);
+                toast.error(message);
+              }
+            }}>选择…</Button>}>
+              <Input id="existing-project-path" autoFocus value={path} disabled={saving} onChange={(event) => setPath(event.target.value)} placeholder="D:\SiteIndex\projects\项目名" />
+            </InputWithAction>
             {error && <p className="si-form-error" role="alert">{error}</p>}
             {saving && <p className="si-muted" role="status" aria-live="polite">正在读取项目…</p>}
             <div className="si-dialog-actions">
@@ -414,7 +436,7 @@ function CreateWorkspaceDialog({
         <Dialog.Description className="si-dialog-description">生成 Agent 工作区和 SiteIndex 数据目录，不执行抓取任务。</Dialog.Description>
         <form onSubmit={(event) => void submit(event)} aria-busy={saving}>
           <label className="si-field-label" htmlFor="workspace-site-url">网站地址</label>
-          <input id="workspace-site-url" className="si-text-field si-mono" value={url} disabled={saving} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.com" />
+          <input id="workspace-site-url" className="si-text-field" value={url} disabled={saving} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.com" />
           <label className="si-field-label" htmlFor="workspace-brand-name">品牌名</label>
           <input id="workspace-brand-name" className="si-text-field" value={brandName} disabled={saving} onChange={(event) => setBrandName(event.target.value)} />
           <div className="si-workspace-create-grid">
@@ -426,9 +448,9 @@ function CreateWorkspaceDialog({
           <InputWithAction action={<Button type="button" disabled={saving} onClick={async () => {
             try { const selected = await api.settings.chooseDirectory(projectsRoot || undefined); if (selected) { setProjectsRoot(selected); toast.success("项目根目录已选择。"); } }
             catch (cause) { const message = apiErrorMessage(cause, "选择项目根目录失败，请重试。"); setError(message); toast.error(message); }
-          }}>选择</Button>}><Input id="workspace-projects-root" className="si-mono" value={projectsRoot} disabled={saving} onChange={(event) => setProjectsRoot(event.target.value)} /></InputWithAction>
+          }}>选择</Button>}><Input id="workspace-projects-root" value={projectsRoot} disabled={saving} onChange={(event) => setProjectsRoot(event.target.value)} /></InputWithAction>
           <label className="si-field-label" htmlFor="workspace-folder-name">项目文件夹名</label>
-          <input id="workspace-folder-name" className="si-text-field si-mono" value={folderName} disabled={saving} onChange={(event) => setFolderName(event.target.value)} />
+          <input id="workspace-folder-name" className="si-text-field" value={folderName} disabled={saving} onChange={(event) => setFolderName(event.target.value)} />
           <div className="si-wizard-path"><span>将创建</span><code>{targetPath || "请填写项目根目录和文件夹名"}</code></div>
           {error && <p className="si-form-error" role="alert">{error}</p>}
           <section className="si-workspace-create-preview"><h3>目录预览</h3><pre>{workspaceDirectoryTree(folderName || "[项目文件夹]")}</pre></section>
@@ -439,9 +461,12 @@ function CreateWorkspaceDialog({
   </Dialog.Root>;
 }
 
-function CenterStatus({ status }: { status: ProjectSummary["sync"]["state"] }) {
-  const tone = status === "failed" ? "danger" : status === "partial" || status === "never" ? "warn" : status === "ok" ? "ok" : "neutral";
-  return <Chip tone={tone}>{status === "ok" ? "成功" : status === "failed" ? "失败" : status === "partial" ? "提醒" : status === "running" ? "运行中" : "待配置"}</Chip>;
+function statusTone(status: ProjectSummary["sync"]["state"] | RunLog["status"]) {
+  return status === "failed" ? "danger" : status === "partial" || status === "never" ? "warn" : status === "ok" ? "ok" : "neutral";
+}
+
+function CenterStatus({ status }: { status: RunLog["status"] }) {
+  return <Chip tone={statusTone(status)}>{status === "ok" ? "成功" : status === "failed" ? "失败" : status === "partial" ? "提醒" : "已跳过"}</Chip>;
 }
 
 function AttentionIssueTrailing({ project, issue }: { project: ProjectSummary; issue: SeoIssue }) {
@@ -489,7 +514,7 @@ function AttentionDetails({ project }: { project: ProjectSummary }) {
   return (
     <DrawerSection
       title={project.name}
-      meta={<Chip tone="warn">{project.attention} 条待处理</Chip>}
+      meta={project.attention > 3 ? `显示前 3 / ${project.attention} 条` : <Chip tone="warn">{project.attention} 条待处理</Chip>}
       actions={<Link className="si-button si-button-small" to={"/p/" + project.id + "/seo?status=open"}>{project.storage_location === "known_cloud_sync" ? "查看问题" : "去处理"}</Link>}
     >
       {project.storage_location === "known_cloud_sync" && <p className="si-center-attention-readonly" role="note">已识别为第三方同步目录；提醒仅可查看。</p>}
@@ -507,7 +532,7 @@ function AttentionDetails({ project }: { project: ProjectSummary }) {
           items={issues.map((issue) => ({
             key: `${project.id}:${issue.url}:${issue.rule}`,
             primary: issue.detail,
-            secondary: issue.last_seen,
+            secondary: <><span>{issue.url}</span> · {issue.last_seen}</>,
             trailing: <AttentionIssueTrailing project={project} issue={issue} />,
           }))}
         />
@@ -530,6 +555,13 @@ function AttentionList({ projects }: { projects: ProjectSummary[] }) {
   );
 }
 
+type ProjectCardRow = { id: string; card: ReactNode };
+const projectColumns: ColumnDef<ProjectCardRow>[] = [{
+  id: "project", header: "项目", enableHiding: false, enableSorting: false,
+  meta: { width: 800, grow: 1, text: "single", cellTitle: false },
+  cell: ({ row }) => row.original.card,
+}];
+
 export function ProjectCenterPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -538,9 +570,11 @@ export function ProjectCenterPage() {
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: () => api.settings.get() });
   const registered = projectsQuery.data ?? [];
   const projects = registered.filter((project) => !project.load_error);
-  const failedProjects = registered.filter((project) => project.load_error);
-  const primary = projects[0];
-  const scheduleQuery = useQuery({ queryKey: ["schedule", primary?.id], queryFn: () => api.schedule.get(primary!.id), enabled: Boolean(primary) });
+  const [view, setView] = useState<"projects" | "runs">("projects");
+  const schedules = useQueries({ queries: projects.map(({ id }) => ({
+    queryKey: ["schedule", id], queryFn: () => api.schedule.get(id),
+  })) });
+  const failedSchedule = schedules.find((schedule) => schedule.isError);
   const projectIdsKey = projects.map((project) => project.id).join(",");
   const runsQuery = useQuery<ProjectRunLog[]>({
     queryKey: ["runs", "center-recent", projectIdsKey],
@@ -560,7 +594,7 @@ export function ProjectCenterPage() {
         .sort((a, b) => b.started_at.localeCompare(a.started_at))
         .slice(0, 6);
     },
-    enabled: projects.length > 0,
+    enabled: view === "runs" && projects.length > 0,
   });
   const [addExistingOpen, setAddExistingOpen] = useState(false);
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
@@ -568,6 +602,7 @@ export function ProjectCenterPage() {
   const toast = useToast();
   const [settingRoot, setSettingRoot] = useState(false);
   const [selectedRun, setSelectedRun] = useState<ProjectRunLog | null>(null);
+  const [projectQuery, setProjectQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
   const [runQuery, setRunQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
   const [attentionExpanded, setAttentionExpanded] = useState(false);
   const [projectToRemove, setProjectToRemove] = useState<ProjectSummary | null>(null);
@@ -581,7 +616,7 @@ export function ProjectCenterPage() {
     { id: "project_name", accessorKey: "project_name", header: "项目", meta: { width: 148, grow: 0, minWidth: 120, text: "single" }, cell: ({ row }) => <span className="si-run-project">{row.original.project_name}</span>, enableSorting: true },
     { id: "job", accessorKey: "job", header: "任务", meta: { width: 112, grow: 0, minWidth: 100, text: "single" }, cell: ({ row }) => <span>{jobNames[row.original.job] ?? row.original.job}</span>, enableSorting: true },
     { id: "summary", accessorFn: runSummary, header: "执行摘要", enableSorting: false, meta: { width: 280, grow: 1, minWidth: 200, text: "single" }, cell: ({ row }) => <span className="si-run-summary">{runSummary(row.original)}</span> },
-    { id: "status", accessorKey: "status", header: "状态", enableSorting: false, meta: { width: 96, grow: 0, minWidth: 88, text: "single" }, cell: ({ row }) => <CenterStatus status={row.original.status === "ok" ? "ok" : row.original.status === "failed" ? "failed" : row.original.status === "partial" ? "partial" : "never"} /> },
+    { id: "status", accessorKey: "status", header: "状态", enableSorting: false, meta: { width: 96, grow: 0, minWidth: 88, text: "single" }, cell: ({ row }) => <CenterStatus status={row.original.status} /> },
   ], []);
   const runs = useMemo(() => {
     const source = [...(runsQuery.data ?? [])];
@@ -594,9 +629,12 @@ export function ProjectCenterPage() {
 
   const totalAttention = projects.reduce((sum, project) => sum + project.attention, 0);
   const newOutOfStock = projects.reduce((sum, project) => sum + project.today.oos, 0);
-  const nextRun = scheduleQuery.data?.next_runs[0];
-  const nextJob = scheduleQuery.isLoading ? "正在读取计划" : scheduleQuery.isError ? "计划读取失败" : nextRun ? (jobNames[nextRun.job] ?? nextRun.job) : "暂无计划";
-  const nextTime = nextRun?.at ? formatDateTime(nextRun.at) : "—";
+  const mostOos = projects.filter((project) => project.today.oos > 0).sort((a, b) => b.today.oos - a.today.oos)[0];
+  const nextRun = schedules.flatMap(({ data }, index) => (data?.next_runs ?? [])
+    .flatMap(({ at, job }) => at ? [{ at, job, project: projects[index]!.name }] : []))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
+  const nextTime = schedules.some((schedule) => schedule.isLoading) ? "正在读取…"
+    : nextRun ? formatDateTime(nextRun.at) : failedSchedule ? "读取失败" : "暂无计划";
   const configuredRoot = settingsQuery.data?.projects_root?.trim();
   const needsRootSetup = settingsQuery.isError || (!settingsQuery.isLoading && !configuredRoot);
   const projectRoot = settingsQuery.isLoading ? "正在读取项目根目录…" : settingsQuery.isError ? "项目根目录读取失败" : configuredRoot ? configuredRoot.replaceAll("/", "\\") : "尚未设置";
@@ -672,8 +710,8 @@ export function ProjectCenterPage() {
   const metrics: Kpi[] = [
     { key: "projects", label: "项目", value: String(projects.length) },
     { key: "attention", label: "待处理提醒", value: String(totalAttention), tone: totalAttention ? "warn" : "default" },
-    { key: "today-oos", label: "今日新缺货 SKU", value: String(newOutOfStock), tone: newOutOfStock ? "danger" : "default", link: primary ? "/p/" + primary.id + "/products" : undefined },
-    { key: "next-run", label: "下一个定时任务", value: scheduleQuery.isLoading ? "正在读取…" : scheduleQuery.isError ? "读取失败" : nextTime === "—" ? "暂无计划" : nextTime + " · " + (primary?.name ?? ""), hint: nextJob },
+    { key: "today-oos", label: "今日新缺货 SKU", value: String(newOutOfStock), tone: newOutOfStock ? "danger" : "default", link: mostOos ? "/p/" + mostOos.id + "/products" : undefined },
+    { key: "next-run", label: "下一个定时任务", value: nextTime, hint: nextRun ? `${nextRun.project} · ${jobNames[nextRun.job] ?? nextRun.job}` : undefined },
   ];
 
   return (
@@ -690,32 +728,34 @@ export function ProjectCenterPage() {
       {workspaceCapabilities.explainEmptyWorkspaceUnavailable && <Notice tone="info" title="Agent 工作区暂不可用">桌面端尚未接入空工作区创建和目录检查操作；现有项目添加与普通新建流程仍可使用。</Notice>}
       {settingsQuery.isError && <ApiErrorNotice className="si-center-query-error" label="项目根目录读取失败。" error={settingsQuery.error} onRetry={() => void settingsQuery.refetch()} />}
       {projectsQuery.isLoading ? <div className="si-page-loading" role="status">正在加载项目…</div> : projectsQuery.isError ? <ApiErrorNotice page label="项目列表加载失败。" error={projectsQuery.error} onRetry={() => void projectsQuery.refetch()} /> : <>
-        {failedProjects.map((project) => <Notice key={project.id} tone="warn" title={project.name + "：项目加载失败"} action={api.projects.remove && <Button onClick={() => setProjectToRemove(project)}>移除登记</Button>}>{project.path}：{project.load_error}</Notice>)}
-      <div className="si-center-kpis">
+        <div className="si-center-kpis">
           {metrics.slice(0, 3).map((metric) => metric.key === "attention"
             ? <KpiCard key={metric.key} metric={metric} onClick={() => setAttentionExpanded((expanded) => !expanded)} ariaExpanded={attentionExpanded} ariaControls="si-center-attention-panel" />
             : <KpiCard key={metric.key} metric={metric} />)}
           <div className="si-center-kpi-with-retry">
             <KpiCard metric={metrics[3]!} />
-            {scheduleQuery.isError && <ApiErrorNotice className="si-center-query-error" label="定时计划加载失败。" error={scheduleQuery.error} onRetry={() => void scheduleQuery.refetch()} />}
+            {failedSchedule && <ApiErrorNotice className="si-center-query-error" label="部分定时计划读取失败。" error={failedSchedule.error} onRetry={() => schedules.forEach((schedule) => { if (schedule.isError) void schedule.refetch(); })} />}
           </div>
         </div>
-        <section className="si-project-list" aria-label="项目列表">
-          {projects.length === 0 ? <div className="si-project-empty"><EmptyState icon={<FolderOpen size={22} />} title="还没有项目">新建项目，或添加本机存储中已有的 SiteIndex 项目文件夹。</EmptyState></div> : (
-            projects.map((project) => <ProjectRow
-              key={project.id}
-              project={project}
-              onOpenFolder={(path) => void openFolder(path)}
-              onRemove={(target) => setProjectToRemove(target)}
-              onImportCheck={(target) => setProjectForImportCheck(target)}
-              onUpdateDirectory={(target) => setProjectForDirectoryUpdate(target)}
-              canImportCheck={workspaceCapabilities.importCheckAvailable}
-              canUpdateDirectory={workspaceCapabilities.updateDirectoryAvailable}
-              scheduleVerification={scheduleVerifications[project.id]}
-            />)
+        <Segmented<"projects" | "runs"> ariaLabel="项目中心视图" value={view} onChange={setView}
+          options={[{ value: "projects", label: "项目列表" }, { value: "runs", label: "最近运行" }]} />
+        {view === "projects" ? <section className="si-project-list" aria-label="项目列表">
+          {registered.length === 0 ? <div className="si-project-empty"><EmptyState icon={<FolderOpen size={22} />} title="还没有项目">新建项目，或添加本机存储中已有的 SiteIndex 项目文件夹。</EmptyState></div> : (
+            <DataTable<ProjectCardRow> tableId="project-center.projects" columns={projectColumns} total={registered.length}
+              query={projectQuery} onQueryChange={setProjectQuery} getRowId={(project) => project.id}
+              showHeader={false} showColumnSettings={false} showPagination={false} rowHeight={80}
+              rows={registered.map((project) => ({
+                id: project.id,
+                card: project.load_error
+                  ? <Notice tone="warn" title={project.name + "：项目加载失败"} action={api.projects.remove && <Button onClick={() => setProjectToRemove(project)}>移除登记</Button>}>{project.path}：{project.load_error}</Notice>
+                  : <ProjectRow project={project} onOpenFolder={openFolder} onRemove={setProjectToRemove}
+                      onImportCheck={setProjectForImportCheck} onUpdateDirectory={setProjectForDirectoryUpdate}
+                      canImportCheck={workspaceCapabilities.importCheckAvailable}
+                      canUpdateDirectory={workspaceCapabilities.updateDirectoryAvailable}
+                      scheduleVerification={scheduleVerifications[project.id]} />,
+              }))} />
           )}
-        </section>
-        <section className="si-recent-runs" aria-label="最近运行">
+        </section> : <section className="si-recent-runs" aria-label="最近运行">
           {runsQuery.isLoading ? <>
             <div className="si-recent-heading"><h2>最近运行</h2><span className="si-muted" role="status">正在读取…</span></div>
             <p className="si-recent-state" role="status">正在加载运行记录…</p>
@@ -734,7 +774,7 @@ export function ProjectCenterPage() {
             onQueryChange={setRunQuery}
             onRowClick={setSelectedRun}
             getRowId={(run) => `${run.project_id}:${run.run_id}`}
-            height={138}
+            height="fill"
             rowHeight={40}
             showHeader={true}
             showPagination={false}
@@ -742,7 +782,7 @@ export function ProjectCenterPage() {
               <h2>最近运行</h2>
             </div>}
           />}
-        </section>
+        </section>}
       </>}
       <Drawer open={attentionExpanded} onOpenChange={setAttentionExpanded} title="待处理提醒">
         <AttentionList projects={projects} />
@@ -768,7 +808,8 @@ export function ProjectCenterPage() {
         confirmLabel={removingProject ? "移除中…" : "移除项目"}
         onConfirm={removeProject}
       />
-      <Drawer open={Boolean(selectedRun)} onOpenChange={(open) => { if (!open) setSelectedRun(null); }} title="运行详情">
+      <Drawer open={Boolean(selectedRun)} onOpenChange={(open) => { if (!open) setSelectedRun(null); }} title="运行详情"
+        footer={selectedRun && <DrawerFooter><Button variant="primary" onClick={() => navigate(`/p/${selectedRun.project_id}/runs?run=${encodeURIComponent(selectedRun.run_id)}`)}>查看完整运行步骤</Button></DrawerFooter>}>
         {selectedRun && <RunDetail run={selectedRun} onCopyDiagnostic={(run) => {
           void api.shell.copyText(formatRunDiagnosticText(run))
             .then(() => toast.success("已复制运行诊断信息。"))
