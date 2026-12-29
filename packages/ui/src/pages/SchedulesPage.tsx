@@ -1,11 +1,10 @@
 import { useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
-import { RefreshCw } from "lucide-react";
-import type { ListQuery, ProjectSummary, RunLog, ScheduleState, ScheduleVerification, SystemTaskRow } from "@siteindex/shared";
+import type { ListQuery, ProjectSummary, RunLog, ScheduleState, ScheduleVerification, ScheduleRuntimeStatus } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
 import { projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Card, Chip, DataTable, EmptyState, formatDateTime, Notice, PageFrame, PageHeader, Select, TableSection, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerFooter, DrawerList, DrawerSection, DrawerState, EmptyState, formatDateTime, Notice, PageFrame, PageHeader, Popover, Select, TableSection, useToast } from "../components";
 import { sortRows } from "../components/utils";
 import type { ColumnDef } from "@tanstack/react-table";
 import "./schedules/page.css";
@@ -28,6 +27,9 @@ const jobLabels: Record<string, string> = {
   monthly: "每月归档",
   "index-check": "检查收录",
   views: "更新视图",
+  init: "项目初始化",
+  design: "提取设计规范",
+  media: "图片 URL 处理",
 };
 
 function nextRun(schedule: ScheduleState): { job: string; at: string } | null {
@@ -44,6 +46,12 @@ function runStatus(run: RunLog): { label: string; tone: "ok" | "warn" | "danger"
   return { label: "已跳过", tone: "neutral" };
 }
 
+function weeklyTime({ days, time }: ScheduleState["config"]["weekly"]) {
+  if (!days?.length) return time;
+  const labels = days.map((day) => "日一二三四五六日"[day]);
+  return `${days.length === 1 ? "周" : ""}${labels.join("、")} ${time}`;
+}
+
 function ScheduleCadence({ enabled, time }: { enabled: boolean; time: string }) {
   return <div className="si-schedule-cadence">
     <Chip tone={enabled ? "ok" : "neutral"}>{enabled ? "已启用" : "已停用"}</Chip>
@@ -57,14 +65,22 @@ type ScheduleVerificationUiState = {
   error: string;
 };
 
-function ScheduleStatusCell({ registered, verification }: {
+function ScheduleStatusCell({ project, registered, runtimeMode, verification }: {
+  project: ProjectSummary;
   registered: boolean;
+  runtimeMode?: ScheduleRuntimeStatus["mode"];
   verification?: ScheduleVerificationUiState;
 }) {
-  const result = verification?.result ?? null;
-  const error = verification?.error ?? "";
-  const state = result?.state ?? (registered ? "ok" : "unregistered");
-  const status = state === "ok" ? { label: result?.mode === "resident" ? "驻留调度正常" : result?.mode === "system_task" ? "系统任务已注册" : "运行模式未确认", tone: result?.mode ? "ok" as const : "neutral" as const }
+  const result = verification?.result;
+  const error = verification?.error;
+  if (project.is_runner === false && !error && result?.state !== "error") {
+    const label = project.runner_device ? `${project.runner_device} 执行` : "未指定本机";
+    return <Chip tone="neutral"><span className="si-schedule-device" title={label}>{label}</span></Chip>;
+  }
+  const state = error ? "error" : result?.state ?? (registered ? "ok" : "unregistered");
+  // 旧桥接的校验结果可能缺少 mode，不能据此认定系统任务已注册。
+  const mode = result ? result.mode : runtimeMode === "resident" ? "resident" : "system_task";
+  const status = state === "ok" ? { label: mode === "resident" ? "驻留调度正常" : mode === "system_task" ? "系统任务已注册" : "运行模式未确认", tone: mode ? "ok" as const : "neutral" as const }
     : state === "unregistered" ? { label: "未注册", tone: "warn" as const }
       : state === "path_mismatch" ? { label: "路径不一致", tone: "warn" as const }
         : state === "orphaned" ? { label: "路径不存在", tone: "warn" as const }
@@ -72,121 +88,92 @@ function ScheduleStatusCell({ registered, verification }: {
 
   return <div className="si-schedule-status-cell">
     <Chip tone={status.tone}>{status.label}</Chip>
-    {(result?.message || error) && <small className={error || result?.state === "error" ? "si-schedule-status-error" : "si-schedule-status-message"} role={error || result?.state === "error" ? "alert" : "status"}>{error || result?.message}</small>}
+    {(result?.message || error) && <small title={error || result?.message} className={error || result?.state === "error" ? "si-schedule-status-error" : "si-schedule-status-message"} role={error || result?.state === "error" ? "alert" : "status"}>{error || result?.message}</small>}
   </div>;
 }
 
-function SystemTaskStatus(task: SystemTaskRow) {
-  if (task.systemState === "Running") return { label: "运行中", tone: "info" as const };
-  if (task.systemState === "Disabled") return { label: "已禁用", tone: "warn" as const };
-  return { label: "就绪", tone: "ok" as const };
-}
+const quickJobs = ["daily", "weekly", "validate", "readme"] as const;
 
-function SystemTaskConsistency(task: SystemTaskRow) {
-  if (task.configMatches === true) return { label: "与配置一致", tone: "ok" as const };
-  if (task.configMatches === false) return { label: "与配置不一致", tone: "warn" as const };
-  return { label: "无关联配置", tone: "neutral" as const };
-}
-
-function TaskPager({ index, count, onChange, label }: { index: number; count: number; onChange: (index: number) => void; label: string }) {
-  if (count <= 1) return null;
-  return <div className="si-schedule-task-pager">
-    <span aria-live="polite">{label} {index + 1} / {count}</span>
-    <Button disabled={index === 0} onClick={() => onChange(index - 1)}>上一条</Button>
-    <Button disabled={index >= count - 1} onClick={() => onChange(index + 1)}>下一条</Button>
-  </div>;
-}
-
-function SystemTasksSection({ projects }: { projects: ProjectSummary[] }) {
+function RunMenu({ project }: { project: ProjectSummary }) {
   const toast = useToast();
-  const [taskIndex, setTaskIndex] = useState(0);
-  const tasksQuery = useQuery({
-    queryKey: ["schedule", "system-tasks"],
-    queryFn: () => api.schedule.listSystemTasks!(),
-    enabled: typeof api.schedule.listSystemTasks === "function",
-    retry: false,
-  });
-  const refreshTasks = async () => {
-    const result = await tasksQuery.refetch();
-    result.isError ? toast.error(apiErrorMessage(result.error, "系统计划任务刷新失败。")) : toast.success("系统计划任务已刷新。");
+  const [open, setOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const run = async (job: typeof quickJobs[number]) => {
+    setOpen(false);
+    setStarting(true);
+    try {
+      await api.jobs.run({ projectPath: project.path, job });
+      toast.success(`${jobLabels[job]}已启动。`);
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause, "任务启动失败。"));
+    } finally {
+      setStarting(false);
+    }
   };
-  if (typeof api.schedule.listSystemTasks !== "function") return null;
-  const projectNames = new Map(projects.map((project) => [project.id, project.name]));
-  const tasks = tasksQuery.data ?? [];
-  const visibleIndex = Math.min(taskIndex, Math.max(0, tasks.length - 1));
-
-  return <Card className="si-system-tasks" label="系统计划任务">
-    <div className="si-system-tasks-heading">
-      <div><h2>系统计划任务</h2><p>只读核对系统中的任务状态及项目计划配置。</p></div>
-      <Button icon={<RefreshCw size={14} aria-hidden="true" />} disabled={tasksQuery.isFetching} onClick={() => void refreshTasks()}>{tasksQuery.isFetching ? "刷新中…" : "刷新"}</Button>
+  return <Popover open={open} onOpenChange={setOpen}
+    trigger={<Button size="small" disabled={starting}>立即运行</Button>}>
+    <div className="si-schedule-run-menu">
+      {quickJobs.map((job) => <Button key={job} size="small" variant="quiet" onClick={() => void run(job)}>{jobLabels[job]}</Button>)}
     </div>
-    {tasksQuery.isLoading ? <p className="si-schedules-state" role="status">正在读取系统计划任务…</p>
-      : tasksQuery.isError ? <ApiErrorNotice label="系统计划任务加载失败。" error={tasksQuery.error} onRetry={() => void tasksQuery.refetch()} />
-        : tasks.length ? <><ul className="si-system-task-list">{tasks.slice(visibleIndex, visibleIndex + 1).map((task) => {
-          const status = SystemTaskStatus(task);
-          const consistency = SystemTaskConsistency(task);
-          const projectName = task.projectId ? projectNames.get(task.projectId) ?? task.projectId : "未登记项目";
-          return <li key={task.taskName} className="si-system-task-row">
-            <div className="si-system-task-main">
-              <strong>{task.taskName}</strong>
-              <span>{projectName} · {jobLabels[task.job] ?? task.job}{task.orphaned ? " · 孤立任务" : ""}</span>
-              <small>{task.triggerSummary}</small>
-            </div>
-            <div className="si-system-task-status"><Chip tone={status.tone}>{status.label}</Chip><span>下次运行：{formatDateTime(task.nextRunAt)}</span></div>
-            <div className="si-system-task-consistency"><Chip tone={consistency.tone}>{consistency.label}</Chip>
-              {task.differences.length > 0 ? <ul>{task.differences.map((difference, index) => <li key={`${task.taskName}-difference-${index}`}>{difference}</li>)}</ul> : task.configMatches === false ? <small>接口未返回差异说明。</small> : null}
-            </div>
-          </li>;
-        })}</ul><TaskPager index={visibleIndex} count={tasks.length} onChange={setTaskIndex} label="系统任务" /></> : <EmptyState title="没有系统计划任务">系统计划任务列表为空。</EmptyState>}
-  </Card>;
+  </Popover>;
 }
 
 function OrphanScheduleTasks() {
-  const queryClient = useQueryClient();
   const toast = useToast();
-  const [cleaningTask, setCleaningTask] = useState<string | null>(null);
-  const [cleanupError, setCleanupError] = useState("");
-  const [taskIndex, setTaskIndex] = useState(0);
+  const [orphanDrawerOpen, setOrphanDrawerOpen] = useState(false);
+  const [cleaningTask, setCleaningTask] = useState<string | readonly string[] | null>(null);
   const orphansQuery = useQuery({
     queryKey: ["schedule", "orphans"],
     queryFn: () => api.schedule.listOrphans!(),
     retry: false,
   });
-
-  const cleanTask = async (taskName: string) => {
-    const removeOrphan = api.schedule.removeOrphan;
-    if (!removeOrphan || cleaningTask) return;
-    setCleaningTask(taskName);
-    setCleanupError("");
+  const orphans = orphansQuery.data ?? [];
+  const cleanTasks = async (names: string | readonly string[]) => {
+    if (!api.schedule.removeOrphan || cleaningTask !== null) return;
+    setCleaningTask(names);
     try {
-      await removeOrphan(taskName);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["schedule", "orphans"] }),
-        queryClient.invalidateQueries({ queryKey: ["schedule", "system-tasks"] }),
-      ]);
-      toast.success("孤立计划任务已清理。");
+      await api.schedule.removeOrphan(names);
+      const refreshed = await orphansQuery.refetch();
+      if (refreshed.data?.length === 0) setOrphanDrawerOpen(false);
+      toast.success("残留计划任务已清理。");
     } catch (cause) {
-      const message = apiErrorMessage(cause, "清理孤立任务失败。");
-      setCleanupError(message);
-      toast.error(message);
+      toast.error(apiErrorMessage(cause, "清理残留计划任务失败。"));
     } finally {
       setCleaningTask(null);
     }
   };
+  if (orphansQuery.isError && !orphanDrawerOpen) {
+    return <ApiErrorNotice label="残留计划任务加载失败。" error={orphansQuery.error} onRetry={() => void orphansQuery.refetch()} />;
+  }
+  if (!orphans.length) return null;
 
-  const tasks = orphansQuery.data ?? [];
-  const visibleIndex = Math.min(taskIndex, Math.max(0, tasks.length - 1));
-  return <Card className="si-orphan-schedules" label="孤立任务">
-    <div className="si-orphan-schedules-heading"><div><h2>孤立任务</h2><p>这些系统计划任务指向已不存在的项目目录。</p></div></div>
-    {cleanupError && <Notice tone="error" className="si-schedule-cleanup-error">{cleanupError}</Notice>}
-    {orphansQuery.isLoading ? <p className="si-schedules-state" role="status">正在读取孤立任务…</p>
-      : orphansQuery.isError ? <ApiErrorNotice label="孤立任务加载失败。" error={orphansQuery.error} onRetry={() => void orphansQuery.refetch()} />
-        : tasks.length === 0 ? <EmptyState title="没有孤立任务">当前没有指向已删除项目目录的计划任务。</EmptyState>
-          : <><ul className="si-orphan-schedule-list">{tasks.slice(visibleIndex, visibleIndex + 1).map((task) => <li key={task.taskName}>
-            <div><strong>{task.taskName}</strong><code>{task.path}</code><span>{task.reason}</span></div>
-            {api.schedule.removeOrphan && <Button disabled={cleaningTask !== null} onClick={() => void cleanTask(task.taskName)}>{cleaningTask === task.taskName ? "清理中…" : "清理"}</Button>}
-          </li>)}</ul><TaskPager index={visibleIndex} count={tasks.length} onChange={setTaskIndex} label="孤立任务" /></>}
-  </Card>;
+  const cleanAll = (small: boolean) => api.schedule.removeOrphan && (
+    <Button variant="primary" size={small ? "small" : undefined} disabled={cleaningTask !== null || orphansQuery.isError}
+      onClick={() => void cleanTasks(orphans.map((item) => item.taskName))}>一键全部清理</Button>
+  );
+  return <>
+    <Notice tone="warn" title={`检测到 ${orphans.length} 个已移除项目的残留系统计划任务`}
+      action={<div className="si-schedule-actions">{cleanAll(true)}
+        <Button size="small" onClick={() => setOrphanDrawerOpen(true)}>查看明细</Button>
+      </div>}>
+      这些任务指向已移除或迁移的旧项目目录，仍在系统中定时触发。
+    </Notice>
+    <Drawer open={orphanDrawerOpen} onOpenChange={setOrphanDrawerOpen} width="standard" title="残留系统计划任务"
+      footer={<DrawerFooter><Button onClick={() => setOrphanDrawerOpen(false)}>关闭</Button>{cleanAll(false)}</DrawerFooter>}>
+      <DrawerState error={orphansQuery.error} errorLabel="残留计划任务加载失败。" onRetry={() => void orphansQuery.refetch()}>
+        <DrawerSection title={`待清理任务（${orphans.length}）`}>
+          <DrawerList ariaLabel="待清理任务" items={orphans.map((task) => ({
+            key: task.taskName,
+            primary: task.taskName,
+            secondary: `${task.path} · ${task.reason}`,
+            trailing: api.schedule.removeOrphan
+              ? <Button size="small" disabled={cleaningTask !== null} onClick={() => void cleanTasks(task.taskName)}>{cleaningTask === task.taskName ? "清理中…" : "清理"}</Button>
+              : undefined,
+          }))} />
+        </DrawerSection>
+      </DrawerState>
+    </Drawer>
+  </>;
 }
 
 export function SchedulesPage() {
@@ -196,7 +183,7 @@ export function SchedulesPage() {
   const [selectedProject, setSelectedProject] = useState("all");
   const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 50 });
   const [verificationByProject, setVerificationByProject] = useState<Record<string, ScheduleVerificationUiState>>({});
-  const [openUtility, setOpenUtility] = useState<"system" | "orphans" | null>(null);
+  const [authorizing, setAuthorizing] = useState(false);
   const projectsQuery = useQuery({ queryKey: projectQueryKeys.list, queryFn: () => api.projects.list() });
   const projects = projectsQuery.data ?? [];
   const scheduleQueries = useQueries({ queries: projects.map((project) => ({
@@ -215,6 +202,20 @@ export function SchedulesPage() {
     enabled: Boolean(api.schedule.status),
     retry: false,
   });
+  const reauthorize = async () => {
+    if (!api.schedule.reauthorize || authorizing) return;
+    setAuthorizing(true);
+    try {
+      const status = await api.schedule.reauthorize();
+      setVerificationByProject({});
+      await queryClient.invalidateQueries({ queryKey: ["schedule"] });
+      !status.authorization_required ? toast.success("系统计划任务已重新注册。") : toast.info("授权未完成，仍使用软件驻留调度。");
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause, "重新授权注册失败。"));
+    } finally {
+      setAuthorizing(false);
+    }
+  };
   const runVerification = async (projectId: string, repair = false) => {
     const verify = api.schedule.verify;
     if (!verify || verificationByProject[projectId]?.checking) return;
@@ -277,36 +278,78 @@ export function SchedulesPage() {
   const mode = runtimeStatusQuery.data?.mode === "system" ? "系统计划任务" : runtimeStatusQuery.data?.mode === "resident" ? "软件常驻（关闭软件后不执行）" : undefined;
 
   const columns: ColumnDef<ScheduleProjectRow, unknown>[] = [
-    { id: "project", accessorFn: (row) => `${row.project.name} ${row.project.domain}`, header: "项目", meta: { width: 180, grow: 0, minWidth: 150, text: "clamp2" }, cell: ({ row }) => <div className="si-schedule-project"><strong>{row.original.project.name}</strong><small>{row.original.project.domain}</small></div> },
-    { id: "daily", accessorFn: (row) => row.schedule?.config.daily.time ?? "", header: "每日同步", meta: { width: 156, grow: 0, minWidth: 144, text: "single" }, cell: ({ row }) => row.original.schedule ? <ScheduleCadence enabled={row.original.schedule.config.daily.enabled} time={row.original.schedule.config.daily.time} /> : row.original.scheduleError ? <ApiErrorNotice label="计划读取失败。" error={row.original.scheduleError} onRetry={row.original.refetchSchedule} /> : <span className="si-muted">正在读取…</span> },
-    { id: "weekly", accessorFn: (row) => row.schedule?.config.weekly.time ?? "", header: "每周抓取", meta: { width: 156, grow: 0, minWidth: 144, text: "single" }, cell: ({ row }) => row.original.schedule ? <ScheduleCadence enabled={row.original.schedule.config.weekly.enabled} time={row.original.schedule.config.weekly.time} /> : row.original.scheduleError ? <span className="si-muted">—</span> : <span className="si-muted">正在读取…</span> },
-    { id: "system_status", accessorFn: (row) => row.schedule?.registered ? "已注册" : "未注册", header: "系统计划任务", meta: { width: 200, grow: 0, minWidth: 180 }, cell: ({ row }) => row.original.scheduleError ? <span className="si-muted">读取失败</span> : row.original.schedule ? <ScheduleStatusCell registered={row.original.schedule.registered} verification={verificationByProject[row.original.project.id]} /> : <span className="si-muted">正在读取…</span> },
-    { id: "last_run", accessorFn: (row) => row.lastRun?.finished_at ?? row.lastRun?.started_at ?? "", header: "最近一次运行", meta: { width: 196, grow: 0, minWidth: 180, text: "single" }, cell: ({ row }) => row.original.historyError ? <ApiErrorNotice label="运行记录读取失败。" error={row.original.historyError} /> : row.original.historyLoading ? <span className="si-muted">正在读取…</span> : row.original.lastRun ? <div className="si-schedule-last-run"><Chip tone={runStatus(row.original.lastRun).tone}>{runStatus(row.original.lastRun).label}</Chip><time>{formatDateTime(row.original.lastRun.finished_at ?? row.original.lastRun.started_at)}</time></div> : <span className="si-muted">暂无运行记录</span> },
-    { id: "next_run", accessorFn: (row) => row.schedule ? nextRun(row.schedule)?.at ?? "" : "", header: "下一次运行", meta: { width: 210, grow: 1, minWidth: 180, text: "single" }, cell: ({ row }) => row.original.scheduleError ? <span className="si-muted">—</span> : row.original.schedule ? nextRun(row.original.schedule) ? <span>{nextRun(row.original.schedule)!.job} · {formatDateTime(nextRun(row.original.schedule)!.at)}</span> : <span className="si-muted">暂无计划</span> : <span className="si-muted">正在读取…</span> },
-    { id: "actions", accessorFn: (row) => row.project.id, header: "操作", enableSorting: false, meta: { width: 208, grow: 0, minWidth: 200, text: "single", sticky: "right", align: "end" }, cell: ({ row }) => {
+    {
+      id: "project", accessorFn: (row) => `${row.project.name} ${row.project.domain}`, header: "项目",
+      meta: { width: 116, grow: 2, minWidth: 108, text: "clamp2" },
+      cell: ({ row: { original: { project } } }) => <div className="si-schedule-project"><strong>{project.name}</strong><small>{project.domain}</small></div>,
+    },
+    {
+      id: "daily", accessorFn: (row) => row.schedule?.config.daily.time ?? "", header: "每日同步",
+      meta: { width: 100, grow: 1, minWidth: 100 },
+      cell: ({ row: { original } }) => original.schedule
+        ? <ScheduleCadence {...original.schedule.config.daily} />
+        : original.scheduleError ? <ApiErrorNotice label="计划读取失败。" error={original.scheduleError} onRetry={original.refetchSchedule} /> : <span className="si-muted">正在读取…</span>,
+    },
+    {
+      id: "weekly", accessorFn: (row) => row.schedule ? weeklyTime(row.schedule.config.weekly) : "", header: "每周抓取",
+      meta: { width: 116, grow: 1, minWidth: 116 },
+      cell: ({ row: { original } }) => original.schedule
+        ? <ScheduleCadence enabled={original.schedule.config.weekly.enabled} time={weeklyTime(original.schedule.config.weekly)} />
+        : <span className="si-muted">{original.scheduleError ? "—" : "正在读取…"}</span>,
+    },
+    {
+      id: "system_status", accessorFn: (row) => row.project.is_runner === false ? row.project.runner_device ?? "未指定本机" : row.schedule?.registered ? "已注册" : "未注册",
+      header: "调度状态", meta: { width: 144, grow: 1, minWidth: 144, text: "single" },
+      cell: ({ row: { original } }) => original.scheduleError ? <span className="si-muted">读取失败</span> : original.schedule
+        ? <ScheduleStatusCell project={original.project} registered={original.schedule.registered} runtimeMode={runtimeStatusQuery.data?.mode} verification={verificationByProject[original.project.id]} />
+        : <span className="si-muted">正在读取…</span>,
+    },
+    {
+      id: "last_run", accessorFn: (row) => row.lastRun?.finished_at ?? row.lastRun?.started_at ?? "", header: "最近一次运行",
+      meta: { width: 148, grow: 2, minWidth: 144 },
+      cell: ({ row: { original: { historyError, historyLoading, lastRun } } }) => {
+        if (historyError) return <ApiErrorNotice label="运行记录读取失败。" error={historyError} />;
+        if (!lastRun) return <span className="si-muted">{historyLoading ? "正在读取…" : "暂无运行记录"}</span>;
+        const status = runStatus(lastRun);
+        return <div className="si-schedule-last-run">
+          <div><Chip tone={status.tone}>{status.label}</Chip>{jobLabels[lastRun.job]}</div>
+          <time>{formatDateTime(lastRun.finished_at ?? lastRun.started_at)}</time>
+        </div>;
+      },
+    },
+    {
+      id: "next_run", accessorFn: (row) => row.schedule ? nextRun(row.schedule)?.at ?? "" : "", header: "下一次运行",
+      meta: { width: 130, grow: 1, minWidth: 126 },
+      cell: ({ row: { original } }) => {
+        if (!original.schedule) return <span className="si-muted">{original.scheduleError ? "—" : "正在读取…"}</span>;
+        const next = nextRun(original.schedule);
+        return next ? <div className="si-schedule-next-run">{next.job}<time>{formatDateTime(next.at)}</time></div> : <span className="si-muted">暂无计划</span>;
+      },
+    },
+    { id: "actions", accessorFn: (row) => row.project.id, header: "操作", enableSorting: false, meta: { width: 224, grow: 1, minWidth: 224, sticky: "right", align: "end" }, cell: ({ row }) => {
       const project = row.original.project;
       const verification = verificationByProject[project.id];
       const checking = verification?.checking ?? false;
       const canVerify = typeof api.schedule.verify === "function";
-      return <div className="si-schedule-row-actions">
+      return <div className="si-schedule-actions">
+        <RunMenu project={project} />
         {canVerify && <Button size="small" disabled={checking} onClick={(event) => { event.stopPropagation(); void runVerification(project.id); }}>{checking ? "校验中…" : "校验"}</Button>}
-        {canVerify && verification?.result?.repairable === true && ["unregistered", "error", "path_mismatch"].includes(verification.result.state) && <Button size="small" variant="primary" disabled={checking} onClick={(event) => { event.stopPropagation(); void runVerification(project.id, true); }}>{checking ? "修复中…" : "修复"}</Button>}
+        {canVerify && verification?.result?.repairable === true && <Button size="small" variant="primary" disabled={checking} onClick={(event) => { event.stopPropagation(); void runVerification(project.id, true); }}>{checking ? "修复中…" : "修复"}</Button>}
         <Link className="si-button si-button-small" to={`/p/${project.id}/runs`}>去配置</Link>
       </div>;
     } },
   ];
 
   const openProjectRuns = (row: ScheduleProjectRow) => navigate(`/p/${row.project.id}/runs`);
-  const hasSystemTasks = typeof api.schedule.listSystemTasks === "function";
-  const hasOrphans = typeof api.schedule.listOrphans === "function";
-  return <PageFrame kind="global" scroll="table" header={<PageHeader title="项目任务" meta={mode ? `当前模式：${mode}` : undefined} actions={<>
-    {hasSystemTasks && <Button aria-controls="si-schedule-system-panel" aria-expanded={openUtility === "system"} onClick={() => setOpenUtility((current) => current === "system" ? null : "system")}>系统计划任务</Button>}
-    {hasOrphans && <Button aria-controls="si-schedule-orphans-panel" aria-expanded={openUtility === "orphans"} onClick={() => setOpenUtility((current) => current === "orphans" ? null : "orphans")}>孤立任务</Button>}
-  </>} />}>
+  return <PageFrame kind="global" scroll="table" header={<PageHeader title="项目任务" meta={mode ? `当前模式：${mode}` : undefined} />}>
     <div className="si-page si-schedules-page">
     {runtimeStatusQuery.isError && <Notice tone="error" title="计划任务运行模式读取失败。">{apiErrorMessage(runtimeStatusQuery.error, "请稍后重试。")}</Notice>}
-    {hasSystemTasks && <section id="si-schedule-system-panel" className="si-schedule-utility" hidden={openUtility !== "system"} aria-label="系统计划任务列表">{openUtility === "system" && <SystemTasksSection projects={projects} />}</section>}
-    {hasOrphans && <section id="si-schedule-orphans-panel" className="si-schedule-utility" hidden={openUtility !== "orphans"} aria-label="孤立任务列表">{openUtility === "orphans" && <OrphanScheduleTasks />}</section>}
+    {runtimeStatusQuery.data?.authorization_required && typeof api.schedule.reauthorize === "function" && (
+      <Notice tone="warn" action={<Button size="small" variant="primary" disabled={authorizing} onClick={() => void reauthorize()}>重新授权注册</Button>}>
+        注册系统计划任务需要重新授权。
+      </Notice>
+    )}
+    {typeof api.schedule.listOrphans === "function" && <OrphanScheduleTasks />}
     {projectsQuery.isLoading ? <EmptyState title="正在加载项目计划…">正在读取项目及其计划配置。</EmptyState>
       : projectsQuery.isError ? <ApiErrorNotice page label="项目列表加载失败。" error={projectsQuery.error} onRetry={() => void projectsQuery.refetch()} />
         : projects.length === 0 ? <EmptyState title="还没有项目">添加项目后会在这里汇总计划任务。</EmptyState>
@@ -320,7 +363,7 @@ export function SchedulesPage() {
             getRowId={(row) => row.project.id}
             onRowClick={openProjectRuns}
             height="fill"
-            rowHeight={56}
+            rowHeight={76}
             toolbar={<div className="si-schedule-filter"><span>按项目筛选</span><Select ariaLabel="按项目筛选" value={selectedProject} options={[{ value: "all", label: "全部项目" }, ...projects.map((project) => ({ value: project.id, label: project.name }))]} onValueChange={(value) => { setSelectedProject(value); setQuery((current) => ({ ...current, page: 1 })); }} /></div>}
             emptyTitle="没有找到所选项目"
             emptyDescription="请选择其他项目，或改为查看全部项目。"
