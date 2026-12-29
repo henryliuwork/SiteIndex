@@ -157,6 +157,19 @@ export function resolveEdmExportAttempt(
   }
 }
 
+/** 仅由用户核对另存位置后触发。正在执行的请求仍由完成回调释放。 */
+export function resumeEdmExportAfterReview(projectId: string): boolean {
+  const storage = getStorage();
+  if (!storage || inMemoryAttempts.get(projectId)?.state === "pending") return false;
+  try {
+    storage.removeItem(storageKey(projectId));
+    if (storage.getItem(storageKey(projectId)) !== null) return false;
+  } catch { return false; }
+  inMemoryAttempts.delete(projectId);
+  publish(projectId);
+  return true;
+}
+
 export function resetEdmExportRetryStateForTest(): void {
   inMemoryAttempts.clear();
 }

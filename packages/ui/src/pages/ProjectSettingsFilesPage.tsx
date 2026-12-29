@@ -1,11 +1,12 @@
-import { useMemo, useState } from "react";
+import { useImperativeHandle, useMemo, useState, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
+import { PATHS, pathsFor, SITEINDEX_SKILLS_DIR } from "@siteindex/shared";
 import type { FileCheck, FileKind, FileStatus, ListQuery, RepairAction, ValidationReport } from "@siteindex/shared";
 import type { ColumnDef } from "@tanstack/react-table";
 import { api, apiErrorMessage } from "../api";
 import { projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, DetailPanel, formatDateTime, InfoTooltip, ProjectHeader, ProjectTabPanel, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerFooter, DrawerSection, DrawerKeyValueList, SummaryLine, SearchInput, TableToolbar, formatDateTime, InfoTooltip, ProjectHeader, ProjectTabPanel, useToast } from "../components";
 import "./project-settings-files/page.css";
 
 const settingsTabs = [
@@ -27,14 +28,16 @@ function summarize(files: FileCheck[]): ValidationReport["summary"] {
 }
 
 function groupFor(file: FileCheck): string {
-  if (file.path === "README.md" || file.path.startsWith("_agent/") || file.path === "index/site.json") return "配置与说明";
-  if (file.path.startsWith("index/catalog/")) return "商品目录";
-  if (file.path.startsWith("index/inventory/")) return "库存";
-  if (file.path.startsWith("index/seo/")) return "SEO";
-  if (file.path.startsWith("index/content/")) return "内容";
-  if (file.path.startsWith("index/views/")) return "页面视图";
-  if (file.path.startsWith("index/design/")) return "设计规范";
-  if (file.path.startsWith("index/edm/")) return "EDM";
+  const relative = file.path.replace(/\\/g, "/");
+  const root = [pathsFor("workspace").index, PATHS.index].find(dir => relative.startsWith(dir + "/"));
+  const path = root ? relative.slice(root.length + 1) : relative;
+  if (path.startsWith(SITEINDEX_SKILLS_DIR + "/") || /^(skills|_agent)\//.test(path)
+    || path === PATHS.agentsMd || path === PATHS.claudeMd || path === "context-brief.md") return "Agent 与 Skill";
+  if (path.startsWith("archive/")) return "归档与其他";
+  if (path === PATHS.readme || /^(site\.json|\.runner\.json|\.lock|site\/|design\/)/.test(path)) return "核心配置";
+  if (/^(catalog|inventory|views|erp)\//.test(path)) return "商品与库存";
+  if (/^(seo|content|analytics|gsc)\//.test(path)) return "SEO 与内容";
+  if (/^(ledgers|edm|todos)\//.test(path) || file.kind === "ledger") return "台账";
   return "归档与其他";
 }
 
@@ -63,7 +66,11 @@ function repairLabel(action: RepairAction): string {
   return actionLabels[action] ?? "修复";
 }
 
-export function ProjectSettingsFilesPage({ embedded = false }: { embedded?: boolean } = {}) {
+export function ProjectSettingsFilesPage({ embedded = false, validationRef, onValidatingChange }: {
+  embedded?: boolean;
+  validationRef?: RefObject<(() => Promise<void>) | null>;
+  onValidatingChange?: (validating: boolean) => void;
+} = {}) {
   const { id = "demo" } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -79,7 +86,11 @@ export function ProjectSettingsFilesPage({ embedded = false }: { embedded?: bool
   const [lastLocalCheck, setLastLocalCheck] = useState<{ path: string; checked_at: string } | null>(null);
   const report = reportQuery.data;
   const files = useMemo(() => [...(report?.files ?? []).filter((file) => !localReports[file.path]), ...Object.values(localReports).flatMap((local) => local.files)], [report, localReports]);
-  const rows = useMemo(() => makeTableRows(files), [files]);
+  const [status, setStatus] = useState<FileStatus | "total">("total");
+  const [search, setSearch] = useState("");
+  const rows = useMemo(() => makeTableRows(files.filter(file =>
+    (status === "total" || file.status === status) && file.path.toLowerCase().includes(search.toLowerCase())
+  )), [files, status, search]);
 
   const saveReport = (next: ValidationReport, path?: string) => {
     if (!path) {
@@ -94,6 +105,7 @@ export function ProjectSettingsFilesPage({ embedded = false }: { embedded?: bool
   const validateAll = async () => {
     if (validatingAll) return;
     setValidatingAll(true);
+    onValidatingChange?.(true);
     try {
       const result = await api.files.validate(id);
       saveReport(result);
@@ -102,8 +114,12 @@ export function ProjectSettingsFilesPage({ embedded = false }: { embedded?: bool
       else toast.success("全部文件校验完成。");
     } catch (error) {
       toast.error("校验失败：" + apiErrorMessage(error, "请稍后重试"));
-    } finally { setValidatingAll(false); }
+    } finally {
+      setValidatingAll(false);
+      onValidatingChange?.(false);
+    }
   };
+  useImperativeHandle(validationRef, () => validateAll);
 
   const validateFile = async (file: FileCheck) => {
     setCheckingPath(file.path);
@@ -144,8 +160,16 @@ export function ProjectSettingsFilesPage({ embedded = false }: { embedded?: bool
     } finally { setRepairingPath(null); }
   };
 
-  const openProjectFolder = async () => {
-    try { await api.shell.openPath(projectQuery.data?.summary.path ?? ""); toast.success("已打开项目文件夹。"); }
+  const openFolder = async (file: FileCheck) => {
+    const root = projectQuery.data?.summary.path;
+    if (!root) return;
+    const parts = (file.conflict_copy_path || file.path).split(/[\\/]/);
+    parts.pop();
+    if (parts.some(part => !part || part === ".." || part.includes(":"))) {
+      toast.error("文件路径无效，无法打开所在文件夹。");
+      return;
+    }
+    try { await api.shell.openPath([root.replace(/[\\/]+$/, ""), ...parts].join("/")); toast.success("已打开所在文件夹"); }
     catch (error) { toast.error("打开失败：" + apiErrorMessage(error, "请稍后重试")); }
   };
 
@@ -167,18 +191,51 @@ export function ProjectSettingsFilesPage({ embedded = false }: { embedded?: bool
   if (projectQuery.isError || !projectQuery.data) return embedded ? <section id="files" className="si-files-embedded" aria-labelledby="files-heading"><h2 id="files-heading">本地文件校验</h2><ApiErrorNotice label="项目信息加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} /></section> : <ApiErrorNotice page label="项目本地文件页面加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
   const project = projectQuery.data.summary;
   const summary = summarize(files);
-  const sectionActions = <><Button onClick={() => void openProjectFolder()}>打开项目文件夹</Button><Button variant="primary" disabled={validatingAll} onClick={() => void validateAll()}>{validatingAll ? "校验中…" : "一键校验全部"}</Button></>;
+  const sectionActions = <><Button variant="primary" disabled={validatingAll} onClick={() => void validateAll()}>{validatingAll ? "校验中…" : "校验全部并保存报告"}</Button></>;
   const filesContent = <>
     {reportQuery.isLoading ? <div className="si-query-loading" role="status">正在读取本地文件校验报告…</div> : reportQuery.isError ? <ApiErrorNotice label="本地文件校验报告加载失败。" error={reportQuery.error} onRetry={() => void reportQuery.refetch()} /> : <>
-      <section className="si-files-summary" aria-label="文件校验统计"><div><span>文件</span><strong>{summary.total}</strong></div><div><span>正常</span><strong className="is-ok">{summary.ok}</strong></div><div><span>错误</span><strong className="is-error">{summary.error}</strong></div><div><span>缺失</span><strong className="is-warn">{summary.missing}</strong></div><div><span>冲突副本</span><strong className="is-warn">{summary.conflict_copy}</strong></div><small>{report ? `上次全部校验：${formatCheckedAt(report.checked_at, report.trigger)}` : "尚无全量校验记录"}</small>{lastLocalCheck && <small>单文件校验：{lastLocalCheck.path} · {formatDateTime(lastLocalCheck.checked_at)}</small>}<InfoTooltip label="文件修复方式说明" content="重新生成只重建可抓取文件；台账可从归档恢复，其他可修复项依校验报告执行自动修复。" /></section>
-      <section className="si-files-table-card"><DataTable<FileTableRow> tableId="settings.files" scopeId={id} rows={rows} total={rows.length} columns={columns} query={tableQuery} onQueryChange={setTableQuery} onRowClick={(row) => { if (row.rowType === "file") setSelected(row.file); }} getRowId={(row) => row.rowId} height={610} rowHeight={48} showPagination={false} emptyTitle="还没有本地文件记录" emptyDescription="点击「一键校验全部」读取项目中的文件与数据状态。" /></section>
+      {/* SummaryLine 最多显示四项，全部作为同一行的清除入口。 */}
+      <div className="si-files-filters" role="group" aria-label="文件校验统计">
+        <button type="button" className="si-summary-line-item" aria-pressed={status === "total"} onClick={() => setStatus("total")}>
+          <span>全部</span><strong>{summary.total}</strong>
+        </button>
+        <SummaryLine ariaLabel="文件状态" items={(Object.keys(statusLabels) as FileStatus[]).map(key => ({
+          id: key, label: statusLabels[key], value: summary[key], active: status === key,
+          onToggle: () => setStatus(status === key ? "total" : key),
+        }))} timeNote={report ? "上次全部校验：" + formatCheckedAt(report.checked_at, report.trigger) : "尚无全量校验记录"} />
+      </div>
+      <section className="si-files-table-card"><DataTable<FileTableRow> tableId="settings.files"
+        toolbar={<TableToolbar left={<SearchInput label="搜索文件名" placeholder="搜索文件名或路径" value={search} onSearch={setSearch} />}
+          right={<>{lastLocalCheck && <small>单文件校验：{lastLocalCheck.path} · {formatDateTime(lastLocalCheck.checked_at)}</small>}
+            <InfoTooltip label="文件修复方式说明" content="重新生成只重建可抓取文件，台账可从归档恢复，其他可修复项依校验报告执行自动修复。" /></>} />}
+        scopeId={id} rows={rows} total={rows.length} columns={columns} query={tableQuery} onQueryChange={setTableQuery} onRowClick={(row) => { if (row.rowType === "file") setSelected(row.file); }} getRowId={(row) => row.rowId} height={610} rowHeight={48} showPagination={false} emptyTitle={files.length ? "没有匹配的文件" : "还没有本地文件记录"} emptyDescription={files.length ? "请调整搜索或状态筛选。" : "点击「校验全部并保存报告」读取项目中的文件与数据状态。"} /></section>
     </>}
-    <DetailPanel open={Boolean(selected)} onClose={() => setSelected(null)} title={selected?.path ?? "文件详情"}>{selected && <dl className="si-detail-list"><div><dt>类型</dt><dd>{kindLabels[selected.kind]}</dd></div><div><dt>记录数</dt><dd>{selected.records == null ? "—" : selected.records.toLocaleString("zh-CN")}</dd></div><div><dt>大小</dt><dd>{formatSize(selected.size)}</dd></div><div><dt>最近修改</dt><dd>{formatDateTime(selected.modified_at)}</dd></div><div><dt>状态</dt><dd><Chip tone={statusTones[selected.status]}>{statusLabels[selected.status]}</Chip></dd></div>{selected.rule && <div><dt>校验规则</dt><dd>{selected.rule}</dd></div>}{selected.message && <div><dt>原因</dt><dd>{selected.message}</dd></div>}{selected.line != null && <div><dt>行号</dt><dd>{selected.line.toLocaleString("zh-CN")}</dd></div>}{selected.repair && <div><dt>可用操作</dt><dd>{repairLabel(selected.repair)}</dd></div>}</dl>}</DetailPanel>
+    <Drawer open={Boolean(selected)} width="standard" onOpenChange={open => { if (!open) setSelected(null); }}
+      title={selected?.path ?? "文件详情"} description={selected ? "本地文件 · " + selected.path.replace(/[。！？]/g, "").slice(-38) : undefined}
+      footer={selected && <DrawerFooter>
+        <Button onClick={() => void openFolder(selected)}>打开所在文件夹</Button>
+        {selected.status !== "ok" && selected.repair && <Button variant={selected.repair === "delete_copy" ? "danger" : "primary"}
+          disabled={Boolean(repairingPath) || validatingAll || checkingPath === selected.path} onClick={() => void repairFile(selected)}>
+          {repairingPath ? "处理中…" : selected.repair === "autofix" ? "修复文件" : repairLabel(selected.repair)}
+        </Button>}
+      </DrawerFooter>}>
+      {selected && <DrawerSection title="校验详情"><DrawerKeyValueList items={[
+        { label: "类型", value: kindLabels[selected.kind] },
+        { label: "记录数", value: selected.records?.toLocaleString("zh-CN") ?? "—" },
+        { label: "大小", value: formatSize(selected.size) },
+        { label: "最近修改", value: formatDateTime(selected.modified_at) },
+        { label: "状态", value: <Chip tone={statusTones[selected.status]}>{statusLabels[selected.status]}</Chip> },
+        ...(selected.rule ? [{ label: "校验规则", value: selected.rule }] : []),
+        ...(selected.message ? [{ label: "原因", value: selected.message }] : []),
+        ...(selected.line != null ? [{ label: "行号", value: selected.line.toLocaleString("zh-CN") }] : []),
+        ...(selected.conflict_copy_path ? [{ label: "冲突副本", value: selected.conflict_copy_path }] : []),
+      ]} /></DrawerSection>}
+    </Drawer>
     <ConfirmDialog open={Boolean(pendingRepair)} onOpenChange={(open) => { if (!open) setPendingRepair(null); }} title="删除冲突副本？" description={`仅处理冲突副本「${pendingRepair?.conflict_copy_path ?? "路径未返回"}」，保留原文件。副本将移至项目内隔离目录，完成后显示实际位置。`} confirmLabel={repairingPath ? "处理中…" : "移至项目隔离目录"} onConfirm={() => pendingRepair?.repair ? runRepair(pendingRepair, pendingRepair.repair) : undefined} />
   </>;
 
   if (embedded) return <section id="files" className="si-files-embedded" aria-labelledby="files-heading">
-    <div className="si-files-embedded-heading"><div><h2 id="files-heading">本地文件校验</h2><p>{project.path}</p></div><div>{sectionActions}</div></div>
+    <div className="si-files-embedded-heading"><div><h2 id="files-heading">本地文件校验</h2><p>{project.path}</p></div>{!validationRef && <div>{sectionActions}</div>}</div>
     {filesContent}
   </section>;
 

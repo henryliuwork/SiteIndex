@@ -143,7 +143,7 @@ export function GroupingPreview({ projectId, rule, enabled }: { projectId: strin
   const preview = previewQuery.data;
   return <div className="si-products-grouping-preview">
     <div className="si-products-grouping-rule"><span>当前规则</span><code>{rule.type} · {rule.value}</code></div>
-    {previewQuery.isLoading ? <p role="status">正在通过 Core 计算 SKU 分组预览…</p>
+    {previewQuery.isLoading ? <p role="status">正在计算 SKU 分组预览…</p>
       : previewQuery.isError ? <ApiErrorNotice label="SKU 分组预览加载失败。" error={previewQuery.error} onRetry={() => void previewQuery.refetch()} />
         : preview ? <>
           <div className="si-products-grouping-stats"><span><strong>{preview.parents}</strong> 个父 SKU</span><span>已匹配 <strong>{preview.children}</strong> 个子 SKU</span><span>未匹配 <strong>{preview.unmatched}</strong> 个</span></div>

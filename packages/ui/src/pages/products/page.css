@@ -317,7 +317,7 @@ display: flex; flex-wrap: wrap; gap: var(--space-1);
 }
 
 .si-product-schema-pill {
-padding: var(--space-1) var(--space-2); border: 1px solid var(--color-brand-soft); border-radius: 11px; background: var(--color-brand-soft); color: var(--color-brand-strong); font-family: var(--font-mono); font-size: var(--fs-body);
+padding: var(--space-1) var(--space-2); border: 1px solid var(--color-brand-soft); border-radius: 11px; background: var(--color-brand-soft); color: var(--color-brand-strong); font-family: var(--font-sans); font-variant-numeric: tabular-nums; font-size: var(--fs-body);
 }
 
 .si-product-sku-list {
@@ -341,7 +341,7 @@ display: block; color: var(--color-muted); font-size: var(--fs-caption);
 }
 
 .si-product-sku-list code {
-color: var(--color-ink-2); font-family: var(--font-mono);
+color: var(--color-ink-2); font-family: var(--font-sans); font-variant-numeric: tabular-nums;
 }
 
 .si-tag-manager-create {
@@ -353,7 +353,7 @@ gap: var(--space-1);
 }
 
 .si-tag-manager-list {
-display: grid; max-height: 46vh; overflow: auto; margin: 0; padding: 0; list-style: none;
+display: grid; margin: 0; padding: 0; list-style: none;
 }
 
 .si-tag-manager-list li {

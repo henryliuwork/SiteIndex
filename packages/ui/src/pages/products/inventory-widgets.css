@@ -13,7 +13,7 @@ display: flex; min-height: 376px; flex-direction: column; gap: var(--space-2); p
 .si-inventory-chart-controls { display: flex; min-width: 0; align-items: flex-start; gap: var(--space-2); flex-wrap: wrap; }
 .si-inventory-trend-picker { position: relative; min-width: 150px; border: 1px solid var(--color-line); border-radius: var(--radius-control); background: var(--color-surface); }
 .si-inventory-trend-picker > summary { display: flex; min-height: var(--control-height-compact); align-items: center; justify-content: space-between; gap: var(--space-2); padding: 0 var(--space-2); color: var(--color-ink-2); font-size: var(--fs-body); cursor: pointer; list-style-position: inside; }
-.si-inventory-trend-picker > summary span { color: var(--color-muted); font-family: var(--font-mono); font-size: var(--fs-caption); }
+.si-inventory-trend-picker > summary span { color: var(--color-muted); font-family: var(--font-sans); font-variant-numeric: tabular-nums; font-size: var(--fs-caption); }
 .si-inventory-trend-picker-content { position: absolute; z-index: 10; top: calc(100% + var(--space-1)); right: 0; display: grid; min-width: 240px; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--color-line); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--shadow-pop); }
 .si-inventory-trend-search input { box-sizing: border-box; width: 100%; min-width: 0; height: var(--control-height-compact); padding: 0 var(--space-2); border: 1px solid var(--color-line); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-ink); font: var(--fs-body) var(--font-sans); }
 .si-inventory-trend-options { display: grid; max-height: 132px; gap: var(--space-1); overflow-y: auto; }
@@ -42,7 +42,7 @@ display: flex; min-height: 376px; flex-direction: column; gap: var(--space-2); p
 .si-category-rates { display: grid; gap: var(--space-3); }
 .si-category-rate { display: grid; width: 100%; grid-template-columns: minmax(86px, 1fr) minmax(56px, 1.2fr) 42px; align-items: center; gap: var(--space-2); padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; text-align: left; }
 .si-category-rate:hover .si-category-name { color: var(--color-brand-strong); text-decoration: underline; }
-.si-category-name { overflow: hidden; color: var(--color-ink-2); font-family: var(--font-mono); font-size: var(--fs-body); text-overflow: ellipsis; white-space: nowrap; }
+.si-category-name { overflow: hidden; color: var(--color-ink-2); font-family: var(--font-sans); font-variant-numeric: tabular-nums; font-size: var(--fs-body); text-overflow: ellipsis; white-space: nowrap; }
 .si-category-name small { margin-left: var(--space-1); padding: 0 var(--space-1); border-radius: var(--radius-control); background: var(--color-brand-soft); color: var(--color-brand-strong); font-family: var(--font-sans); font-size: var(--fs-caption); }
 .si-category-name .si-category-manual { background: var(--color-neutral-soft); color: var(--color-muted); }
 .si-category-no-data { color: var(--color-muted); font-size: var(--fs-body); }
@@ -51,7 +51,7 @@ display: flex; min-height: 376px; flex-direction: column; gap: var(--space-2); p
 .si-category-track, .si-rate-track { display: block; height: 7px; overflow: hidden; border-radius: 99px; background: var(--color-line-soft); }
 .si-category-track > span, .si-rate-track > span { display: block; height: 100%; border-radius: inherit; background: var(--color-brand); }
 .si-category-track > span.is-low, .si-rate-track > span.is-low { background: var(--color-warn); }
-.si-category-percent { color: var(--color-ink-2); font-family: var(--font-mono); font-size: var(--fs-body); text-align: right; }
+.si-category-percent { color: var(--color-ink-2); font-family: var(--font-sans); font-variant-numeric: tabular-nums; font-size: var(--fs-body); text-align: right; }
 .si-today-changes { display: grid; gap: 0; margin-top: var(--space-4); padding-top: var(--space-1); border-top: 1px solid var(--color-line-soft); }
 .si-today-changes h3 { margin: var(--space-2) 0 var(--space-1); color: var(--color-muted); font-size: var(--fs-body); font-weight: 600; }
 .si-today-changes-heading { display: flex; min-width: 0; align-items: center; gap: var(--space-2); }
@@ -60,8 +60,8 @@ display: flex; min-height: 376px; flex-direction: column; gap: var(--space-2); p
 .si-today-change { display: flex; min-width: 0; min-height: 39px; align-items: center; gap: var(--space-2); border-bottom: 1px solid var(--color-line-soft); color: var(--color-ink-2); font-size: var(--fs-body); }
 .si-today-change:last-child { border-bottom: 0; }
 .si-today-change > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.si-today-change strong { color: var(--color-ink); font-family: var(--font-mono); font-size: var(--fs-body); }
-.si-inventory-report { max-height: 55vh; overflow: auto; padding: var(--space-3); border: 1px solid var(--color-line-soft); border-radius: var(--radius-control); background: var(--color-subtle); color: var(--color-ink-2); font-family: var(--font-mono); font-size: var(--fs-body); line-height: 1.6; white-space: pre-wrap; }
+.si-today-change strong { color: var(--color-ink); font-family: var(--font-sans); font-variant-numeric: tabular-nums; font-size: var(--fs-body); }
+.si-inventory-report { max-height: 55vh; overflow: auto; padding: var(--space-3); border: 1px solid var(--color-line-soft); border-radius: var(--radius-control); background: var(--color-subtle); color: var(--color-ink-2); font-family: var(--font-sans); font-variant-numeric: tabular-nums; font-size: var(--fs-body); line-height: 1.6; white-space: pre-wrap; }
 .si-inventory-query-state { display: flex; min-height: var(--control-height); align-items: center; justify-content: space-between; gap: var(--space-2); margin: 0; color: var(--color-muted); font-size: var(--fs-caption); }
 .si-inventory-query-state.is-error { padding: var(--space-2); border: 1px solid var(--color-danger-soft); border-radius: var(--radius-control); background: var(--color-danger-soft); color: var(--color-danger); }
 .si-products-page .si-inventory-parent-toggle { display: inline-flex; min-height: var(--control-height); align-items: center; gap: var(--space-2); color: var(--color-ink-2); font-size: var(--fs-body); white-space: nowrap; }

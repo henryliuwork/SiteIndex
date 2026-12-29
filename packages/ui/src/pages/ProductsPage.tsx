@@ -60,7 +60,7 @@ function sameErpScope(left: ErpScope | undefined, right: ErpScope): boolean {
 
 function initialQuery(): ProductManagementQuery { return { page: 1, pageSize: 50, filters: { parent_only: true } }; }
 
-function productColumns(onOpen: (row: ProductManagementRow) => void, onOpenUrl: (url: string) => void): ColumnDef<ProductManagementRow, unknown>[] {
+function productColumns(onOpen: (row: ProductManagementRow) => void, onOpenUrl: (url: string) => void, feedless: boolean): ColumnDef<ProductManagementRow, unknown>[] {
   return [
     { id: "sku", accessorFn: (row) => row.sku, header: "SKU", meta: { width: 150, grow: 0, minWidth: 120, sticky: "left", align: "start", text: "single" }, enableHiding: false, cell: ({ row }) =>
       row.original.sku ? <CopyableCell value={row.original.sku} label="复制 SKU" toastMessage="已复制 SKU"><code className={`si-product-sku${row.original.kind === "child" ? " is-child" : ""}`}>{row.original.sku}</code></CopyableCell> : "—", enableSorting: true },
@@ -79,7 +79,7 @@ function productColumns(onOpen: (row: ProductManagementRow) => void, onOpenUrl: 
       if (status === "removed") return <Chip tone="neutral">已下架</Chip>;
       return <Chip tone={stockTone[status]}>{stockNames[status]}</Chip>;
     }, enableSorting: true },
-    { id: "source", accessorFn: (row) => row.product.source ?? "feed", header: "来源", meta: { cellTitle: false, width: 104, grow: 0, minWidth: 96, align: "start", text: "single", help: "Feed 表示商品 Feed 同步；页面发现表示从站点页面采集。" }, cell: ({ row }) => row.original.product.source === "page" ? "页面发现" : "Feed", enableSorting: false },
+    { id: "source", accessorFn: (row) => row.product.source ?? "feed", header: "来源", meta: { cellTitle: false, width: 104, grow: 0, minWidth: 96, align: "start", text: "single", help: feedless ? "无 Feed 自动采集已启用。首次及每日同步从站点页面发现商品。" : "Feed 表示商品 Feed 同步；页面发现表示从站点页面采集。" }, cell: ({ row }) => row.original.product.source === "page" ? "页面发现" : "Feed", enableSorting: false },
     { id: "days_in_status", accessorFn: (row) => row.stock?.days_in_status ?? null, header: "持续", meta: { defaultHidden: true, width: 120, grow: 0, minWidth: 112, align: "end", text: "single", help: "子 SKU 当前库存状态自最近一次状态变化起持续的天数；父 SKU 暂不展示。" }, cell: ({ row }) => <span className="si-mono">{row.original.stock ? formatInventoryTableDuration(row.original.stock) : "—"}</span>, enableSorting: true },
     { id: "online_rate_30d", accessorFn: (row) => row.stock?.online_rate_30d ?? null, header: "30 天在线率", meta: { cellTitle: false, width: 176, grow: 0, minWidth: 168, align: "end", text: "single", help: "近 30 天有记录的日期中，有货日期所占比例；无记录时不计算。" }, cell: ({ row }) => <InventoryRateCell value={row.original.stock?.online_rate_30d} />, enableSorting: true },
     { id: "history_30d", accessorFn: (row) => row.stock?.history_30d ?? "", header: "近 30 天趋势", meta: { cellTitle: false, defaultHidden: true, width: 202, grow: 0, minWidth: 202, align: "start", text: "single", help: "最近 30 个日历日每格一天，颜色表示库存状态；缺少记录的日期留空。" }, cell: ({ row }) => row.original.stock ? <InventoryHistoryCell row={row.original.stock} /> : "—", enableSorting: false },
@@ -161,7 +161,7 @@ function ProductVariantInventory({ variants }: { variants: DrawerVariant[] }) {
       default: return undefined;
     }
   }), [query.sort, variants]);
-  return <DataTable tableId="products.variant-stock" rows={sortedVariants} total={variants.length} columns={columns} query={query} onQueryChange={setQuery} getRowId={(row) => row.sku} height={380} rowHeight={52} showColumnSettings={false} showPagination={false} emptyTitle="暂无变体库存数据" emptyDescription="Core 尚未返回该产品的变体库存。" />;
+  return <DataTable tableId="products.variant-stock" rows={sortedVariants} total={variants.length} columns={columns} query={query} onQueryChange={setQuery} getRowId={(row) => row.sku} height={380} rowHeight={52} showColumnSettings={false} showPagination={false} emptyTitle="暂无变体库存数据" emptyDescription="暂无该产品的变体库存。" />;
 }
 
 function ProductOverview({ detail, row, drawerVariants, tags, isSaving, onAddTag, onCreateAndAddTag, onRemoveTag, onOpenUrl }: {
@@ -469,7 +469,7 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
                 </div>
               </div> : <InventoryHistoryCell row={row.stock} asOfDate={asOfDate} />
         ) : <InventoryHistoryCell row={row.stock} asOfDate={asOfDate} />}
-      </> : <p className="si-muted">Core 尚未返回该 SKU 的库存历史。</p>}
+      </> : <p className="si-muted">暂无该 SKU 的库存历史。</p>}
     </DrawerSection>
 
     <DrawerSection
@@ -581,7 +581,12 @@ export function ProductsPage() {
   const summaryMetric = parseSummaryMetric(searchParams.get("summary_metric"));
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [query, setQuery] = useState<ProductManagementQuery>(initialQuery);
+  const urlSearch = searchParams.get("q") ?? undefined;
+  const targetSku = searchParams.get("sku");
+  const pendingSku = useRef(targetSku);
+  const [query, setQuery] = useState<ProductManagementQuery>(() => ({ ...initialQuery(), search: urlSearch }));
+  const groupingHintKey = "siteindex:grouping-hint:" + id;
+  const [dismissedHint, setDismissedHint] = useState<string | null>(null);
   const parentPreferenceProject = useRef<string | null>(null);
   const [selectedRow, setSelectedRow] = useState<ProductManagementRow | null>(null);
   const [drawerSegment, setDrawerSegment] = useState<DrawerSegment>("overview");
@@ -736,6 +741,11 @@ export function ProductsPage() {
   const sortedRows = useMemo(() => {
     return sortRows(mergedRows, query.sort, productManagementSortValue);
   }, [mergedRows, query.sort]);
+  const openProduct = useCallback((row: ProductManagementRow) => {
+    setSelectedHistorySku("");
+    setSelectedRow(row);
+    setDrawerSegment("overview");
+  }, []);
   const columns = useMemo(() => {
     const empty = new Set<string>();
     // 默认列以父 SKU 视图判定；切到子 SKU 时保留用户已开启的列。
@@ -744,9 +754,9 @@ export function ProductsPage() {
     if (parentOnly && mergedRows.length && mergedRows.every((row) => formatProductPrice(row) === "—")) empty.add("price");
     if (parentOnly && mergedRows.length && mergedRows.every((row) => !row.stock?.last_change)) empty.add("last_change");
     if (parentOnly && mergedRows.length && mergedRows.every((row) => row.product.rating == null && row.product.review_count == null)) empty.add("rating");
-    return productColumns((row) => { setSelectedRow(row); setDrawerSegment("overview"); }, (url) => void openExternal(url))
+    return productColumns(openProduct, (url) => void openExternal(url), feedlessCollectionConfigured)
       .map((column) => empty.has(column.id ?? "") ? { ...column, meta: { ...column.meta, allEmpty: true } } : column);
-  }, [mergedRows, parentOnly]);
+  }, [mergedRows, parentOnly, openProduct, feedlessCollectionConfigured]);
   const start = query.pageSize === 0 ? 0 : (query.page - 1) * query.pageSize;
   const tableRows = filteredStockMismatch ? [] : query.pageSize === 0 ? sortedRows : sortedRows.slice(start, start + query.pageSize);
   const tableIsUpdating = Boolean((productListQuery.isFetching && productListQuery.data) || (inventoryListQuery.isFetching && inventoryListQuery.data));
@@ -756,7 +766,8 @@ export function ProductsPage() {
 
   useEffect(() => {
     parentPreferenceProject.current = null;
-    setQuery(initialQuery());
+    try { setDismissedHint(localStorage.getItem(groupingHintKey) ? groupingHintKey : null); } catch { setDismissedHint(null); }
+    setQuery({ ...initialQuery(), search: urlSearch });
     setSelectedRow(null); setDrawerSegment("overview"); setSelectedHistorySku(""); setHistoryRange(30); setTrendSelection(null); setShowDefaultCategories(null); setCategoriesExpanded(false); setTrendDrawerOpen(false); setGroupingDrawerOpen(false); setErpDrawerOpen(false); setTagDialogOpen(false); setReportOpen(false); setDeleteTag(null); setGuardAbortRunId(null);
   }, [id]);
   useEffect(() => {
@@ -766,6 +777,22 @@ export function ProductsPage() {
     setQuery((current) => current.filters?.parent_only === preferredParent ? current
       : { ...current, filters: { ...current.filters, parent_only: preferredParent } });
   }, [id, projectQuery.data, groupingEnabled]);
+  useEffect(() => {
+    pendingSku.current = targetSku;
+    setQuery(current => ({ ...current, page: 1, search: urlSearch }));
+  }, [id, urlSearch, targetSku]);
+  useEffect(() => {
+    const sku = pendingSku.current;
+    if (!sku || !projectQuery.data || tableIsUpdating || query.search !== urlSearch || !productListQuery.data
+      || parentOnly !== resolveParentSkuPreference(id, groupingEnabled, true)) return;
+    const row = sortedRows.find(item => item.sku === sku)
+      ?? sortedRows.find(item => item.product.skus.includes(sku) || item.product.product_id === sku);
+    if (!row) return;
+    pendingSku.current = null;
+    const page = query.pageSize ? Math.floor(sortedRows.indexOf(row) / query.pageSize) + 1 : 1;
+    setQuery(current => ({ ...current, page }));
+    openProduct(row);
+  }, [id, sortedRows, projectQuery.data, tableIsUpdating, productListQuery.data, query.search, query.pageSize, urlSearch, parentOnly, groupingEnabled, openProduct]);
   useEffect(() => {
     if (!activeRunId) return;
     const unsubscribeProgress = api.jobs.onProgress((progress) => { if (progress.runId === activeRunId) setSyncMessage(progress.message); });
@@ -810,7 +837,7 @@ export function ProductsPage() {
       onFilter("family_role", role === "all" ? undefined : role);
     }} />;
   const onSummaryToggle = (metric: SummaryMetric) => {
-    setQuery(initialQuery());
+    setQuery({ ...initialQuery(), filters: { parent_only: parentOnly } });
     const next = new URLSearchParams(searchParams);
     if (summaryMetric === metric) next.delete("summary_metric");
     else next.set("summary_metric", metric);
@@ -910,9 +937,11 @@ export function ProductsPage() {
     <ProjectTabPanel projectId={project.id} tab="products">
       {syncMessage && <Notice tone="info" title="库存同步进行中">{syncMessage}</Notice>}
       {guardAbortRunId && <Notice tone="warn" title="每日同步被商品消失比例保护拦截" action={<Button size="small" onClick={() => navigate(`/p/${id}/runs?run=${encodeURIComponent(guardAbortRunId)}`)}>查看运行记录</Button>}>本次同步未执行；可在运行记录中查看拦截原因。</Notice>}
-      {feedlessCollectionConfigured && <Notice tone="info" title="无 Feed 自动采集已启用">首次及每日同步自动按站点平台特征（Shopify / WooCommerce / Magento）采集商品，失败时回退商品 Sitemap/HTML。</Notice>}
-      {!groupingEnabled && <Notice tone="warn" title="父 SKU 分组尚未启用">当前按 Core 返回的独立 SKU 展示。启用规则后，产品表会显示父 SKU 汇总。<Button size="small" onClick={() => setGroupingDrawerOpen(true)}>查看规则预览</Button></Notice>}
-      {productListQuery.isFetching && productListQuery.data && <div className="si-inventory-query-state" role="status">正在更新产品列表…</div>}
+      {!groupingEnabled && dismissedHint !== groupingHintKey && <Notice tone="warn" title="父 SKU 分组尚未启用"
+        action={<Button size="small" onClick={() => setGroupingDrawerOpen(true)}>查看规则预览</Button>}
+        onDismiss={() => { setDismissedHint(groupingHintKey); try { localStorage.setItem(groupingHintKey, "1"); } catch { /* 本次访问仍保持关闭 */ } }}>
+        当前按独立 SKU 展示。启用规则后，产品表会显示父 SKU 汇总。
+      </Notice>}
       {productListQuery.isError && <ApiErrorNotice className="si-inventory-query-state" label="产品列表更新失败。" error={productListQuery.error} onRetry={() => void productListQuery.refetch()} />}
       {inventoryListQuery.isError && <ApiErrorNotice className="si-inventory-query-state" label="库存指标加载失败。" error={inventoryListQuery.error} onRetry={() => void inventoryListQuery.refetch()} />}
       {filteredStockMismatch && <Notice tone="warn" title="筛选结果暂不可显示">产品行与库存筛选结果不一致，请同步后重试。</Notice>}
@@ -923,7 +952,7 @@ export function ProductsPage() {
         </> : <span className="si-products-summary-state" role="status">{!productManagement ? "当前运行环境未提供产品管理摘要。" : productManagement.as_of ? "历史数据不足，产品管理摘要暂不可用。" : "尚无产品管理业务日期，摘要暂不可用。"}</span>}
       </div>
       {productListQuery.isLoading || inventoryListQuery.isLoading ? <div className="si-query-loading" role="status">正在加载产品与库存数据…</div> : <div className="si-products-table-frame">
-        <DataTable tableId="products.merged" scopeId={id} rows={tableIsUpdating ? [] : tableRows} total={filteredStockMismatch ? 0 : sortedRows.length} columns={columns} query={query} onQueryChange={onTableQueryChange} onRowClick={(row) => { setSelectedRow(row); setDrawerSegment("overview"); }} getRowId={(row) => row.id} height="fill" rowHeight={52} emptyTitle={tableIsUpdating ? "正在更新产品与库存…" : filteredStockMismatch ? "产品与库存行尚未对齐" : "没有匹配的产品或 SKU"} emptyDescription={tableIsUpdating ? "" : filteredStockMismatch ? "请同步后重试；当前不展示不准确的筛选结果。" : query.filters?.watched_only ? "关注分类中没有符合当前筛选条件的 SKU。" : "请修改搜索文字或筛选条件。"}
+        <DataTable tableId="products.merged" scopeId={id} rows={tableRows} total={filteredStockMismatch ? 0 : sortedRows.length} columns={columns} query={query} onQueryChange={onTableQueryChange} onRowClick={openProduct} getRowId={(row) => row.id} height="fill" rowHeight={52} emptyTitle={tableIsUpdating ? "正在更新产品与库存…" : filteredStockMismatch ? "产品与库存行尚未对齐" : "没有匹配的产品或 SKU"} emptyDescription={tableIsUpdating ? "" : filteredStockMismatch ? "请同步后重试；当前不展示不准确的筛选结果。" : query.filters?.watched_only ? "关注分类中没有符合当前筛选条件的 SKU。" : "请修改搜索文字或筛选条件。"}
           toolbar={<TableToolbar className="si-products-toolbar"
             left={<>
               <SearchInput value={query.search ?? ""} onSearch={onSearch} label="搜索产品与 SKU" placeholder="搜索 SKU、产品、变体、分类或标签" />
@@ -1011,7 +1040,7 @@ export function ProductsPage() {
       projectId={id}
       grouping={config?.sku_grouping}
       title="SKU 父子规则预览"
-      helpText="预览由 Core 计算，不代表父 SKU 的库存或在线率。"
+      helpText="分组预览不代表父 SKU 的库存或在线率。"
       onOpenSettings={openGroupingSettings}
     />
     <InventoryTrendDrawer

@@ -77,7 +77,7 @@ export function getMediaRecoveryDisplay(value: unknown, expectedSkus?: readonly 
     const result = results.get(sku);
     if (result) return { sku, status: result.status, ...(result.reason ? { reason: result.reason } : {}) };
     if (unknownSkus.has(sku)) return { sku, status: "unknown", reason: "无法确认外部处理是否已完成；请先核对图片 URL 与台账。" };
-    if (notStartedSkus.has(sku)) return { sku, status: "not_started", reason: "Core 已确认此 SKU 尚未开始处理。" };
+    if (notStartedSkus.has(sku)) return { sku, status: "not_started", reason: "已确认此 SKU 尚未开始处理。" };
     return { sku, status: "unavailable", reason: "恢复分区未覆盖此 SKU。" };
   });
 

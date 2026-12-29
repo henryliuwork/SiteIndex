@@ -264,7 +264,7 @@ export function InventoryTrendDrawer({
                       <input
                         type="checkbox"
                         checked={checked}
-                        disabled={!checked && visibleSeries.length >= MAX_TREND_CATEGORY_LIMIT}
+                        disabled={!checked && selectedSet.size >= MAX_TREND_CATEGORY_LIMIT}
                         onChange={() => onSelectedCategoriesChange(toggleTrendCategory(selection, category))}
                       />
                       <span title={display}>{display}</span>
@@ -413,7 +413,7 @@ export function InventoryTrendDrawer({
                   <tbody>
                     {categoryRows.map((item) => {
                       const activeColor = colorByCategory.get(item.category);
-                      const isShown = Boolean(activeColor);
+                      const isShown = selectedSet.has(item.category);
                       const hasSeries = seriesByCategory.has(item.category);
                       const delta = trendDeltaPp(summary.trend.dates, seriesByCategory.get(item.category)?.rates);
                       return (
@@ -423,7 +423,7 @@ export function InventoryTrendDrawer({
                               <button
                                 type="button"
                                 className={`si-trend-dot-toggle${isShown ? " is-active" : ""}`}
-                                disabled={!hasSeries || (!isShown && visibleSeries.length >= MAX_TREND_CATEGORY_LIMIT)}
+                                disabled={!hasSeries || (!isShown && selectedSet.size >= MAX_TREND_CATEGORY_LIMIT)}
                                 aria-pressed={isShown}
                                 aria-label={isShown ? `在趋势图中隐藏 ${item.label}` : `在趋势图中显示 ${item.label}`}
                                 title={isShown ? "点击在趋势图中隐藏" : "点击在趋势图中显示"}

@@ -176,12 +176,14 @@ function PreviewResults({ preview, examples, onApply, onFill }: {
           <span className="si-config-family-title"><strong>{item.sku}</strong>
             采用{basisLabels[item.chosen_basis ?? item.chosen_reason]} {item.chosen_parent}，命名规则推断为 {item.rule_parent}
           </span>
+          <Button size="small" onClick={() => onApply([{ parent: item.rule_parent, child: item.sku }])}>加入手动归组</Button>
         </li>)}</ul>
       </>}
       {!!preview.collisions?.length && <>
         <strong>父 SKU 同名跳过（{preview.collisions.length}）</strong>
         <ul>{preview.collisions.map(({ parent, children }) => <li key={parent}>
           <span className="si-config-family-title"><strong>{parent}</strong>{children.join("、") || "未提供子 SKU 明细"}</span>
+          <Button size="small" disabled={!children.length} onClick={() => onFill(children.join(", "))}>加入手动归组</Button>
         </li>)}</ul>
       </>}
     </div>}
