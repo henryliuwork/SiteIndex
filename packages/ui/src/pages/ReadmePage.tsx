@@ -28,7 +28,12 @@ export function buildReadmeEditInstruction(projectPath: string): string {
   ].join("\n");
 }
 
-function UserBlocksCard({ blocks, missingBlocks, onChange, onReset, onSave, saving }: {
+function UserBlocksHelp() {
+  return <InfoTooltip label="用户区块说明" content="这三个区块由你和 Agent 编辑，保存到项目 README.md 后不会被自动覆盖。" />;
+}
+
+function UserBlocksCard({ embedded, blocks, missingBlocks, onChange, onReset, onSave, saving }: {
+  embedded?: boolean;
   blocks: ReadmeData["user_blocks"];
   missingBlocks?: ReadmeData["missing_user_blocks"];
   onChange: (key: keyof ReadmeData["user_blocks"], value: string) => void;
@@ -36,22 +41,28 @@ function UserBlocksCard({ blocks, missingBlocks, onChange, onReset, onSave, savi
   onSave: () => void;
   saving: boolean;
 }) {
-  const fields: { key: keyof ReadmeData["user_blocks"]; label: string; rows: number; placeholder: string }[] = [
-    { key: "overview", label: "项目概况", rows: 4, placeholder: "补充项目背景、业务模式或主营品类…" },
-    { key: "focus", label: "本月重点与注意事项", rows: 3, placeholder: "记录本月目标、进行中的事项或近期注意事项…" },
-    { key: "rules", label: "工作规则与偏好", rows: 4, placeholder: "约定文案调性、命名规范、成果目录或 Agent 必遵规则…" },
+  const fields: { key: keyof ReadmeData["user_blocks"]; placeholder: string }[] = [
+    { key: "overview", placeholder: "补充项目背景、业务模式或主营品类…" },
+    { key: "focus", placeholder: "记录本月目标、进行中的事项或近期注意事项…" },
+    { key: "rules", placeholder: "约定文案调性、命名规范、成果目录或 Agent 必遵规则…" },
   ];
-  return <Card className="si-readme-card si-readme-user-card" label="README 用户区块">
-    <div className="si-readme-card-heading"><h2>用户区块</h2><InfoTooltip label="用户区块说明" content="由你和 Agent 编辑，直接持久化到项目 README.md，SiteIndex 不会自动覆盖。" /></div>
+  const content = <>
     {missingBlocks?.length ? <Notice tone="warn" title="README 段落缺失">缺少：{missingBlocks.map((key) => userBlockTitles[key]).join("、")}。保存后会补齐标题并写入内容。</Notice> : null}
-    {fields.map(({ key, label, rows, placeholder }) => <label className="si-readme-field" key={key}>
-      <span>{label}</span>
-      <textarea className="si-readme-textarea" rows={rows} value={blocks[key]} placeholder={placeholder} onChange={(event) => onChange(key, event.target.value)} aria-label={label} />
-    </label>)}
+    <div className="si-readme-fields-grid">
+      {fields.map(({ key, placeholder }) => <label className="si-readme-field" key={key}>
+        <span>{userBlockTitles[key]}</span>
+        <textarea className="si-readme-textarea" rows={4} value={blocks[key]} placeholder={placeholder} onChange={(event) => onChange(key, event.target.value)} aria-label={userBlockTitles[key]} />
+      </label>)}
+    </div>
     <div className="si-readme-edit-actions">
       <Button disabled={saving} onClick={onReset}>撤销</Button>
       <Button variant="primary" disabled={saving} onClick={onSave}>{saving ? "保存中…" : "保存"}</Button>
     </div>
+  </>;
+  if (embedded) return <div className="si-readme-user-embedded" aria-label="README 用户区块">{content}</div>;
+  return <Card className="si-readme-card si-readme-user-card" label="README 用户区块">
+    <div className="si-readme-card-heading"><h2>用户区块</h2><UserBlocksHelp /></div>
+    {content}
   </Card>;
 }
 
@@ -136,7 +147,7 @@ export function ReadmeEditorPanel({ projectId, projectPath, embedded = false }: 
 
   return <div className="si-readme-panel" id={embedded ? "readme" : undefined}>
     {embedded && <div className="si-config-card-title">
-      <h2 id="readme-heading">项目说明（README）</h2>
+      <div className="si-readme-card-heading"><h2 id="readme-heading">项目说明（README）</h2><UserBlocksHelp /></div>
       <div className="si-config-feed-actions">
         <Button size="small" onClick={() => void onOpen()}>在编辑器中打开</Button>
         <Button size="small" onClick={() => void onCopy()}>复制指令</Button>
@@ -146,6 +157,7 @@ export function ReadmeEditorPanel({ projectId, projectPath, embedded = false }: 
     {saveError && <Notice tone="warn" title="README 保存失败，草稿已保留" action={<Button onClick={() => void reload()}>重新载入</Button>}>{saveError}</Notice>}
     {readmeQuery.isLoading ? <div className="si-page-loading" role="status">正在加载 README…</div> : readmeQuery.isError || !data ? <ApiErrorNotice label="README 内容加载失败。" error={readmeQuery.error} onRetry={() => void readmeQuery.refetch()} /> : (
       <UserBlocksCard
+        embedded={embedded}
         blocks={draft}
         missingBlocks={data.missing_user_blocks}
         onChange={(key, value) => setDraft((current) => ({ ...current, [key]: value }))}

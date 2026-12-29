@@ -78,7 +78,7 @@ describe("WorkspaceUpdateDialog", () => {
     const dialog = await screen.findByRole("dialog", { name: "更新项目工作区" });
     const blogWriter = await within(dialog).findByText("siteindex-blog-writer");
     const blogWriterRow = blogWriter.closest("li");
-    expect(blogWriterRow?.textContent).toContain("内置版本 1.5.0");
+    expect(blogWriterRow?.textContent).toContain("内置版本 1.6.0");
     expect(blogWriterRow?.textContent).toContain("最新");
     expect(blogWriterRow?.textContent).not.toContain("旧版");
     const stockReport = within(dialog).getByText("siteindex-stock-report").closest("li");

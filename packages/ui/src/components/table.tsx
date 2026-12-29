@@ -28,6 +28,8 @@ declare module "@tanstack/react-table" {
     allEmpty?: boolean;
     /** 表头口径说明，显示在排序按钮之外。 */
     help?: string;
+    /** 是否在单元格外层文本容器自动挂载原始值的原生 title 提示；默认 true，自定义可视化/交互列可设为 false。 */
+    cellTitle?: boolean;
     /** 基准宽度(px)，参与 colgroup 计算。 */
     width?: number;
     /** 剩余空间分配权重：0 固定，1 次要伸缩，2 主要伸缩。默认 0。 */
@@ -426,7 +428,9 @@ export function DataTable<T, F = Record<string, unknown>>({
           const meta = cell.column.columnDef.meta;
           const text = meta?.text ?? "single";
           const titleValue = cell.getValue();
-          const title = typeof titleValue === "string" || typeof titleValue === "number" ? String(titleValue) : undefined;
+          const title = meta?.cellTitle === false
+            ? undefined
+            : typeof titleValue === "string" || typeof titleValue === "number" ? String(titleValue) : undefined;
           const textClass = text === "clamp2" ? "si-cell-2" : text === "wrap" ? "si-cell-wrap" : "si-cell-1";
           const stickyRight = meta?.sticky === "right" || cell.column.id === "actions";
           const stickyLeft = meta?.sticky === "left" && !stickyRight;
