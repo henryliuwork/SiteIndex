@@ -209,7 +209,7 @@ export function SchedulesPage() {
       const status = await api.schedule.reauthorize();
       setVerificationByProject({});
       await queryClient.invalidateQueries({ queryKey: ["schedule"] });
-      status.authorized ? toast.success("系统计划任务已重新注册。") : toast.info("授权未完成，计划任务仍处于未授权状态。");
+      !status.authorization_required ? toast.success("系统计划任务已重新注册。") : toast.info("授权未完成，仍使用软件驻留调度。");
     } catch (cause) {
       toast.error(apiErrorMessage(cause, "重新授权注册失败。"));
     } finally {
