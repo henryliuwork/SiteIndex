@@ -38,12 +38,14 @@ async function expectToast(message: string, tone: "success" | "error") {
   await waitFor(() => expect([...document.querySelectorAll(`.si-toast-${tone}`)].some((toast) => toast.textContent?.includes(message))).toBe(true));
 }
 
-async function renderSchedules(options: { failProjectList?: boolean; failScheduleFor?: string; failVerify?: boolean; withoutVerify?: boolean; withoutOrphanListing?: boolean; withoutOrphanRemoval?: boolean; withoutSystemTasks?: boolean; reverseProjects?: boolean } = {}) {
+async function renderSchedules(options: { failProjectList?: boolean; failScheduleFor?: string; failVerify?: boolean; withoutVerify?: boolean; withoutOrphanListing?: boolean; withoutOrphanRemoval?: boolean; withoutSystemTasks?: boolean; reverseProjects?: boolean; resident?: boolean; authorize?: boolean; remote?: string | null; noOrphans?: boolean; multipleOrphans?: boolean } = {}) {
   const mockApi = createMockApi();
   const sourceProjects = await mockApi.projects.list();
   const projects: ProjectSummary[] = sourceProjects.map((project, index) => ({
     ...project,
     id: index === 0 ? "cedar" : "maple",
+    is_runner: index === 0 || options.remote === undefined,
+    runner_device: index === 0 ? project.runner_device : options.remote ?? null,
     name: index === 0 ? "Cedar Shop" : "Maple Shop",
   }));
   if (options.reverseProjects) projects.reverse();
@@ -65,6 +67,23 @@ async function renderSchedules(options: { failProjectList?: boolean; failSchedul
       next_runs: [{ job: "daily", at: id === "cedar" ? "2026-10-24T03:00:00Z" : "2026-10-23T02:00:00Z" }],
     } satisfies ScheduleState;
   });
+  const status = vi.fn(async () => ({
+    mode: options.resident ? "resident" as const : "system" as const,
+    authorization_required: Boolean(options.authorize),
+  }));
+  mockApi.schedule.status = status;
+  mockApi.schedule.reauthorize = vi.fn(async () => {
+    options.authorize = false;
+    return { mode: "system" as const, authorization_required: false };
+  });
+  if (options.noOrphans) mockApi.schedule.listOrphans = vi.fn(async () => []);
+  if (options.multipleOrphans) {
+    let tasks = ["old-a", "old-b"].map((taskName) => ({ taskName, path: "C:/test/" + taskName, reason: "目录不存在" }));
+    mockApi.schedule.listOrphans = async () => tasks;
+    mockApi.schedule.removeOrphan = async (names) => {
+      tasks = tasks.filter((task) => typeof names === "string" ? task.taskName !== names : !names.includes(task.taskName));
+    };
+  }
   const verify = mockApi.schedule.verify;
   const verifySpy = verify ? vi.fn(verify) : undefined;
   if (verifySpy && verify) verifySpy.mockImplementation(async (id, options) => ({ ...await verify(id, options), mode: "system_task", repairable: true }));
@@ -136,7 +155,7 @@ describe("SchedulesPage", () => {
   });
   it.each([
     ["项目", "Cedar Shop"], ["每日同步", "Maple Shop"], ["每周抓取", "Maple Shop"],
-    ["系统计划任务", "Maple Shop"], ["最近一次运行", "Maple Shop"], ["下一次运行", "Maple Shop"],
+    ["调度状态", "Maple Shop"], ["最近一次运行", "Maple Shop"], ["下一次运行", "Maple Shop"],
   ])("sorts %s before pagination and restores the default order on the third click", async (column, firstAscending) => {
     await renderSchedules({ reverseProjects: column === "项目" });
     const firstDataRow = () => screen.getAllByRole("row").slice(1)[0];
@@ -225,30 +244,72 @@ describe("SchedulesPage", () => {
     expect(verifySpy).toHaveBeenNthCalledWith(2, "cedar", { repair: true });
   }, 15_000);
 
-  it("lists orphaned system tasks and cleans them up", async () => {
-    const { removeOrphanSpy } = await renderSchedules();
-    fireEvent.click(screen.getByRole("button", { name: /^孤立任务$/ }));
-    const region = await screen.findByRole("region", { name: "孤立任务" });
-    expect(await within(region).findByText("SiteIndex-demo-orphan")).toBeTruthy();
-
-    fireEvent.click(within(region).getByRole("button", { name: "清理" }));
-
-    expect(await within(region).findByText("没有孤立任务")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /^系统计划任务$/, expanded: false }));
-    const systemTaskRegion = await screen.findByRole("region", { name: "系统计划任务" });
-    await waitFor(() => expect(within(systemTaskRegion).queryByText("SiteIndex-demo-orphan")).toBeNull());
-    if (!removeOrphanSpy) throw new Error("orphan removal mock is missing");
-    expect(removeOrphanSpy).toHaveBeenCalledWith("SiteIndex-demo-orphan");
-    await expectToast("孤立计划任务已清理。", "success");
+  it.each([true, false])("初载按运行模式和指定设备展示调度状态，驻留=%s", async (resident) => {
+    const { verifySpy } = await renderSchedules({ resident, remote: "另一台设备" });
+    const row = within(await screen.findByRole("row", { name: /Cedar Shop/ }));
+    expect(await row.findByText(resident ? "驻留调度正常" : "系统任务已注册")).toBeTruthy();
+    expect(row.getByText("周一 04:00")).toBeTruthy();
+    expect(row.getByText("成功").parentElement?.textContent).toContain("每日同步");
+    expect(await screen.findByText("另一台设备 执行")).toBeTruthy();
+    expect(screen.queryByText(/未注册|运行模式未确认/)).toBeNull();
+    expect(verifySpy).not.toHaveBeenCalled();
   });
 
-  it("keeps orphan tasks available when the project list fails", async () => {
-    await renderSchedules({ failProjectList: true });
+  it("提供重新授权并重新加载调度状态", async () => {
+    const { mockApi } = await renderSchedules({ authorize: true, remote: null });
+    expect(await screen.findByText("未指定本机")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "重新授权注册" }));
+    expect(mockApi.schedule.reauthorize).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByText("重新授权注册")).toBeNull());
+    expect(mockApi.schedule.status).toHaveBeenCalledTimes(2);
+  });
 
+  it("从行内菜单按当前项目路径启动四种任务，保留当前路由", async () => {
+    const { mockApi, projects } = await renderSchedules();
+    const run = vi.spyOn(mockApi.jobs, "run").mockResolvedValue({ runId: "test-run" });
+    const row = await screen.findByRole("row", { name: /Maple Shop/ });
+    for (const [job, name] of Object.entries({ daily: "每日同步", weekly: "每周抓取", validate: "数据校验", readme: "刷新 README" })) {
+      fireEvent.click(within(row).getByRole("button", { name: "立即运行" }));
+      const menu = await screen.findByRole("dialog");
+      fireEvent.click(within(menu).getByRole("button", { name }));
+      await expectToast(name + "已启动。", "success");
+      expect(run).toHaveBeenLastCalledWith({ projectPath: projects[1]!.path, job });
+    }
+    expect(screen.getByTestId("current-route").textContent).toBe("/");
+  });
+
+  it("仅在有残留时预警，打开抽屉完整列出并逐项清理", async () => {
+    const { removeOrphanSpy } = await renderSchedules({ multipleOrphans: true });
+    expect(await screen.findByText("检测到 2 个已移除项目的残留系统计划任务")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "查看明细" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "残留系统计划任务" }));
+    expect(drawer.getAllByRole("listitem")).toHaveLength(2);
+    expect(drawer.getByText("C:/test/old-b · 目录不存在")).toBeTruthy();
+    fireEvent.click(drawer.getAllByRole("button", { name: "清理" })[0]!);
+    expect(await drawer.findByText("待清理任务（1）")).toBeTruthy();
+    expect(removeOrphanSpy).toHaveBeenCalledWith("old-a");
+    fireEvent.click(drawer.getByRole("button", { name: "一键全部清理" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(removeOrphanSpy).toHaveBeenLastCalledWith(["old-b"]);
+    expect(screen.queryByText("查看明细")).toBeNull();
+  });
+
+  it("从预警一次性清理全部残留", async () => {
+    const { removeOrphanSpy } = await renderSchedules({ multipleOrphans: true });
+    fireEvent.click(await screen.findByRole("button", { name: "一键全部清理" }));
+    await expectToast("残留计划任务已清理。", "success");
+    expect(removeOrphanSpy).toHaveBeenCalledOnce();
+    expect(removeOrphanSpy).toHaveBeenCalledWith(["old-a", "old-b"]);
+    await waitFor(() => expect(screen.queryByText("查看明细")).toBeNull());
+  });
+
+  it("项目列表加载失败时仍可批量清理默认 mock 中的残留任务", async () => {
+    const { mockApi } = await renderSchedules({ failProjectList: true });
     expect(await screen.findByText("项目列表加载失败。")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /^孤立任务$/ }));
-    const region = await screen.findByRole("region", { name: "孤立任务" });
-    expect(await within(region).findByText("SiteIndex-demo-orphan")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "一键全部清理" }));
+    await expectToast("残留计划任务已清理。", "success");
+    expect(await mockApi.schedule.listOrphans?.()).toEqual([]);
+    expect((await mockApi.schedule.listSystemTasks?.())?.map((item) => item.taskName)).toEqual(["SiteIndex-demo-daily", "SiteIndex-demo2-weekly"]);
   });
 
   it("hides verification controls and the orphan section when optional methods are absent", async () => {
@@ -261,37 +322,20 @@ describe("SchedulesPage", () => {
     expect(screen.queryByRole("region", { name: "系统计划任务" })).toBeNull();
   });
 
-  it("shows read-only system task state, next run, configuration differences, and refresh", async () => {
-    const { listSystemTasksSpy } = await renderSchedules();
-    const toggle = screen.getByRole("button", { name: /^系统计划任务$/, expanded: false });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle.getAttribute("aria-controls")).toBe("si-schedule-system-panel");
-    toggle.focus();
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(document.activeElement).toBe(toggle);
-    const region = await screen.findByRole("region", { name: "系统计划任务" });
-
-    expect(await within(region).findByText("SiteIndex-demo-daily")).toBeTruthy();
-    expect(within(region).getByText("就绪")).toBeTruthy();
-    expect(within(region).getByText("与配置不一致")).toBeTruthy();
-    expect(within(region).getByText("触发时间：系统 02:30，项目配置 02:00。")).toBeTruthy();
-    expect(within(region).getAllByText(/下次运行：/).length).toBeGreaterThan(0);
-    if (!listSystemTasksSpy) throw new Error("system task mock is missing");
-
-    fireEvent.click(within(region).getByRole("button", { name: "刷新" }));
-    await waitFor(() => expect(listSystemTasksSpy).toHaveBeenCalledTimes(2));
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("region", { name: "系统计划任务" })).toBeNull();
+  it("无残留时不展示任何清理入口，也不再查询只读系统任务", async () => {
+    const { mockApi, listSystemTasksSpy } = await renderSchedules({ noOrphans: true });
+    await screen.findByText("系统任务已注册");
+    expect(mockApi.schedule.listOrphans).toHaveBeenCalledOnce();
+    expect(listSystemTasksSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /系统计划任务|孤立任务|查看明细|一键全部清理/ })).toBeNull();
+    expect(screen.queryByText(/残留系统计划任务/)).toBeNull();
   });
 
-  it("hides the cleanup button when optional orphan removal is unavailable", async () => {
+  it("缺少清理接口时保留只读明细", async () => {
     await renderSchedules({ withoutOrphanRemoval: true });
-    fireEvent.click(screen.getByRole("button", { name: /^孤立任务$/ }));
-    const region = await screen.findByRole("region", { name: "孤立任务" });
-    expect(await within(region).findByText("SiteIndex-demo-orphan")).toBeTruthy();
-    expect(within(region).queryByRole("button", { name: "清理" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "查看明细" }));
+    expect(await screen.findByText("SiteIndex-demo-orphan")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /清理/ })).toBeNull();
   });
 
   it("shows a Toast when schedule verification fails", async () => {

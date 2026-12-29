@@ -12,7 +12,7 @@ export interface DrawerInspectResult {
 }
 
 /**
- * 全部 15 个抽屉均已完成 v0.9.8 迁移，DR1–DR8 全量严格校验（G9.8-2）。
+ * 抽屉均已完成 v0.9.8 迁移，DR1–DR8 全量严格校验（G9.8-2）。
  */
 export const UNMIGRATED_DRAWERS = new Set<string>();
 
@@ -137,7 +137,8 @@ async function inspectCurrentDrawer(page: Page, drawerId: string): Promise<Drawe
   }
 
   // DR5: description 非空时必须是对象标识
-  if (raw.desc && !isValidObjectIdentityDescription(raw.desc)) {
+  const skillDrawer = drawerId === "skills-io" || drawerId === "skills-targets";
+  if (skillDrawer ? !/^siteindex-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(raw.desc) : raw.desc && !isValidObjectIdentityDescription(raw.desc)) {
     findings.push({ rule: "DR5", message: `[${drawerId}] description 含非对象标识说明文案：“${raw.desc}”。` });
   }
 
@@ -191,7 +192,34 @@ export async function inspectDrawersForRoute(page: Page, routeName: string): Pro
     await closeAnyDrawer(page);
   };
 
-  if (routeName === "project-center") {
+  const inspectListDrawer = async (drawerId: string, trigger: RegExp, list: string) => {
+    await closeAnyDrawer(page);
+    try {
+      await page.getByRole("button", { name: trigger }).click({ timeout: 5_000 });
+      await page.getByRole("list", { name: list }).waitFor({ state: "visible", timeout: 5_000 });
+      const drawer = page.locator(".si-drawer");
+      await drawer.evaluate(async (el) => { await Promise.all(el.getAnimations().map((animation) => animation.finished)); });
+      record(drawerId, await inspectCurrentDrawer(page, drawerId));
+      if (drawerId === "skills-targets") {
+        const heights = await drawer.locator(".si-drawer-list-trailing > .si-button").evaluateAll((buttons) =>
+          buttons.map((button) => Math.round(button.getBoundingClientRect().height)));
+        if (!heights.length || heights.some((height) => height !== 32)) {
+          failures.push({ rule: "skill-target-button-height", message: `Skill 安装按钮高度应为 32px，实际 ${heights.join("、") || "未渲染"}。` });
+        }
+      }
+    } catch (error) {
+      failures.push({ rule: "DR8", message: `[${drawerId}] 抽屉检查未完成，${String(error)}` });
+    } finally {
+      await closeAnyDrawer(page);
+    }
+  };
+
+  if (routeName === "skills") {
+    await inspectListDrawer("skills-io", /^数据读写/, "读取路径列表");
+    await inspectListDrawer("skills-targets", /^安装位置/, "目标目录列表");
+  } else if (routeName === "schedules" && await page.getByRole("button", { name: "查看明细", exact: true }).isVisible()) {
+    await inspectListDrawer("schedules-orphans", /^查看明细$/, "待清理任务");
+  } else if (routeName === "project-center") {
     await checkOpenedDrawer("center-run-detail", async () => {
       const row = page.locator("table").last().locator("tbody tr").first();
       if (!await row.count()) return false;

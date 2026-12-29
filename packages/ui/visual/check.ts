@@ -141,10 +141,6 @@ async function discoverRoutes(server: ViteDevServer, projectId: string): Promise
       const path = routePath.replaceAll(":id", encodeURIComponent(projectId));
       const expectsDataTableV2 = isDataTableRoute(path);
       cases.push({ name, path, waitForDataSurface: expectsDataTableV2, expectsDataTableV2 });
-      if (path === "/schedules") {
-        cases.push({ name: "schedules-system", path, waitForDataSurface: true, expectsDataTableV2: false });
-        cases.push({ name: "schedules-orphans", path, waitForDataSurface: true, expectsDataTableV2: false });
-      }
     }
   }
   return cases;
@@ -591,8 +587,6 @@ async function inspectPage(page: Page): Promise<{
     }
     const settingInputHeights = Array.from(document.querySelectorAll<HTMLElement>(".si-app-settings-page .si-setting-input"))
       .map((element) => Math.round(element.getBoundingClientRect().height));
-    const skillTargetButtonHeights = Array.from(document.querySelectorAll<HTMLElement>(".si-skills-page .si-skill-target > .si-button"))
-      .map((element) => Math.round(element.getBoundingClientRect().height));
     for (const selector of [".si-project-header .si-tabs", ".si-project-header-actions"]) {
       for (const element of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
         const style = getComputedStyle(element);
@@ -894,7 +888,6 @@ async function inspectPage(page: Page): Promise<{
         headerScrollbars,
         verticallyScrollableTablists,
         settingInputHeights,
-        skillTargetButtonHeights,
         tableCount: tables.length,
         dataTableV2Count: visibleDataTables.length,
         dataTableV2Findings,
@@ -1065,16 +1058,12 @@ async function main(): Promise<void> {
             const findings = await inspectSettingsGroupNavigation(page);
             failures.push(...findings.map((message) => ({ rule: "settings-group-navigation", message })));
           }
-          if (route.name === "schedules-system" || route.name === "schedules-orphans") {
-            const system = route.name === "schedules-system";
-            await page.locator(".si-page-frame-header").getByRole("button", { name: system ? "系统计划任务" : "孤立任务", exact: true }).click();
-            const panel = page.locator(system ? "#si-schedule-system-panel" : "#si-schedule-orphans-panel");
-            await panel.waitFor({ state: "visible" });
-            await panel.locator(system ? ".si-system-task-row, .si-empty-state, .si-api-error-state" : ".si-orphan-schedule-list li, .si-empty-state, .si-api-error-state").first().waitFor({ state: "visible" });
+          if (route.path === "/schedules") {
+            const overflow = await page.locator(".si-schedules-page .si-table-scroll").evaluate((el) => el.scrollWidth - el.clientWidth);
+            if (overflow > 0) failures.push({ rule: "schedules-horizontal-scroll", message: `项目任务表格横向溢出 ${overflow}px。` });
           }
           if (route.path === "/skills") {
             await page.locator(".si-skill-choice").filter({ hasText: "stock-report" }).click();
-            await page.locator(".si-skill-target > .si-button").first().waitFor({ state: "visible", timeout: 10_000 });
             await page.locator(".si-skill-detail .si-skill-body").waitFor({ state: "visible", timeout: 10_000 });
           }
           // Section-page gates measure the first screen, before legacy table-visibility scrolling.
@@ -1120,44 +1109,30 @@ async function main(): Promise<void> {
           }
           if (route.path === "/skills") {
             const skillsLayout = await page.evaluate(() => {
-              const targets = document.querySelector<HTMLElement>(".si-skills-targets");
               const detail = document.querySelector<HTMLElement>(".si-skill-detail");
               const body = document.querySelector<HTMLElement>(".si-skill-body");
-              const ioGrid = document.querySelector<HTMLElement>(".si-skill-io-grid");
               const choiceList = document.querySelector<HTMLElement>(".si-skill-choice-list");
               const listCard = document.querySelector<HTMLElement>(".si-skills-list");
               const bodyStyle = body ? getComputedStyle(body) : null;
               const choiceStyle = choiceList ? getComputedStyle(choiceList) : null;
               const listStyle = listCard ? getComputedStyle(listCard) : null;
               return {
-                targetsTop: targets ? targets.getBoundingClientRect().top : null,
-                detailTop: detail ? detail.getBoundingClientRect().top : null,
                 detailBottom: detail ? detail.getBoundingClientRect().bottom : null,
                 listBottom: listCard ? listCard.getBoundingClientRect().bottom : null,
-                bodyTop: body ? body.getBoundingClientRect().top : null,
-                ioTop: ioGrid ? ioGrid.getBoundingClientRect().top : null,
                 bodyOverflowY: bodyStyle?.overflowY ?? null,
                 bodyClientHeight: body?.clientHeight ?? null,
                 choiceOverflowY: choiceStyle?.overflowY ?? null,
                 listPosition: listStyle?.position ?? null,
               };
             });
+            metrics.skillsLayout = skillsLayout;
             if (frame.contentScroll || frame.documentScroll) {
               failures.push({ rule: "skills-outer-scroll", message: "Skill 页外层壳体（content/document）不得出现纵向滚动。" });
             }
             if (
-              skillsLayout.targetsTop === null
-              || skillsLayout.detailTop === null
-              || skillsLayout.bodyTop === null
-              || skillsLayout.ioTop === null
-              || !(skillsLayout.targetsTop < skillsLayout.detailTop && skillsLayout.bodyTop < skillsLayout.ioTop)
-            ) {
-              failures.push({ rule: "skills-section-order", message: "Skill 页右侧顺序必须为：安装位置 → 技能说明 → 数据读写范围。" });
-            }
-            if (
               (skillsLayout.bodyOverflowY !== "auto" && skillsLayout.bodyOverflowY !== "scroll")
               || skillsLayout.bodyClientHeight === null
-              || skillsLayout.bodyClientHeight < 120
+              || skillsLayout.bodyClientHeight < 240
             ) {
               failures.push({ rule: "skills-body-scroll", message: `Skill 说明区须自适应填充剩余高度并支持内部纵向滚动，实际 overflowY=${skillsLayout.bodyOverflowY ?? "missing"}，clientHeight=${skillsLayout.bodyClientHeight ?? "missing"}。` });
             }
@@ -1191,7 +1166,6 @@ async function main(): Promise<void> {
             headerScrollbars: string[];
             verticallyScrollableTablists: string[];
             settingInputHeights: number[];
-            skillTargetButtonHeights: number[];
             tableCount: number;
             dataTableV2Count: number;
             dataTableV2Findings: string[];
@@ -1248,7 +1222,6 @@ async function main(): Promise<void> {
           if (values.headerScrollbars.length) failures.push({ rule: "project-header-scrollbar", message: `项目导航或页头操作区存在横向滚动：${values.headerScrollbars.join("；")}` });
           if (values.verticallyScrollableTablists.length) failures.push({ rule: "tablist-vertical-scrollbar", message: `标签栏存在纵向滚动：${values.verticallyScrollableTablists.join("；")}` });
           if (route.path === "/settings" && (!values.settingInputHeights.length || values.settingInputHeights.some((height) => height !== 32))) failures.push({ rule: "setting-input-height", message: `设置输入框高度应为 32px，实际 ${values.settingInputHeights.join("、") || "未渲染"}。` });
-          if (route.path === "/skills" && (!values.skillTargetButtonHeights.length || values.skillTargetButtonHeights.some((height) => height !== 32))) failures.push({ rule: "skill-target-button-height", message: `Skill 安装按钮高度应为 32px，实际 ${values.skillTargetButtonHeights.join("、") || "未渲染"}。` });
           if (values.clippedCells.length) failures.push({ rule: "table-cell-clipping", message: `表格文字被裁切且没有完整文本提示：${values.clippedCells.join("；")}` });
           if (values.numericAlignedColumnCount > 0 && values.numericAlignmentFindings.length) {
             failures.push({ rule: "numeric-column-alignment", message: values.numericAlignmentFindings.join("；") });
@@ -1280,6 +1253,7 @@ async function main(): Promise<void> {
         }
         if (!failures.some((failure) => failure.rule === "route-load")) {
           const drawerResult = await inspectDrawersForRoute(page, route.name);
+          metrics.drawerCount = drawerResult.checkedCount;
           failures.push(...drawerResult.failures);
           for (const warning of drawerResult.warnings) {
             if (viewport.width === 1280 && viewport.deviceScaleFactor === 1) console.log(warning);

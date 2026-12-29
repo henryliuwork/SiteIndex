@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
 import { mockSkills, mockSkillTargets } from "../mock/context";
@@ -16,8 +16,17 @@ const initialTargetStatuses = Object.fromEntries(
   ]),
 );
 
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+});
+
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   resetTestApiOverrides();
   for (const [name, snapshots] of Object.entries(initialTargetStatuses)) {
     const targets = mockSkillTargets[name] ?? [];
@@ -31,11 +40,21 @@ afterEach(() => {
   }
 });
 
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname}{location.search}</output>;
+}
+
+async function openTargets() {
+  fireEvent.click(await screen.findByRole("button", { name: /^安装位置/ }));
+  return screen.findByRole("dialog", { name: /安装位置/ });
+}
+
 describe("SkillsPage skill catalog", () => {
   function renderCatalog(mockApi: ReturnType<typeof createMockApi>) {
     setTestApiOverrides({ api: mockApi, isMockApi: true });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><ToastProvider><MemoryRouter><SkillsPage /><LocationProbe /></MemoryRouter></ToastProvider></QueryClientProvider>);
     return client;
   }
 
@@ -66,7 +85,7 @@ describe("SkillsPage skill catalog", () => {
     }
   });
 
-  it("preloads active Skills and keeps details and targets mounted throughout a pending switch", async () => {
+  it("preloads active Skills and keeps the body mounted without exposing stale targets throughout a pending switch", async () => {
     const mockApi = createMockApi();
     const get = mockApi.skills.get;
     const targets = mockApi.skills.targets;
@@ -84,22 +103,20 @@ describe("SkillsPage skill catalog", () => {
     const client = renderCatalog(mockApi);
     const card = await screen.findByLabelText("siteindex-data 详情");
     const body = within(card).getByLabelText("技能说明正文");
-    const list = (await screen.findByText("Claude Code")).closest(".si-skill-target-list");
+    await screen.findByRole("button", { name: "安装位置（3/6）" });
     for (const spy of [getSpy, targetsSpy]) {
       expect(spy.mock.calls.map(([name]) => name).sort()).toEqual([...SKILL_ORDER].sort());
     }
     fireEvent.click(screen.getByRole("radio", { name: /siteindex-stock-report/ }));
     expect(screen.getByLabelText("siteindex-stock-report 详情")).toBe(card);
     expect(screen.getByLabelText("技能说明正文")).toBe(body);
-    expect(document.querySelector(".si-skill-target-list")).toBe(list);
     expect(document.querySelector(".si-page-loading")).toBeNull();
     expect(screen.getByRole("button", { name: "一键复制" }).hasAttribute("disabled")).toBe(true);
-    expect(list?.querySelector("button:enabled")).toBeNull();
+    expect(screen.getByText("安装位置 · 加载中…")).toBeTruthy();
     release();
-    await screen.findByText("本地版本较新（不覆盖）");
+    await screen.findByRole("button", { name: "安装位置（4/6）" });
     await waitFor(() => expect(screen.getByRole("button", { name: "一键复制" }).hasAttribute("disabled")).toBe(false));
     expect(screen.getByLabelText("技能说明正文")).toBe(body);
-    expect(document.querySelector(".si-skill-target-list")).toBe(list);
     expect(client.getQueryData(["skills", "detail", "siteindex-data"])).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /siteindex-data/ }));
     expect(body.querySelector(".si-skill-md-table")).toBeTruthy();
@@ -116,14 +133,20 @@ describe("SkillsPage skill catalog", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
     fireEvent.click(await screen.findByRole("radio", { name: /siteindex-stock-report/ }));
-    const install = (await screen.findAllByRole("button", { name: /^(安装|更新|重新安装)$/ }))[0]!;
-    const before = [list.mock.calls.length, detail.mock.calls.length, targets.mock.calls.length];
+    const drawer = await openTargets();
+    const install = (await within(drawer).findAllByRole("button", { name: "安装" }))[0]!;
+    const name = "siteindex-stock-report";
+    await waitFor(() => expect(client.isFetching({ queryKey: ["skills"] })).toBe(0));
+    list.mockClear();
+    detail.mockClear();
+    targets.mockClear();
     fireEvent.click(install);
     await waitFor(() => {
-      expect(list.mock.calls.length).toBeGreaterThan(before[0]!);
-      expect(detail.mock.calls.length).toBeGreaterThan(before[1]!);
-      expect(targets.mock.calls.length).toBeGreaterThan(before[2]!);
+      expect(list).toHaveBeenCalled();
+      expect(detail).toHaveBeenCalledWith(name);
+      expect(targets).toHaveBeenCalledWith(name);
     });
+    await waitFor(() => expect(client.isFetching({ queryKey: ["skills"] })).toBe(0));
   });
 
   it("lists siteindex-seo-audit and the unified siteindex-sku-media-enrich v2.0.0 Skill", async () => {
@@ -185,11 +208,15 @@ describe("SkillsPage skill catalog", () => {
     expect(screen.getByRole("button", { name: "重新检查" })).toBeTruthy();
   });
 
-  it("hides retired edm-builder, shows the empty state if only retired items remain and rejects installation", async () => {
+  it("warns about retired edm-builder, shows the empty state if only retired items remain and rejects installation", async () => {
     const mockApi = createMockApi();
     const client = renderCatalog(mockApi);
     await screen.findByRole("radio", { name: /siteindex-data/ });
-    expect(screen.queryByText(/edm-builder|已退役/)).toBeNull();
+    expect(screen.queryByRole("radio", { name: /edm-builder/ })).toBeNull();
+    expect(screen.getByText("检测到 1 个已退役旧版 Skill 副本")).toBeTruthy();
+    expect(screen.getByText(/旧版目录（edm-builder）/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
+    expect(screen.queryByText(/已退役旧版/)).toBeNull();
     vi.spyOn(mockApi.skills, "list").mockResolvedValue(mockSkills.filter((skill) => skill.retired));
     await client.invalidateQueries({ queryKey: ["skills"], exact: true });
     expect(await screen.findByRole("heading", { name: "当前没有可用的 Skill" })).toBeTruthy();
@@ -213,10 +240,15 @@ describe("SkillsPage skill catalog", () => {
 
     fireEvent.click(await screen.findByRole("radio", { name: /siteindex-stock-report/ }));
     expect((screen.getByRole("radio", { name: /siteindex-stock-report/ }) as HTMLInputElement).checked).toBe(true);
+    const open = vi.spyOn(mockApi.shell, "openPath");
+    await openTargets();
     const status = await screen.findByText("本地版本较新（不覆盖）");
-    const targetRow = status.closest(".si-skill-target");
+    const targetRow = status.closest("li");
     expect(targetRow).toBeTruthy();
-    expect(within(targetRow as HTMLElement).queryByRole("button")).toBeNull();
+    const row = within(targetRow as HTMLElement);
+    expect(row.queryByRole("button", { name: /安装|更新|同步/ })).toBeNull();
+    fireEvent.click(row.getByRole("button", { name: "打开目录" }));
+    expect(open).toHaveBeenCalledWith("~/.codex/skills/siteindex-stock-report");
     expect(install).not.toHaveBeenCalled();
     await expect(mockApi.skills.install("siteindex-stock-report", "codex")).resolves.toMatchObject({
       status: "latest",
@@ -224,28 +256,51 @@ describe("SkillsPage skill catalog", () => {
     });
   });
 
-  it("orders the right column as install targets first, scrollable skill body second, and data read/write info last", async () => {
+  it("常驻摘要和复制入口，逐条复制读取路径并标明只读", async () => {
     const mockApi = createMockApi();
-    setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={queryClient}><ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
-
+    const copy = vi.spyOn(mockApi.shell, "copyText");
+    renderCatalog(mockApi);
     fireEvent.click(await screen.findByRole("radio", { name: /siteindex-stock-report/ }));
-    const targetsCard = await screen.findByLabelText("Skill 安装位置");
-    const detailCard = await screen.findByLabelText("siteindex-stock-report 详情");
-    const skillBody = within(detailCard).getByLabelText("技能说明正文");
-    const ioGrid = within(detailCard).getByLabelText("数据读写范围");
-
-    expect(Boolean(targetsCard.compareDocumentPosition(detailCard) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    expect(Boolean(targetsCard.compareDocumentPosition(skillBody) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    expect(Boolean(skillBody.compareDocumentPosition(ioGrid) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    expect(within(targetsCard).getByRole("button", { name: "复制安装说明" })).toBeTruthy();
-    expect(within(targetsCard).getAllByRole("button", { name: "管理平台目录" })).toHaveLength(1);
-    expect(within(detailCard).queryByRole("button", { name: "复制全文" })).toBeNull();
-    expect(within(detailCard).getByRole("button", { name: "一键复制" })).toBeTruthy();
+    const detail = within(await screen.findByLabelText("siteindex-stock-report 详情"));
+    expect(detail.getByRole("button", { name: "一键复制" }).closest("header")).toBeTruthy();
+    expect(screen.queryByText("复制安装说明")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(detail.getByRole("button", { name: "数据读写 · 4 读 / 只读" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "数据读写范围" }));
+    expect(drawer.getByText("siteindex-stock-report")).toBeTruthy();
+    expect(drawer.getByText("只读技能，不改写任何本地文件")).toBeTruthy();
+    const paths = within(drawer.getByRole("list", { name: "读取路径列表" }));
+    expect(paths.getAllByRole("listitem")).toHaveLength(4);
+    fireEvent.click(paths.getAllByRole("button", { name: "复制" })[0]!);
+    expect(copy).toHaveBeenCalledWith("index/reports/daily/");
+    fireEvent.click(drawer.getByRole("button", { name: "关闭" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("defaults to reading mode Markdown, switches to Raw mode, and copies the raw body via hover button", async () => {
+  it("无退役副本时不提示，列出全部 19 条读取路径及写入路径", async () => {
+    const mockApi = createMockApi();
+    const reads = Array.from({ length: 19 }, (_, i) => `index/test-${i}.jsonl`);
+    vi.spyOn(mockApi.skills, "list").mockResolvedValue([{ ...mockSkills.find((item) => item.name === "siteindex-seo-audit")!, reads }]);
+    renderCatalog(mockApi);
+    fireEvent.click(await screen.findByRole("button", { name: "数据读写 · 19 读 / 1 写" }));
+    expect(screen.queryByText(/已退役旧版/)).toBeNull();
+    expect(within(screen.getByLabelText("读取路径列表")).getAllByRole("listitem")).toHaveLength(19);
+    expect(within(screen.getByLabelText("写入路径列表")).getByText("index/content/keywords.jsonl")).toBeTruthy();
+  });
+
+  it.each([true, false])("安装目录未配置时可以进入平台设置，空列表=%s", async (empty) => {
+    const mockApi = createMockApi();
+    vi.spyOn(mockApi.skills, "targets").mockResolvedValue(empty ? [] : [
+      { target_id: "test", name: "测试平台", dir: null, status: "unknown_path" },
+    ]);
+    renderCatalog(mockApi);
+    const drawer = within(await openTargets());
+    expect(await drawer.findByText(empty ? "尚未检测到安装位置" : "尚未配置目录")).toBeTruthy();
+    fireEvent.click(drawer.getByRole("button", { name: empty ? "管理平台目录" : "管理目录" }));
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/settings?tab=skills"));
+  });
+
+  it("defaults to reading mode Markdown, switches to Raw mode, and copies the raw body via header button", async () => {
     const mockApi = createMockApi();
     const copyText = vi.spyOn(mockApi.shell, "copyText");
     setTestApiOverrides({ api: mockApi, isMockApi: true, apiErrorMessage: (_error: unknown, fallback: string) => fallback });
@@ -299,7 +354,8 @@ describe("SkillsPage skill catalog", () => {
       render(<QueryClientProvider client={queryClient}><ToastProvider><MemoryRouter><SkillsPage /></MemoryRouter></ToastProvider></QueryClientProvider>);
 
       fireEvent.click(await screen.findByRole("radio", { name: /siteindex-blog-writer/ }));
-      const targetsCard = await screen.findByLabelText("Skill 安装位置");
+      expect(await screen.findByRole("button", { name: "安装位置 · 2 待更新" })).toBeTruthy();
+      const targetsCard = await openTargets();
       await within(targetsCard).findByText("Claude Code");
       const updateAllButton = within(targetsCard).getByRole("button", { name: "一键更新" });
       expect(updateAllButton.classList.contains("si-button-primary")).toBe(true);

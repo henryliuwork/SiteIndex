@@ -98,10 +98,12 @@ export function createScheduleMock(): SiteIndexApi["schedule"] {
     listOrphans: () => reply(() => orphanSchedules),
     listSystemTasks: () => reply(() => systemTasks),
     removeOrphan: (taskName) => reply(() => {
-      const index = orphanSchedules.findIndex((task) => task.taskName === taskName);
-      if (index >= 0) orphanSchedules.splice(index, 1);
-      const systemTaskIndex = systemTasks.findIndex((task) => task.taskName === taskName);
-      if (systemTaskIndex >= 0) systemTasks.splice(systemTaskIndex, 1);
+      const names = new Set(typeof taskName === "string" ? [taskName] : taskName);
+      for (const tasks of [orphanSchedules, systemTasks]) {
+        for (let i = tasks.length - 1; i >= 0; i--) {
+          if (names.has(tasks[i]!.taskName)) tasks.splice(i, 1);
+        }
+      }
     }),
   };
 }
