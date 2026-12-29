@@ -55,6 +55,26 @@ interface SkillTarget {
 const SKILL_NAME_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 const RESERVED_TARGET_IDS = new Set(["claude-code", "codex", "agents-dir"]);
 
+export const SKILL_BUSINESS_ORDER = [
+  "siteindex-data",
+  "siteindex-sku-media-enrich",
+  "siteindex-stock-report",
+  "siteindex-edm-plan",
+  "siteindex-edm-build",
+  "siteindex-edm-mc-send",
+  "siteindex-seo-audit",
+  "siteindex-blog-writer",
+  "siteindex-link-prospect",
+  "siteindex-page-design",
+] as const;
+
+const skillRanks = new Map<string, number>(SKILL_BUSINESS_ORDER.map((name, index) => [name, index]));
+
+function skillRank(skill: SkillInfo): number {
+  if (skill.retired) return SKILL_BUSINESS_ORDER.length + 1;
+  return skillRanks.get(skill.name) ?? SKILL_BUSINESS_ORDER.length;
+}
+
 interface SkillInfoState extends SkillInfo {
   retired?: boolean;
 }
@@ -620,9 +640,10 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
         ),
       ]);
       const retiredSkills = retiredCandidates.filter((item): item is SkillInfoState => item !== null);
-      return [...activeSkills, ...retiredSkills].sort((left, right) =>
-        left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
-      );
+      return [...activeSkills, ...retiredSkills].sort((left, right) => {
+        const rankDifference = skillRank(left) - skillRank(right);
+        return rankDifference || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+      });
     },
     async get(nameValue) {
       const name = validateSkillName(nameValue);

@@ -1,6 +1,6 @@
 ---
 name: siteindex-edm-build
-version: 1.5.0
+version: 1.6.0
 description: 根据用户交接的选品资料、逐 SKU 图片来源与模板制作 EDM 草稿。所有路径从 workspace.json 的逻辑键读取。
 reads:
   - _site-index/workspace.json
@@ -10,6 +10,7 @@ reads:
   - edm.strategy
   - edm.emails
   - workspace.paths.outputs
+  - DATA_ROOT/site.json
   - DATA_ROOT/design/brand.md
   - DATA_ROOT/design/tokens.json
   - DATA_ROOT/views/products.jsonl
@@ -24,6 +25,9 @@ writes:
 ## 数据目录与路径
 
 - 首先读取 `_site-index/workspace.json`。所有板块和 EDM 文件路径必须按其中的逻辑键解析，不得硬编码目录名或根据旧项目习惯推断位置。
+- 读取 `DATA_ROOT/site.json` 的 `edm.platform` 核对目标发信平台，以 `edm.max_products` 作为单封邮件商品卡片数量的默认上限参考（缺省 6 款）。数量以本次批准计划为准，不自行删减用户交接的商品。
+- 逐 SKU 的显式 `image_source_preference` 优先。没有显式偏好时遵循 `edm.image_priority` 指定的项目默认首图优先级，沿用项目数据返回的实际图片。
+- 生成商品与 CTA 链接时读取 `edm.utm`，用 `source`、`medium` 分别作为 `utm_source`、`utm_medium` 的默认值。`utm_campaign` 优先使用批准计划中的值，缺省时按 `campaign_template` 和已确认的活动信息生成。
 - 商品清单使用 `edm.sku_index`；运行配置使用 `edm.profile`；邮件模板、策略和成品目录分别使用 `edm.templates`、`edm.strategy`、`edm.emails`。
 - 映射缺失或逻辑键没有路径时先询问用户，不猜测路径。草稿优先写入用户当次指定或 README 约定的待审位置；否则使用 `workspace.paths.outputs`（若映射为审阅收件箱），再否则使用 `edm.emails`。草稿和配套清单写在同一位置；遇到冲突或同名文件时停止，不覆盖、不建平行目录。
 - 只有旧的 campaign brief 流程确实缺少必需参数时才询问，并先读取映射到的 `edm.profile`；不得因本次草稿任务缺配置就自行创建或改写 profile。
@@ -76,7 +80,7 @@ C 与 D 经常同时出现（新 campaign 拼接后往往要修 teaser 与间距
 ### V4.0 占位符表（与 V3.2 同名，只新增下面标 ★ 的）
 - 通用：`__CAMPAIGN_NAME__ __DATE__ __SUBJECT__ __SLUG__ __KICKER__ __HERO_TITLE__ __HERO_SUB__ __CTA_URL__ __CTA_LABEL__ __ISSUE_LABEL__ __ISSUE_RIGHT__`
 - promo：`__CODE__ __CODE_NOTE__ __CODE_LEAD__ __CODE_TAIL__ __GRID_TITLE__ __PRODUCT_GRID__ __FOOTER_TITLE__ __FOOTER_SUB__ __FOOTER_FINE__`；★`__GRID_SUB__`（仅在规范卡注释里，网格标题下的可选副标题，有文案才加）
-- promo 卡内：`__PRODUCT_URL__ __UTM__ __PRODUCT_IMG__ __PRODUCT_ALT__ __CATEGORY__ __PRODUCT_NAME__ __PRODUCT_DESC__ __PRICE_OLD__ __PRICE_NEW__ __SAVE_BADGE__`（`__UTM__` = `?utm_source=newsletter&utm_medium=email&utm_campaign=__SLUG__`；卡内链接写作 `__PRODUCT_URL____UTM__`）
+- promo 卡内：`__PRODUCT_URL__ __UTM__ __PRODUCT_IMG__ __PRODUCT_ALT__ __CATEGORY__ __PRODUCT_NAME__ __PRODUCT_DESC__ __PRICE_OLD__ __PRICE_NEW__ __SAVE_BADGE__`（`__UTM__` 按上述项目配置与批准计划生成，例如 `?utm_source=newsletter&utm_medium=email&utm_campaign=__SLUG__`；卡内链接写作 `__PRODUCT_URL____UTM__`）
 - edu：`__HERO_URL__ __HERO_IMG__ __HERO_ALT__ __QUOTE_KICKER__ __QUOTE_TEXT__ __QUOTE_ATTR__ __SPOTLIGHT__ __TIPS__ __ARTICLE__ __SOFT_KICKER__ __SOFT_TITLE__ __SOFT_PRODUCTS__ __TEASERS__ __BOTTOM_SUB__`
 - edu 卡/提示/teaser 内字段见各 `{identifier}` 注释（`__ITEM_*__ __TIP_*__ __N__ __PRODUCT_*__ __TEASER_*__`）；★文章分段行 `__N__ __SEC_TITLE__ __SEC_BODY__`，★段落 `__P__`。
 ### V4.x 填充细节

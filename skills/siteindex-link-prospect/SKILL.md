@@ -1,6 +1,6 @@
 ---
 name: siteindex-link-prospect
-version: 1.2.0
+version: 1.3.0
 description: 按用户给定方向核实外链与联盟合作候选站点证据，通过 outreach 台账去重并在用户确认后登记进展（可选对接 LinkFlow）。
 reads:
   - DATA_ROOT/site.json
@@ -16,6 +16,8 @@ writes:
 ## 读哪些数据
 
 读取 `DATA_ROOT/site.json` 的 `domain`、`brand`、`markets`、`seo.core_keywords`、`seo.competitors` 以及可选的 `integrations.linkflow`；读取 `DATA_ROOT/ledgers/outreach.jsonl` 中已有 `domain`（小写）以执行前置去重。若用户尚未明确搜寻方向、数量、渠道/网站类型或目标市场，先向用户询问确认。
+
+对接 LinkFlow 时，读取 `integrations.linkflow.mcp_server`（MCP 服务名）、`integrations.linkflow.create_tool`（录入工具名）和 `integrations.linkflow.project`（LinkFlow 目标项目标识）。核对目标项目并取得用户确认后，才通过指定服务调用录入工具。配置不完整时说明缺项，不猜测录入目标。
 
 ## 如何筛选判断
 
