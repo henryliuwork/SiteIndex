@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import type { SkuFamilyBasis, SkuGroupingConfig, SkuGroupingMode, SkuGroupingPreview, SkuGroupingRule, SkuRuleExample } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../../api";
@@ -8,7 +8,51 @@ import { fetchSkuGroupingPreview, groupingMode, reasonItems, basisLabels, skuGro
 
 type ResultView = "families" | "unmatched" | "pages" | "conflicts";
 
-function PreviewResults({ preview, onFill }: { preview: SkuGroupingPreview; onFill: (sku: string, parent?: string) => void }) {
+const emptyExample = { parent: "", child: "" };
+
+function childSkus(child: string) {
+  return new Set(child.split(/[\s,，、]+/).filter(Boolean));
+}
+
+function mergeExampleMappings(existingRows: SkuRuleExample[], additions: readonly { parent: string; child: string }[]): SkuRuleExample[] {
+  const groups = new Map<string, Set<string>>();
+  // 未填父项的草稿不参与有效映射，批量操作时仍需保留。
+  const pending = existingRows.filter(row => !row.parent.trim() && row.child.trim());
+  for (const row of existingRows) {
+    const parent = row.parent.trim();
+    if (!parent) continue;
+    const children = groups.get(parent) ?? new Set<string>();
+    for (const sku of childSkus(row.child)) children.add(sku);
+    groups.set(parent, children);
+  }
+  const assigned = new Set<string>();
+  for (const row of additions) {
+    const parent = row.parent.trim();
+    const child = row.child.trim();
+    if (!parent || !child || parent === child) continue;
+    assigned.add(child);
+    for (const [oldParent, children] of groups) {
+      if (oldParent !== parent && children.delete(child) && !children.size) groups.delete(oldParent);
+    }
+    const children = groups.get(parent) ?? new Set<string>();
+    children.add(child);
+    groups.set(parent, children);
+  }
+  const rows = Array.from(groups, ([parent, children]) => ({ parent, child: [...children].join(", ") }));
+  for (const row of pending) {
+    const remaining = [...childSkus(row.child)].filter(child => !assigned.has(child));
+    if (remaining.length) rows.push({ parent: "", child: remaining.join(", ") });
+  }
+  return rows.length ? rows : [emptyExample];
+}
+
+function PreviewResults({ preview, examples, onApply, onFill }: {
+  preview: SkuGroupingPreview;
+  examples: SkuRuleExample[];
+  onApply: (pairs: SkuRuleExample[]) => void;
+  onFill: (sku: string) => void;
+}) {
+  const [selectedRecommendedSkus, setSelectedRecommendedSkus] = useState<Set<string>>(new Set());
   const [view, setView] = useState<ResultView>("families");
   const [basis, setBasis] = useState<SkuFamilyBasis | "all">("all");
   const [search, setSearch] = useState("");
@@ -27,6 +71,18 @@ function PreviewResults({ preview, onFill }: { preview: SkuGroupingPreview; onFi
     && [sample.parent, sample.title, ...sample.children].some(value => value?.toLowerCase().includes(search.toLowerCase())));
   const unmatched = preview.unmatched_samples?.filter(item =>
     (!reason || item.reason === reason) && [item.sku, item.title].some(value => value?.toLowerCase().includes(unmatchedSearch.toLowerCase())));
+  const assigned = new Map(expandExamples(examples).map(({ child, parent }) => [child, parent]));
+  const recommendableItems = (unmatched ?? []).flatMap(item => {
+    const parent = item.suggested_parent?.trim();
+    const child = item.sku.trim();
+    return parent && child && parent !== child && assigned.get(child) !== parent ? [{ parent, child }] : [];
+  });
+  const selected = recommendableItems.filter(item => selectedRecommendedSkus.has(item.child));
+  const partial = selected.length > 0 && selected.length < recommendableItems.length;
+  const apply = (pairs: SkuRuleExample[]) => {
+    onApply(pairs);
+    setSelectedRecommendedSkus(new Set());
+  };
   return <>
     <div className="si-config-grouping-stats">
       <span>父 SKU<strong>{preview.parents}</strong></span>
@@ -67,14 +123,42 @@ function PreviewResults({ preview, onFill }: { preview: SkuGroupingPreview; onFi
           {Object.entries(unmatchedLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
       </div>
-      {unmatched?.length ? <ul className="si-config-grouping-results" aria-label="未归组 SKU 样例">{unmatched.map(item => (
-        <li key={item.sku}>
-          <span className="si-config-family-title"><strong>{item.sku}</strong>{item.title}
-            <small>{unmatchedLabels[item.reason]}{item.suggested_parent && <span> · 建议父项：{item.suggested_parent}</span>}</small>
-          </span>
-          <Button size="small" onClick={() => onFill(item.sku, item.suggested_parent)}>加入示例</Button>
-        </li>
-      ))}</ul> : <p>{preview.unmatched && !preview.unmatched_samples?.length ? "未返回未归组样例。" : "没有匹配的未归组 SKU。"}</p>}
+      {recommendableItems.length > 0 && <div className="si-config-recommend-bar">
+        <label className="si-config-recommend-select-all">
+          <input type="checkbox" checked={selected.length === recommendableItems.length}
+            ref={input => { if (input) input.indeterminate = partial; }}
+            onChange={event => setSelectedRecommendedSkus(new Set(event.target.checked ? recommendableItems.map(item => item.child) : []))} />
+          <span>全选推荐（{selected.length}/{recommendableItems.length}）</span>
+        </label>
+        <div className="si-config-feed-actions">
+          {partial && <Button size="small" variant="primary" onClick={() => apply(selected)}>匹配已勾选（{selected.length}）</Button>}
+          <Button size="small" variant={partial ? "secondary" : "primary"} onClick={() => apply(recommendableItems)}>一键匹配全部推荐（{recommendableItems.length}）</Button>
+        </div>
+      </div>}
+      {unmatched?.length ? <ul className="si-config-grouping-results" aria-label="未归组 SKU 样例">{unmatched.map(item => {
+        const child = item.sku.trim();
+        const parent = item.suggested_parent?.trim();
+        const recommended = Boolean(parent && parent !== child && child);
+        const applied = recommended && assigned.get(child) === parent;
+        return <li key={item.sku}>
+          <div className="si-config-heading-inline">
+            {recommended && <input type="checkbox" aria-label={`选择推荐归组 ${item.sku}`} disabled={applied}
+              checked={applied || selectedRecommendedSkus.has(child)}
+              onChange={event => {
+                const next = new Set(selectedRecommendedSkus);
+                if (event.target.checked) next.add(child); else next.delete(child);
+                setSelectedRecommendedSkus(next);
+              }} />}
+            <span className="si-config-family-title"><strong>{item.sku}</strong>{item.title}
+              <small>{unmatchedLabels[item.reason]}</small>
+              {recommended && <strong className="si-config-recommended-parent">建议父项：{parent}</strong>}
+            </span>
+          </div>
+          {recommended && parent
+            ? <Button size="small" disabled={applied} onClick={() => apply([{ parent, child }])}>{applied ? "已采纳" : "采纳推荐"}</Button>
+            : <Button size="small" onClick={() => onFill(child)}>加入示例</Button>}
+        </li>;
+      })}</ul> : <p>{preview.unmatched && !preview.unmatched_samples?.length ? "未返回未归组样例。" : "没有匹配的未归组 SKU。"}</p>}
     </>}
     {current === "pages" && <>
       <p>页面发现商品仅包含单页主 SKU，暂不参与子变体识别；进入商品 Feed 后将自动转为 Feed 归组。</p>
@@ -135,7 +219,6 @@ function AdvancedRule({ rule, legacy, onChange }: {
   </details>;
 }
 
-const emptyExample = { parent: "", child: "" };
 const defaultGrouping: SkuGroupingConfig = { enabled: false, rule: { type: "regex", value: recommendedSkuGroupingPattern } };
 
 export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
@@ -145,7 +228,15 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
   const mode = groupingMode(grouping);
   // 保留当前编辑行的原始文本，外部回读或放弃草稿后改用配置中的示例。
   const [draft, setDraft] = useState<{ source?: SkuRuleExample[]; rows: SkuRuleExample[] } | null>(null);
-  const examples = draft && draft.source === config?.examples ? draft.rows : config?.examples?.length ? config.examples : [emptyExample];
+  const examples = useMemo(() => draft && draft.source === config?.examples
+    ? draft.rows : mergeExampleMappings(config?.examples ?? [], []), [draft, config?.examples]);
+  const [exampleSearch, setExampleSearch] = useState("");
+  const term = exampleSearch.trim().toLowerCase();
+  const visibleExamples = examples.map((pair, i) => ({ pair, i })).filter(({ pair }) =>
+    !term || pair.parent.toLowerCase().includes(term) || pair.child.toLowerCase().includes(term));
+  const mappings = expandExamples(examples).filter(pair => pair.parent !== pair.child);
+  const configuredGroupCount = new Set(mappings.map(pair => pair.parent)).size;
+  const configuredChildCount = new Set(mappings.map(pair => pair.child)).size;
   const [paste, setPaste] = useState("");
   const [pasteError, setPasteError] = useState("");
   const [pasting, setPasting] = useState(false);
@@ -187,17 +278,19 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
     ...grouping, mode: next, enabled: next !== "off",
     ...(next === "auto" && { use_title_prefix: grouping.use_title_prefix ?? true }),
   });
-  const fillChild = (sku: string, parent = "") => {
-    const existing = examples.findIndex(row => !row.child.trim() && row.parent.trim() === parent);
-    const index = existing >= 0 ? existing : examples.findIndex(row => !row.parent.trim() && !row.child.trim());
-    const rows = [...examples];
-    rows[index < 0 ? rows.length : index] = { parent, child: sku };
-    editExamples(rows);
+  const applyMappings = (pairs: SkuRuleExample[]) => {
+    setExampleSearch("");
+    editExamples(mergeExampleMappings(examples, pairs));
+  };
+  const fillChild = (sku: string) => {
+    setExampleSearch("");
+    if (examples.some(row => childSkus(row.child).has(sku))) return;
+    editExamples(mergeExampleMappings([...examples, { parent: "", child: sku }], []));
   };
   const importExamples = () => {
     try {
       const rows = parseExamplePaste(paste);
-      editExamples([...examples.filter(row => row.parent.trim() || row.child.trim()), ...rows]);
+      applyMappings(expandExamples(rows));
       setPaste("");
       setPasteError("");
       setPasting(false);
@@ -256,11 +349,12 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
           <div className="si-config-card-header">
             <div className="si-config-heading-inline">
               <strong>手动指定归组</strong>
+              {configuredGroupCount > 0 && <Chip tone="neutral">{configuredGroupCount} 组 · {configuredChildCount} 子 SKU</Chip>}
               <InfoTooltip label="手动指定归组说明" content="填写后直接按父子映射预览，保存配置后生效。无需生成正则，不会影响其他已识别商品。" />
             </div>
             <div className="si-config-feed-actions">
               <Button size="small" aria-expanded={pasting} onClick={() => setPasting(!pasting)}>批量粘贴</Button>
-              <Button size="small" onClick={() => editExamples([...examples, emptyExample])}>+ 添加一行</Button>
+              <Button size="small" onClick={() => { setExampleSearch(""); editExamples([...examples, emptyExample]); }}>+ 添加一组</Button>
             </div>
           </div>
           {pasting && <div className="si-config-grid">
@@ -270,24 +364,30 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
             {pasteError && <span role="alert" className="si-config-inline-error">{pasteError}</span>}
             <div className="si-config-feed-actions"><Button disabled={!paste.trim()} onClick={importExamples}>导入示例</Button></div>
           </div>}
-          <div className="si-config-grouping-examples">
+          {(examples.length >= 4 || term) && <SearchInput label="搜索手动归组" placeholder="筛选父 SKU 或子 SKU" value={exampleSearch} onSearch={setExampleSearch} />}
+          <div className="si-config-grouping-examples-panel">
             <div className="si-config-example-header" aria-hidden="true">
-              <span>父 SKU</span><span>子 SKU（支持逗号分隔多个）</span><span>操作</span>
+              <span>序号</span><span>父 SKU</span><span>子 SKU（支持逗号分隔多个）</span><span>操作</span>
             </div>
-            {examples.map((pair, i) => <InputWithAction key={i}
+            {visibleExamples.map(({ pair, i }) => <InputWithAction key={i}
               action={<Button size="small" onClick={() => editExamples(examples.length === 1 ? [emptyExample] : examples.filter((_, j) => j !== i))}>移除</Button>}>
               <div className="si-config-example-fields">
+                <span aria-hidden="true">{i + 1}</span>
                 {(["parent", "child"] as const).map(key => (
-                  <input key={key} className="si-text-field" placeholder={key === "parent" ? "DEMO001CP" : "DEMO001CP01B"}
-                    autoFocus={key === "parent" && i > 0 && i === examples.length - 1 && pair === emptyExample}
-                    aria-label={`${i ? "第 " + (i + 1) + " 组" : ""}${key === "parent" ? "父" : "子"} SKU 示例`}
-                    value={pair[key]} onChange={event => editExamples(examples.map((row, j) =>
-                      i === j ? { ...row, [key]: event.target.value } : row))} />
+                  <div className="si-config-example-input" key={key}>
+                    <input className="si-text-field" placeholder={key === "parent" ? "DEMO001CP" : "DEMO001CP01B"}
+                      autoFocus={key === "parent" && i > 0 && i === examples.length - 1 && pair === emptyExample}
+                      aria-label={`${i ? "第 " + (i + 1) + " 组" : ""}${key === "parent" ? "父" : "子"} SKU 示例`}
+                      value={pair[key]} onChange={event => editExamples(examples.map((row, j) =>
+                        i === j ? { ...row, [key]: event.target.value } : row))} />
+                    {key === "child" && <span>{childSkus(pair.child).size} 个</span>}
+                  </div>
                 ))}
               </div>
             </InputWithAction>)}
+            {!visibleExamples.length && <span className="si-config-field-hint">没有匹配的手动归组。</span>}
           </div>
-          {examples.length > 1 && <div><Button size="small" variant="quiet" onClick={() => editExamples([emptyExample])}>清空示例</Button></div>}
+          {examples.length > 1 && <div><Button size="small" variant="quiet" onClick={() => { setExampleSearch(""); editExamples([emptyExample]); }}>清空全部</Button></div>}
         </section>
         {usesSkuRule(grouping) && <section className="si-config-subblock">
           <div className="si-config-card-header">
@@ -323,7 +423,7 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
           : preview.isError ? <div className="si-config-inline-error" role="alert">
             {preview.error instanceof Error ? preview.error.message : apiErrorMessage(preview.error, "父子 SKU 预览失败。")}
             <Button size="small" onClick={() => void preview.refetch()}>重试</Button>
-          </div> : preview.data && <PreviewResults preview={preview.data} onFill={fillChild} />}
+          </div> : preview.data && <PreviewResults preview={preview.data} examples={examples} onApply={applyMappings} onFill={fillChild} />}
       </div>
     </div>}
   </fieldset>;

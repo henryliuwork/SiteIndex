@@ -447,9 +447,9 @@ export function ProjectTodosPage() {
     void copyInstruction(buildTodoItemInstruction(taskContext, todo, mode, historyQuery.data), mode === "review" ? "复核指令" : mode === "deferred" ? "暂缓说明" : "执行指令");
   };
   const pageHeader = project
-    ? <ProjectHeader project={project} activeTab="todos" hasTabPanel actions={hasRulesApi ? <Button icon={<Settings2 size={14} />} onClick={openRulesDrawer}>规则配置</Button> : undefined} overflow={taskContext ? [
-      { label: "复制每日经营简报指令", onSelect: () => void copyInstruction(buildDailyOperationsInstruction(taskContext), "每日经营简报指令") },
-      { label: "复制本周任务指令", onSelect: () => void copyInstruction(buildWeeklyTasksInstruction(taskContext), "本周任务指令") },
+    ? <ProjectHeader project={project} activeTab="todos" hasTabPanel actions={hasRulesApi ? <Button icon={<Settings2 size={14} />} onClick={openRulesDrawer}>规则配置</Button> : undefined} instructions={taskContext ? [
+      { label: "每日经营简报", description: "交由 Agent 汇总今日高优待办、库存与页面异动及优先处理建议。", onSelect: () => void copyInstruction(buildDailyOperationsInstruction(taskContext), "每日经营简报指令") },
+      { label: "本周优先任务", description: "交由 Agent 按本周节奏梳理待办闭环清单与建议执行顺序。", onSelect: () => void copyInstruction(buildWeeklyTasksInstruction(taskContext), "本周任务指令") },
     ] : undefined} />
     : <PageHeader title="项目待办" meta="规则结果、人工状态和检查记录" />;
 

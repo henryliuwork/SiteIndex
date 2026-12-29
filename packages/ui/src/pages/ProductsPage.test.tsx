@@ -623,7 +623,8 @@ describe("合并后的产品管理表", () => {
     expect(parentRow.querySelector("td:nth-child(2)")?.getAttribute("style")).toContain("left:");
     expect(parentRow.querySelector(".si-product-main-copy")?.textContent).toBe("虚构组合商品");
     expect(parentRow.querySelector(".si-product-main-copy strong")?.getAttribute("title")).toBe("虚构组合商品");
-    expect(within(parentRow).getByText("2 变体")).toBeTruthy();
+    expect(findCell(parentRow, "产品名称")).toBe(parent.title);
+    expect(findCell(parentRow, "有货变体")).toBe("1/2");
     expect(parentRow.querySelector("td:nth-child(2)")?.textContent).not.toContain("DEMO001A");
     fireEvent.click(screen.getByRole("button", { name: "列设置" }));
     expect(screen.getByRole("checkbox", { name: "SKU" }).hasAttribute("disabled")).toBe(true);
@@ -644,13 +645,22 @@ describe("合并后的产品管理表", () => {
     await waitFor(() => expect(mockApi.products.list).toHaveBeenLastCalledWith("demo", expect.objectContaining({ filters: expect.objectContaining({ parent_only: undefined }) })));
   });
 
+  it("无需 ERP 快照也可以从页头复制当前项目库存与调价简报", async () => {
+    const mockApi = await renderProductsPage();
+    const copy = vi.spyOn(mockApi.shell, "copyText");
+    fireEvent.click(await screen.findByRole("button", { name: "复制指令" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "库存与调价简报" }));
+    await waitFor(() => expect(copy).toHaveBeenCalledWith(expect.stringContaining("库存与调价简报")));
+    expect(copy.mock.calls[0]?.[0]).toContain("项目路径：");
+  });
+
   it("分组状态同步切换视角、透传查询并按行类型过滤单品", async () => {
     const single = makeProduct({ handle: "solo", title: "独立款", product_id: "SOLO", row_kind: "single", skus: ["SOLO"] });
     const api = await renderProductsPage({ products: [parent, single, child] });
     await screen.findByText("独立款");
     const select = within(document.querySelector<HTMLElement>(".si-products-filter-wide")!).getByRole("combobox", { name: "分组状态" });
     for (const [role, label, expected] of [
-      ["parent", "聚合父商品", "2 变体"], ["child", "已归组子 SKU", "父 DEMO001A"], ["single", "未归组单品", "独立款"],
+      ["parent", "聚合父商品", parent.title], ["child", "已归组子 SKU", "父 DEMO001A"], ["single", "未归组单品", "独立款"],
     ] as const) {
       fireEvent.click(select);
       fireEvent.click(await screen.findByRole("option", { name: label }));

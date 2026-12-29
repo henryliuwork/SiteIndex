@@ -618,8 +618,9 @@ describe("SeoPage 内容更新简报", () => {
     const mockApi = createMockApi();
     const copyText = vi.spyOn(mockApi.shell, "copyText").mockRejectedValue(new Error("合成剪贴板故障"));
     await renderSeoPage(mockApi);
-    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "复制本期 SEO 任务指令" }));
+    fireEvent.click(await screen.findByRole("button", { name: "复制指令" }));
+    expect(await screen.findByRole("menuitem", { name: "页面结果复核" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "SEO 修复规划" }));
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
     expect(copyText.mock.calls[0]?.[0]).toContain("项目路径：");
     expect(copyText.mock.calls[0]?.[0]).toContain("站点 URL：https://demo-store.example.test");

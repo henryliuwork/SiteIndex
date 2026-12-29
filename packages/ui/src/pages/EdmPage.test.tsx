@@ -262,6 +262,15 @@ describe("EdmPage D-3 只读检查", () => {
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/p/demo/edm"));
   });
 
+  it("缺手动首图同时更新 URL 和图片查询", async () => {
+    const { listImages } = await renderEdmPage(false);
+    fireEvent.click(await screen.findByRole("button", { name: "缺手动首图" }));
+    await waitFor(() => expect(listImages).toHaveBeenCalledWith("demo", expect.objectContaining({
+      filters: expect.objectContaining({ view: "no_manual" }),
+    })));
+    expect(screen.getByTestId("location").textContent).toBe("/p/demo/edm?view=no_manual");
+  });
+
   it("v0.9.5 已移除 EDM 只读检查抽屉入口", async () => {
     await renderEdmPage(false);
     expect(screen.queryByRole("menuitem", { name: "EDM 只读检查" })).toBeNull();
@@ -684,12 +693,12 @@ describe("EdmPage D-5", () => {
 
 describe("EdmPage 任务指令复制", () => {
   it.each([
-    ["复制本期 EDM 任务指令", "EDM 任务指令"],
-    ["复制 EDM 结果复核指令", "EDM 结果复核指令"],
+    ["本期选品与出稿", "EDM 任务指令"],
+    ["活动结果复核", "EDM 结果复核指令"],
   ])("从页头%s并覆盖项目发信和选品配置", async (action, label) => {
     const { mockApi } = await renderEdmPage(true);
     const copyText = vi.spyOn(mockApi.shell, "copyText");
-    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
+    fireEvent.click(await screen.findByRole("button", { name: "复制指令" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: action }));
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
     expect(copyText.mock.calls[0]?.[0]).toContain("siteindex-edm-plan");
@@ -704,8 +713,8 @@ describe("EdmPage 任务指令复制", () => {
   it("剪贴板失败时显示错误且不声称已复制", async () => {
     const { mockApi } = await renderEdmPage(true);
     vi.spyOn(mockApi.shell, "copyText").mockRejectedValue(new Error("合成剪贴板故障"));
-    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "复制 EDM 结果复核指令" }));
+    fireEvent.click(await screen.findByRole("button", { name: "复制指令" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "活动结果复核" }));
     expect((await screen.findByRole("alert")).textContent).toContain("合成剪贴板故障");
   });
 });

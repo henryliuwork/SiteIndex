@@ -193,7 +193,7 @@ describe("ContentPage 博客重新抓取", () => {
 });
 
 describe("ContentPage 任务指令复制", () => {
-  it("从页头更多菜单复制本期内容任务指令并显示成功提示", async () => {
+  it("从页头复制本期内容任务指令并显示成功提示", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     const mockApi = createMockApi();
     const copyText = vi.spyOn(mockApi.shell, "copyText");
@@ -201,8 +201,8 @@ describe("ContentPage 任务指令复制", () => {
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider>
       <MemoryRouter initialEntries={["/p/demo/content"]}><Routes><Route path="/p/:id/content" element={<ContentPage />} /></Routes></MemoryRouter>
     </ToastProvider></QueryClientProvider>);
-    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "复制本期内容任务指令" }));
+    fireEvent.click(await screen.findByRole("button", { name: "复制指令" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "内容选题规划" }));
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
     expect(copyText.mock.calls[0]?.[0]).toContain("项目路径：");
     expect(copyText.mock.calls[0]?.[0]).toContain("blog-writer");
@@ -217,8 +217,8 @@ describe("ContentPage 任务指令复制", () => {
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ToastProvider>
       <MemoryRouter initialEntries={["/p/demo/content"]}><Routes><Route path="/p/:id/content" element={<ContentPage />} /></Routes></MemoryRouter>
     </ToastProvider></QueryClientProvider>);
-    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "复制内容结果复核指令" }));
+    fireEvent.click(await screen.findByRole("button", { name: "复制指令" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "文章结果复核" }));
     expect((await screen.findByRole("alert")).textContent).toContain("合成剪贴板故障");
   });
 });

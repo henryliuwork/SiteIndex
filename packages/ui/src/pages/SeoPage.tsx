@@ -539,9 +539,11 @@ export function SeoPage() {
         <Button icon={<Settings2 size={14} />} onClick={() => setRuleSettingsOpen(true)}>规则设置</Button>
         <Button icon={<FileDown size={14} />} onClick={() => void exportIssues()}>导出</Button>
       </>}
+      instructions={[
+        { label: "SEO 修复规划", description: "交由 Agent 读取站点 SEO 问题与收录状态，输出分批修复方案。", onSelect: () => void copyPageInstruction(buildContentOpportunityInstruction(taskContext), "SEO 任务指令") },
+        { label: "页面结果复核", description: "交由 Agent 针对所选页面或近期改动复核 Title、Meta、H1 与内链合规性。", onSelect: () => void copyPageInstruction(buildContentReviewInstruction(taskContext, selectedUrl ?? undefined), "SEO 结果复核指令") },
+      ]}
       overflow={[
-        { label: "复制本期 SEO 任务指令", onSelect: () => void copyPageInstruction(buildContentOpportunityInstruction(taskContext), "SEO 任务指令") },
-        { label: "复制 SEO 结果复核指令", onSelect: () => void copyPageInstruction(buildContentReviewInstruction(taskContext, selectedUrl ?? undefined), "SEO 结果复核指令") },
         { label: runKind === "crawl" ? "正在重新抓取…" : "重新抓取 SEO 数据", onSelect: () => void recrawl(), disabled: busy, icon: <RefreshCw size={14} /> },
         ...(setIssueStatus && (api.seo.listPageRows || issueQuery.filters?.status === "open") ? [{ label: `批量处理当前筛选结果（${filteredIssueCount} 条）`, onSelect: () => void handleBulkResolve(), disabled: busy || (Boolean(api.seo.listPageRows) && (allPageRowsQuery.isFetching || allPageRowsQuery.isError)) || filteredIssueCount === 0 }] : []),
       ]}

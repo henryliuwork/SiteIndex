@@ -73,13 +73,14 @@ async function renderRunsPageWithLogState(status: "running" | "ok" | "failed") {
 }
 
 describe("RunsPage 媒体任务历史", () => {
-  it("四个运行子页签复用标准 Segmented 并在窄布局下正确切换", async () => {
+  it("三个运行子页签复用标准 Segmented 并在窄布局下正确切换", async () => {
     await renderRunsPage([]);
     const group = await screen.findByRole("group", { name: "抓取任务板块" });
     expect(group.classList.contains("si-segmented")).toBe(true);
-    expect(within(group).getByRole("button", { name: "任务状态" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(group).getByRole("button", { name: "任务与计划" }).getAttribute("aria-pressed")).toBe("true");
 
-    for (const name of ["定时计划", "任务历史", "Agent 活动", "任务状态"]) {
+    expect(within(group).getAllByRole("button")).toHaveLength(3);
+    for (const name of ["运行历史", "Agent 活动", "任务与计划"]) {
       fireEvent.click(within(group).getByRole("button", { name }));
       expect(within(group).getByRole("button", { name }).getAttribute("aria-pressed")).toBe("true");
       expect(group.querySelectorAll("button.active")).toHaveLength(1);
@@ -115,12 +116,46 @@ describe("RunsPage 媒体任务历史", () => {
   });
   it("为每日计划行和计划任务状态提供稳定验收选择器", async () => {
     await renderRunsPage([]);
-    fireEvent.click(await screen.findByRole("button", { name: "定时计划" }));
 
     const dailyScheduleRow = await screen.findByTestId("runs-schedule-row-daily");
     expect(dailyScheduleRow.tagName).toBe("ARTICLE");
     expect(dailyScheduleRow.classList.contains("si-schedule-row")).toBe(true);
     expect(await screen.findByTestId("runs-schedule-plan-status")).toBeTruthy();
+  });
+
+  it("六项任务均可直接运行，按实际调度契约提供五项计划编辑", async () => {
+    const { mockApi } = await renderRunsPage([]);
+    const save = vi.spyOn(mockApi.schedule, "save");
+    const run = vi.spyOn(mockApi.jobs, "run").mockResolvedValue({ runId: "inline" });
+    const daily = within(await screen.findByTestId("runs-schedule-row-daily"));
+    expect(screen.getAllByTestId(/^runs-schedule-row-/)).toHaveLength(6);
+    expect(screen.getAllByRole("button", { name: "编辑计划" })).toHaveLength(5);
+    expect(within(screen.getByTestId("runs-schedule-row-design")).getByText("按需手动")).toBeTruthy();
+    expect(within(screen.getByTestId("runs-schedule-row-readme")).getByText("编辑计划")).toBeTruthy();
+    const edit = daily.getByRole("button", { name: "编辑计划" });
+    await waitFor(() => expect(edit.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(edit);
+    const dialog = within(await screen.findByRole("dialog", { name: "编辑每日同步计划" }));
+    fireEvent.change(dialog.getByLabelText("执行时间"), { target: { value: "08:15" } });
+    fireEvent.click(dialog.getByRole("button", { name: "保存计划" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("demo", expect.objectContaining({ daily: expect.objectContaining({ time: "08:15" }) })));
+    fireEvent.click(await daily.findByRole("button", { name: "运行每日同步" }));
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ job: "daily" }));
+    expect(await screen.findByRole("progressbar", { name: "任务进度" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "运行刷新 README" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("读取计划失败仍能手动运行，禁止编辑旧计划", async () => {
+    const { mockApi, queryClient } = await renderRunsPage([]);
+    await screen.findByText("高级计划选项");
+    mockApi.schedule.get = vi.fn().mockRejectedValue(new Error("合成计划故障"));
+    await queryClient.invalidateQueries({ queryKey: ["schedule", "demo"] });
+    const weekly = within(screen.getByTestId("runs-schedule-row-weekly"));
+    expect(await weekly.findByText("计划读取失败")).toBeTruthy();
+    expect(weekly.getByText("编辑计划").closest("button")?.disabled).toBe(true);
+    const run = vi.spyOn(mockApi.jobs, "run").mockResolvedValue({ runId: "manual" });
+    fireEvent.click(weekly.getByRole("button", { name: "运行每周同步" }));
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ job: "weekly" }));
   });
 
   it.each(["running", "ok", "failed"] as const)("%s 状态在深色控制台展示 info、warn、error 日志", async (status) => {
@@ -167,13 +202,13 @@ describe("RunsPage 媒体任务历史", () => {
     expect(css).toMatch(/\.si-run-log-error span\s*\{\s*color:\s*var\(--color-danger-soft\)/);
   });
 
-  it("从页头选择任务运行，概览卡片只展示状态", async () => {
+  it("保留页头选择任务运行入口", async () => {
     const { mockApi } = await renderRunsPage([]);
     const runJob = vi.spyOn(mockApi.jobs, "run");
     fireEvent.click(await screen.findByRole("button", { name: "立即运行" }));
     fireEvent.click(await screen.findByRole("button", { name: "每日同步" }));
     await waitFor(() => expect(runJob).toHaveBeenCalledWith(expect.objectContaining({ job: "daily" })));
-    expect(document.querySelector(".si-run-job-card")?.tagName).toBe("DIV");
+    expect(document.querySelector(".si-run-job-card")).toBeNull();
   });
 
   it("仅带结构化 GUARD_ABORTED 退出码的失败每日任务显示强制重试", async () => {
@@ -184,7 +219,7 @@ describe("RunsPage 媒体任务历史", () => {
       { run_id: "demo-weekly-guard", job: "weekly", started_at: "2026-11-17T08:00:00Z", finished_at: "2026-11-17T08:01:00Z", status: "failed", exit_code: EXIT.GUARD_ABORTED },
     ]);
 
-    fireEvent.click(await screen.findByRole("button", { name: "任务历史" }));
+    fireEvent.click(await screen.findByRole("button", { name: "运行历史" }));
     expect(await screen.findByTestId("runs-history-entry-demo-guard-aborted")).toBeTruthy();
     expect(within(screen.getByTestId("runs-history-entry-demo-guard-aborted")).getByRole("button", { name: "强制重试" })).toBeTruthy();
     for (const runId of ["demo-ordinary-failure", "demo-legacy-failure", "demo-weekly-guard"]) {
@@ -255,7 +290,7 @@ describe("RunsPage 媒体任务历史", () => {
     }]);
 
     expect(await screen.findByText("上次运行：成功")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "任务历史" }));
+    fireEvent.click(screen.getByRole("button", { name: "运行历史" }));
     const historyEntry = (await screen.findByTestId("runs-history-entry-demo-daily-history")) as HTMLElement;
     const started = historyEntry.querySelector(".si-run-history-time")?.textContent;
     expect(started).toBeTruthy();
@@ -268,7 +303,7 @@ describe("RunsPage 媒体任务历史", () => {
       run_id: "demo-skipped-run", job: "daily", started_at: "2026-11-20T08:00:00+08:00",
       finished_at: "2026-11-20T08:00:01+08:00", status: "skipped",
     }]);
-    fireEvent.click(await screen.findByRole("button", { name: "任务历史" }));
+    fireEvent.click(await screen.findByRole("button", { name: "运行历史" }));
     const historyEntry = await screen.findByText("任务已跳过");
     expect(historyEntry.closest(".si-run-history-item")).toBeTruthy();
     expect(screen.queryByText("未在指定执行设备运行")).toBeNull();
@@ -284,7 +319,7 @@ describe("RunsPage 媒体任务历史", () => {
         counts: { feed_items: 2, written: 2, dropped_no_id: 0, dropped_duplicate: 0, dropped_missing_price_or_link: 0 } },
     ]);
 
-    fireEvent.click(await screen.findByRole("button", { name: "任务历史" }));
+    fireEvent.click(await screen.findByRole("button", { name: "运行历史" }));
     await screen.findByText("Feed 丢弃 3 条：缺 SKU 1 · 重复 SKU 1 · 缺价格或链接 1");
     const [dropped, clean] = document.querySelectorAll<HTMLElement>(".si-run-history-item");
     expect(dropped?.querySelector(".si-run-history-summary")?.textContent).toContain("Feed 丢弃 3");
@@ -297,7 +332,7 @@ describe("RunsPage 媒体任务历史", () => {
       run_id: "demo-failed-run", job: "weekly", started_at: "2026-11-20T08:00:00+08:00",
       finished_at: "2026-11-20T08:01:03+08:00", status: "failed", errors: ["演示抓取失败"],
     }], "/p/demo/runs?run=demo-failed-run");
-    await screen.findByText("运行历史");
+    expect((await screen.findByRole("button", { name: "运行历史" })).getAttribute("aria-pressed")).toBe("true");
     await waitFor(() => expect(document.querySelector<HTMLDetailsElement>(".si-run-history-item")?.open).toBe(true));
     expect(screen.getAllByText("演示抓取失败").length).toBeGreaterThan(0);
   });
@@ -316,7 +351,7 @@ describe("RunsPage 媒体任务历史", () => {
       media_not_started_skus: ["DEMO-RUN-003"],
     }]);
 
-    fireEvent.click(await screen.findByRole("button", { name: "任务历史" }));
+    fireEvent.click(await screen.findByRole("button", { name: "运行历史" }));
     const mediaJob = await screen.findByText("图片 URL 处理", { exact: true });
     const historyEntry = mediaJob.closest("details");
     expect(historyEntry).toBeTruthy();

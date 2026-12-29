@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Clipboard, FileCheck2, FileText, RefreshCw } from "lucide-react";
+import { Bot, FileCheck2, FileText, RefreshCw } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import { EXIT, type AttentionItem, type OverviewData, type SeoIssue } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
@@ -177,9 +177,13 @@ export function OverviewPage() {
         <Button icon={<Bot size={15} />} onClick={() => setAgentDrawerOpen(true)}>Agent 接入</Button>
         <Button variant="primary" icon={<RefreshCw size={15} />} disabled={running} onClick={() => void runSync()}>{running ? "同步中…" : "立即同步"}</Button>
       </>}
+      instructions={[
+        { label: "Agent 项目接入", description: "复制项目目录与索引读取说明，让 Agent 快速建立当前站点上下文。", onSelect: () => void copyInstruction(), disabled: !overview?.agent_instruction },
+        { label: "更新 GA4 快照", description: "生成提示词，交由 Agent 拉取并更新近 30 天 GA4 流量与转化快照。", onSelect: () => copyAnalyticsInstruction("ga4") },
+        { label: "更新 GSC 快照", description: "生成提示词，交由 Agent 拉取并更新近 30 天 Search Console 搜索表现快照。", onSelect: () => copyAnalyticsInstruction("gsc") },
+      ]}
       overflow={[
         { label: "校验本地数据文件", onSelect: () => void validateFiles(), icon: <FileCheck2 size={14} /> },
-        { label: "复制 agent 接入指令", onSelect: () => void copyInstruction(), disabled: !overview?.agent_instruction, icon: <Clipboard size={14} /> },
         { label: "打开 README", onSelect: () => void openReadme(), icon: <FileText size={14} /> },
       ]}
     />}>
