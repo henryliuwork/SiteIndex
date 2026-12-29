@@ -683,16 +683,22 @@ describe("EdmPage D-5", () => {
 });
 
 describe("EdmPage 任务指令复制", () => {
-  it("从页头更多菜单复制本期任务指令", async () => {
+  it.each([
+    ["复制本期 EDM 任务指令", "EDM 任务指令"],
+    ["复制 EDM 结果复核指令", "EDM 结果复核指令"],
+  ])("从页头%s并覆盖项目发信和选品配置", async (action, label) => {
     const { mockApi } = await renderEdmPage(true);
     const copyText = vi.spyOn(mockApi.shell, "copyText");
     fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "复制本期 EDM 任务指令" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: action }));
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
     expect(copyText.mock.calls[0]?.[0]).toContain("siteindex-edm-plan");
     expect(copyText.mock.calls[0]?.[0]).toContain("项目路径：");
     expect(copyText.mock.calls[0]?.[0]).toContain("站点域名：demo-store.example.test");
-    expect(await screen.findByText("EDM 任务指令已复制。")).toBeTruthy();
+    for (const field of ["site.json.edm", "platform", "max_products", "cooldown_days", "image_priority", "discount_tiers", "utm", "source", "medium", "campaign_template", "sender_name", "reply_to", "site.json.integrations.mailchimp.audience"]) {
+      expect(copyText.mock.calls[0]?.[0]).toContain(field);
+    }
+    expect(await screen.findByText(label + "已复制。")).toBeTruthy();
   });
 
   it("剪贴板失败时显示错误且不声称已复制", async () => {

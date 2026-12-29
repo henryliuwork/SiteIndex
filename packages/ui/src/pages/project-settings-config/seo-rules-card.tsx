@@ -61,7 +61,7 @@ export function SeoRulesConfigCard({
   };
 
   return (
-    <section className="si-config-card" id="seo-rules" aria-labelledby="seo-rules-heading">
+    <section className="si-config-card is-span-2" id="seo-rules" aria-labelledby="seo-rules-heading">
       <div className="si-config-card-header">
         <div className="si-config-heading-inline">
           <h2 id="seo-rules-heading">SEO 诊断规则启停</h2>

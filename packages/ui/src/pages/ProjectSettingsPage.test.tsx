@@ -227,10 +227,32 @@ describe("项目设置横向分组与双列配置", () => {
     expect(updateConfig.mock.calls[0]?.[2]?.dirty_paths).toEqual(["seo.core_keywords", "seo.competitors"]);
   }, 20_000);
 
+  it.each([
+    ["crawl", "请求间隔（毫秒）", "0", "", "100", "400"],
+    ["edm", "每封推荐产品数", "1", "24", "1", "12"],
+    ["edm", "推荐冷却期（天）", "0", "", "1", "14"],
+  ])("%s 的%s可清空重输，留空失焦时恢复有效值", async (section, label, min, max, step, next) => {
+    await renderSettings("/p/demo/settings/config?section=" + section);
+    const input = await screen.findByLabelText(label) as HTMLInputElement;
+    expect([input.min, input.max, input.step]).toEqual([min, max, step]);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input.value).toBe("");
+    fireEvent.change(input, { target: { value: next } });
+    fireEvent.blur(input);
+    expect(input.value).toBe(next);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.blur(input);
+    expect(input.value).toBe(next);
+  });
+
   it("无 Feed 商品采集开关与缺货转下架天数可保存到抓取配置", async () => {
     const { updateConfig } = await renderSettings("/p/demo2/settings/config?section=crawl");
     const toggle = await screen.findByRole("checkbox", { name: "无 Feed 时自动采集商品" }) as HTMLInputElement;
     expect(toggle.checked).toBe(false);
+    expect(screen.queryByLabelText("Feed 生成时间")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "每周抓取产品页 SEO" })).toBeTruthy();
     fireEvent.focus(screen.getByRole("button", { name: "自动采集商品说明" }));
     expect((await screen.findByRole("tooltip")).textContent).toContain("无 Feed 时自动按站点平台特征（Shopify / WooCommerce / Magento）采集商品，不可用时回退商品 Sitemap/HTML。");
     fireEvent.click(toggle);
@@ -273,7 +295,7 @@ describe("项目设置横向分组与双列配置", () => {
     }));
   }, 20_000);
 
-  it("EDM配置校验并保存折扣档位、首图优先级、UTM 命名模板与发信人默认值", async () => {
+  it("EDM配置校验并保存折扣档位、UTM 命名模板与发信人默认值，保留旧首图配置", async () => {
     const { updateConfig } = await renderSettings("/p/demo2/settings/config?section=edm");
     updateConfig.mockImplementation(async (_id, config) => config as SiteConfig);
 
@@ -283,7 +305,8 @@ describe("项目设置横向分组与双列配置", () => {
     expect((screen.getByRole("button", { name: "保存配置" }) as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.change(tiersInput, { target: { value: "10, 15, 20, 15, 30" } });
-    fireEvent.change(screen.getByLabelText("默认首图优先级"), { target: { value: "feed" } });
+    expect(screen.queryByLabelText("默认首图优先级")).toBeNull();
+    expect(screen.getByRole("button", { name: "首图与选品规则说明" })).toBeTruthy();
     fireEvent.change(screen.getByLabelText("UTM campaign 命名模板"), { target: { value: "{date}-{theme}" } });
     fireEvent.change(screen.getByLabelText("默认发件人名称"), { target: { value: "Synthetic Brand Team" } });
     fireEvent.change(screen.getByLabelText("默认回复邮箱"), { target: { value: "team@demo.example.test" } });
@@ -292,7 +315,6 @@ describe("项目设置横向分组与双列配置", () => {
     await waitFor(() => expect(updateConfig).toHaveBeenCalledWith("demo2", {
       edm: {
         utm: { campaign_template: "{date}-{theme}" },
-        image_priority: ["feed", "manual"],
         discount_tiers: [10, 15, 20, 30],
         sender_name: "Synthetic Brand Team",
         reply_to: "team@demo.example.test",
@@ -300,7 +322,6 @@ describe("项目设置横向分组与双列配置", () => {
     }, {
       revision: "synthetic-revision",
       dirty_paths: [
-        "edm.image_priority",
         "edm.utm.campaign_template",
         "edm.sender_name",
         "edm.reply_to",
@@ -341,6 +362,10 @@ describe("项目设置横向分组与双列配置", () => {
     await waitFor(() => expect(upsertSpy).toHaveBeenCalledWith("demo", newServerJson, undefined));
     expect(await within(list).findByText("demo-http-mcp")).toBeTruthy();
     expect(within(list).getByText("SSE")).toBeTruthy();
+    const service = screen.getByLabelText("LinkFlow MCP 服务") as HTMLInputElement;
+    await waitFor(() => expect(service.list?.querySelector('option[value="demo-http-mcp"]')).toBeTruthy());
+    fireEvent.change(service, { target: { value: "custom-demo" } });
+    expect(service.value).toBe("custom-demo");
 
     const addedRow = within(list).getByText("demo-http-mcp").closest('[role="listitem"]') as HTMLElement;
     fireEvent.click(within(addedRow).getByRole("button", { name: "测试" }));
@@ -607,9 +632,10 @@ describe("项目设置横向分组与双列配置", () => {
     ["/p/demo/settings/categories", "categories", "分类设置", "内容处理"],
     ["/p/demo/settings/files", "files", "本地文件校验", "本地文件"],
     ["/p/demo/settings/config?section=categories", "categories", "分类设置", "内容处理"],
-    ["/p/demo/settings/config?section=blog-recognition", "blog-recognition", "博客识别与关注分类", "内容处理"],
-    ["/p/demo/settings/config?section=watched-categories", "watched-categories", "博客识别与关注分类", "内容处理"],
+    ["/p/demo/settings/config?section=blog-recognition", "blog-recognition", "博客内容识别", "内容处理"],
+    ["/p/demo/settings/config?section=watched-categories", "watched-categories", "库存页重点关注分类", "内容处理"],
     ["/p/demo/settings/config?section=seo", "seo", "关键词与竞争监控", "SEO配置"],
+    ["/p/demo/settings/config?section=seo-gsc", "seo-gsc", "分析快照数据源（GSC / GA4）", "SEO配置"],
     ["/p/demo/settings/config?section=edm", "edm", "选品规则与促销档位", "EDM配置"],
     ["/p/demo/settings/config?section=integrations", "integrations", "外部工具绑定（LinkFlow）", "MCP配置"],
     ["/p/demo/settings/config?section=mcp", "mcp", "MCP 服务列表", "MCP配置"],
@@ -624,6 +650,7 @@ describe("项目设置横向分组与双列配置", () => {
     expect(within(screen.getByRole("tablist", { name: "项目设置分组" })).getAllByRole("tab")).toHaveLength(7);
     expect(screen.getByRole("tab", { name: group }).getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "start" }));
+    expect(vi.mocked(HTMLElement.prototype.scrollIntoView).mock.contexts).toContain(document.getElementById(section));
     expect(screen.getByTestId("location").textContent).toBe(entry);
   }, 20_000);
 
@@ -654,7 +681,7 @@ describe("项目设置横向分组与双列配置", () => {
     fireEvent.click(screen.getByRole("tab", { name: "内容处理" }));
     fireEvent.change(screen.getByPlaceholderText("例如：户外灯具"), { target: { value: "自定义关注分类" } });
     fireEvent.change(screen.getByPlaceholderText("例如：outdoor-lights"), { target: { value: "demo-watched-category" } });
-    fireEvent.change(screen.getByPlaceholderText("https://example.com/collections/lights"), { target: { value: "https://demo-store.example.test/collections/demo-watched-category" } });
+    fireEvent.change(screen.getByLabelText("分类 URL"), { target: { value: "https://demo-store.example.test/collections/demo-watched-category" } });
     fireEvent.click(screen.getByRole("button", { name: "添加关注分类" }));
 
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
@@ -668,7 +695,7 @@ describe("项目设置横向分组与双列配置", () => {
     updateConfig.mockClear();
     fireEvent.change(screen.getByPlaceholderText("例如：户外灯具"), { target: { value: "未保存关注分类" } });
     fireEvent.change(screen.getByPlaceholderText("例如：outdoor-lights"), { target: { value: "unsaved-watched-category" } });
-    fireEvent.change(screen.getByPlaceholderText("https://example.com/collections/lights"), { target: { value: "https://demo-store.example.test/collections/unsaved-watched-category" } });
+    fireEvent.change(screen.getByLabelText("分类 URL"), { target: { value: "https://demo-store.example.test/collections/unsaved-watched-category" } });
     fireEvent.click(screen.getByRole("button", { name: "添加关注分类" }));
 
     fireEvent.click(await screen.findByRole("button", { name: "保存并重新归类" }));
@@ -695,7 +722,7 @@ describe("项目设置横向分组与双列配置", () => {
   it("旧 Desktop bridge 缺少 GSC 方法时仍能编辑并保存本地项目配置", async () => {
     const { updateConfig } = await renderSettings("/p/demo/settings/config?section=seo", true);
 
-    expect(await screen.findByText("暂未开放")).toBeTruthy();
+    expect(await screen.findByText("分析快照数据源（GSC / GA4）")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "品牌信息" }));
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "本地设置仍可使用" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
@@ -705,7 +732,7 @@ describe("项目设置横向分组与双列配置", () => {
     }));
   }, 20_000);
 
-  it("GSC 尚未开放时保存其他设置仍保留已有属性与未保存草稿", async () => {
+  it("GSC 只读展示时保存其他设置仍保留已有属性与未保存草稿", async () => {
     const { updateConfig } = await renderSettings(
       "/p/demo/settings/config?section=seo",
       false,
@@ -713,8 +740,9 @@ describe("项目设置横向分组与双列配置", () => {
     );
     updateConfig.mockImplementation(async (_id, config) => config as SiteConfig);
 
-    expect(await screen.findByText("暂未开放")).toBeTruthy();
+    expect(await screen.findByText("分析快照数据源（GSC / GA4）")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Search Console 属性" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "每周抓取产品页 SEO" })).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "品牌信息" }));
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "保留的未保存草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
@@ -732,7 +760,7 @@ describe("项目设置横向分组与双列配置", () => {
     );
     updateConfig.mockImplementation(async (_id, config) => config as SiteConfig);
 
-    expect(await screen.findByText("暂未开放")).toBeTruthy();
+    expect(await screen.findByText("分析快照数据源（GSC / GA4）")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "品牌信息" }));
     fireEvent.change(await screen.findByLabelText("一句话定位"), { target: { value: "清除后保留的草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));

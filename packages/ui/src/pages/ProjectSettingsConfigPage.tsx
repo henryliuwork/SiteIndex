@@ -15,43 +15,62 @@ import { ProjectSettingsCategoriesPage } from "./ProjectSettingsCategoriesPage";
 import { ProjectSettingsFilesPage } from "./ProjectSettingsFilesPage";
 import { ReadmeEditorPanel } from "./ReadmePage";
 import { GscSettingsCard } from "./project-settings-config/gsc-settings-card";
-import { McpSettingsPanel } from "./project-settings-config/mcp-settings-panel";
+import { McpSettingsPanel, mcpServersQueryKey } from "./project-settings-config/mcp-settings-panel";
 import { SeoRulesConfigCard } from "./project-settings-config/seo-rules-card";
 import { SettingsGroupSegmented } from "./project-settings-config/settings-group-segmented";
 import "./project-settings-config/page.css";
 import { useSettingsNavigation, type SettingsEditor } from "./project-settings-config/unsaved-navigation";
 
-function TextField({ label, value, onChange, onBlur, placeholder, type = "text", hint, tooltip, span2 = false }: {
+function TextField({ label, value, onChange, onBlur, placeholder, type = "text", min, max, step, required, list, hint, tooltip, span2 = false }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   onBlur?: () => void;
   placeholder?: string;
   type?: string;
+  min?: number;
+  max?: number;
+  step?: number | string;
+  required?: boolean;
+  list?: string;
   hint?: ReactNode;
   tooltip?: ReactNode;
   span2?: boolean;
 }) {
   const inputId = useId();
-  const className = span2 ? "si-config-field is-span-2" : "si-config-field";
-  if (tooltip) {
-    return (
-      <div className={className}>
-        <div className="si-config-field-label">
-          <label htmlFor={inputId}>{label}</label>
-          {tooltip}
-        </div>
-        <input id={inputId} className="si-text-field" type={type} value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} onBlur={onBlur} />
-        {hint}
-      </div>
-    );
-  }
+  const [numberDraft, setNumberDraft] = useState<string | null>(null);
   return (
-    <label className={className}>
-      <span>{label}</span>
-      <input className="si-text-field" type={type} value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} onBlur={onBlur} />
+    <div className={span2 ? "si-config-field is-span-2" : "si-config-field"}>
+      <div className="si-config-field-label">
+        <label htmlFor={inputId}>{label}</label>
+        {tooltip}
+      </div>
+      <input
+        id={inputId}
+        className="si-text-field"
+        type={type}
+        min={min}
+        max={max}
+        step={step}
+        required={required}
+        list={list}
+        value={numberDraft ?? value}
+        placeholder={placeholder}
+        onChange={(event) => {
+          const next = event.target.value;
+          if (type === "number") {
+            setNumberDraft(next);
+            if (next === "" && required) return;
+          }
+          onChange(next);
+        }}
+        onBlur={() => {
+          setNumberDraft(null);
+          onBlur?.();
+        }}
+      />
       {hint}
-    </label>
+    </div>
   );
 }
 
@@ -88,20 +107,27 @@ function SelectField({ label, value, options, onChange, tooltip, span2 = false }
   );
 }
 
-function TextAreaField({ label, value, onChange, onBlur, code = false, rows = 3, placeholder, span2 = false }: {
+function TextAreaField({ label, value, onChange, onBlur, code = false, rows = 3, placeholder, tooltip, hint, span2 = false }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   onBlur?: () => void;
   code?: boolean;
   rows?: number;
+  tooltip?: ReactNode;
+  hint?: ReactNode;
   placeholder?: string;
   span2?: boolean;
 }) {
+  const id = useId();
   return (
-    <label className={span2 ? "si-config-field is-span-2" : "si-config-field"}>
-      <span>{label}</span>
+    <div className={span2 ? "si-config-field is-span-2" : "si-config-field"}>
+      <div className="si-config-field-label">
+        <label htmlFor={id}>{label}</label>
+        {tooltip}
+      </div>
       <textarea
+        id={id}
         className={code ? "si-config-textarea si-config-code-editor" : "si-config-textarea"}
         rows={rows}
         value={value}
@@ -110,7 +136,8 @@ function TextAreaField({ label, value, onChange, onBlur, code = false, rows = 3,
         onBlur={onBlur}
         spellCheck={code ? false : undefined}
       />
-    </label>
+      {hint}
+    </div>
   );
 }
 
@@ -293,6 +320,11 @@ export function ProjectSettingsConfigPage() {
   const [watchedUrl, setWatchedUrl] = useState("");
   const [, setActiveSection] = useState<ConfigSectionId>("basic");
   const [activeGroup, setActiveGroup] = useState<ConfigGroupId>("brand-info");
+  const mcpServers = useQuery({
+    queryKey: mcpServersQueryKey(id),
+    queryFn: () => api.mcpServers!.list(id),
+    enabled: activeGroup === "mcp-config" && Boolean(api.mcpServers?.list),
+  });
   const [pendingScrollSection, setPendingScrollSection] = useState<ConfigSectionId | null>(null);
   const handledRequestedLocation = useRef<string | null>(null);
   const initializedProjectId = useRef<string | null>(null);
@@ -590,7 +622,6 @@ export function ProjectSettingsConfigPage() {
   if (projectQuery.isError) return <ApiErrorNotice page label="项目配置加载失败。" error={projectQuery.error} onRetry={() => void projectQuery.refetch()} />;
   if (projectQuery.isLoading || !projectQuery.data || !draft) return <div className="si-page-loading" role="status">正在加载项目配置…</div>;
   const project = projectQuery.data.summary;
-  const edmImagePriorityValue = draft.edm?.image_priority?.[0] === "feed" ? "feed" : "manual";
 
   return (
     <DialogPrimitive.Root open={jsonOpen} onOpenChange={(open) => { if (open) openJson(); else setJsonOpen(false); }}>
@@ -674,11 +705,18 @@ export function ProjectSettingsConfigPage() {
                         ]}
                         onChange={(value) => patch("platform", value as SiteConfig["platform"])}
                       />
-                      <TextField label="币种" value={draft.currency} onChange={(value) => patch("currency", value.toUpperCase())} />
-                      <TextField label="语言" value={draft.locale} onChange={(value) => patch("locale", value)} />
-                      <TextField label="时区" value={draft.timezone} onChange={(value) => patch("timezone", value)} />
+                      <TextField label="币种" placeholder="USD" value={draft.currency} onChange={(value) => patch("currency", value.toUpperCase())} />
+                      <TextField label="语言" placeholder="en-US" value={draft.locale} onChange={(value) => patch("locale", value)} />
+                      <TextField
+                        label="时区"
+                        placeholder="America/New_York"
+                        tooltip={<InfoTooltip label="时区说明" content="决定每日库存汇总、EDM 冷却期与同步日志的业务日期切分基准（IANA 时区，如 America/New_York）。" />}
+                        value={draft.timezone} onChange={(value) => patch("timezone", value)}
+                      />
                       <TextField
                         label="目标市场（逗号分隔）"
+                        placeholder="US, CA, UK"
+                        tooltip={<InfoTooltip label="目标市场说明" content="写入 AI 全局认知简报与外链/内容 Skill，指导目标国家或区域的选词与表达。" />}
                         span2
                         value={(draft.markets ?? []).join(", ")}
                         onChange={(value) => patch("markets", value.split(",").map((item) => item.trim()).filter(Boolean))}
@@ -690,15 +728,20 @@ export function ProjectSettingsConfigPage() {
                     <div className="si-config-grid si-config-grid-2">
                       <TextField label="品牌名" value={draft.brand.name} onChange={(value) => patchBrand("name", value)} />
                       <TextField label="一句话定位" value={draft.brand.tagline ?? ""} onChange={(value) => patchBrand("tagline", value)} />
-                      <TextField label="文案调性" value={draft.brand.voice ?? ""} onChange={(value) => patchBrand("voice", value)} />
+                      <TextField
+                        label="文案调性"
+                        tooltip={<InfoTooltip label="文案调性说明" content="作为 Agent 起草博客与 EDM 邮件文案时的语调规范。" />}
+                        value={draft.brand.voice ?? ""} onChange={(value) => patchBrand("voice", value)}
+                      />
                       <TextField label="目标人群" value={draft.brand.audience ?? ""} onChange={(value) => patchBrand("audience", value)} />
                       <TextAreaField
                         label="核心卖点（每行一项）"
+                        tooltip={<InfoTooltip label="核心卖点说明" content="汇总写入项目认知简报，供 Agent 在商品推荐、博客与邮件中引用真实卖点。" />}
                         span2
                         value={lineDrafts?.usp ?? asLines(draft.brand.usp)}
                         onChange={(value) => updateLineDraft("usp", value)}
                         onBlur={() => commitLineDraft("usp")}
-                        rows={3}
+                        rows={4}
                       />
                     </div>
                   </ConfigCard>
@@ -738,7 +781,7 @@ export function ProjectSettingsConfigPage() {
                       value={lineDrafts?.feed_url ?? asFeeds(draft.crawl.feed_url)}
                       onChange={(value) => updateLineDraft("feed_url", value)}
                       onBlur={() => commitLineDraft("feed_url")}
-                      rows={3}
+                      rows={4}
                     />
                     {feedResult && (
                       <div className="si-config-feed-result" role="status">
@@ -763,27 +806,28 @@ export function ProjectSettingsConfigPage() {
                       />
                     </div>
                     <div className="si-config-grid si-config-grid-2">
-                      <TextField label="SKU 字段" value={draft.crawl.sku_field ?? "id"} onChange={(value) => patchCrawl("sku_field", value)} />
+                      <TextField
+                        label="SKU 字段"
+                        tooltip={<InfoTooltip label="SKU 字段说明" content="指定从 GMC Feed 读取哪个字段作为唯一 SKU 主键（默认 id，部分站点使用 mpn）。" />}
+                        value={draft.crawl.sku_field ?? "id"} onChange={(value) => patchCrawl("sku_field", value)}
+                      />
                       <TextField
                         label="主分类层级"
+                        min={1} max={10} step={1}
+                        tooltip={<InfoTooltip label="主分类层级说明" content="按 Feed 分类路径（如 Home > Garden > Feeders）提取第几层作为商品主分类，默认第 2 层。" />}
                         type="number"
                         value={String(draft.crawl.category_depth ?? 2)}
                         onChange={(value) => patchCrawl("category_depth", value === "" ? undefined : Number(value))}
                       />
-                      <TextField
-                        label="Feed 生成时间"
-                        span2
-                        value={draft.crawl.feed_generated_at ?? ""}
-                        placeholder="每天 01:00"
-                        onChange={(value) => patchCrawl("feed_generated_at", value)}
-                      />
                     </div>
                     <TextAreaField
                       label="数据修正（overrides，JSON 对象）"
+                      placeholder='例如 {"SKU-001": {"price": 29.99}}'
+                      tooltip={<InfoTooltip label="数据修正说明" content="按 SKU 覆盖 Feed 中的个别异常字段（如标题、价格或分类），每日同步时自动生效。" />}
                       value={overrideText}
                       onChange={setOverrideText}
                       code
-                      rows={3}
+                      rows={4}
                     />
                   </ConfigCard>
 
@@ -793,23 +837,28 @@ export function ProjectSettingsConfigPage() {
                       value={lineDrafts?.sitemaps ?? asLines(draft.sitemaps)}
                       onChange={(value) => updateLineDraft("sitemaps", value)}
                       onBlur={() => commitLineDraft("sitemaps")}
-                      rows={3}
+                      rows={4}
                     />
                     <div className="si-config-grid si-config-grid-2">
                       <TextField
                         label="请求间隔（毫秒）"
+                        required min={0} step={100}
+                        tooltip={<InfoTooltip label="请求间隔说明" content="每周页面抓取相邻两次请求的最小等待间隔，避免触发站点防火墙或 429 限流。" />}
                         type="number"
                         value={String(draft.crawl.rate_limit_ms)}
-                        onChange={(value) => patchCrawl("rate_limit_ms", Number(value) || 0)}
+                        onChange={(value) => patchCrawl("rate_limit_ms", Number(value))}
                       />
                       <TextField
                         label="每周最多页面"
+                        min={1} step={100}
+                        tooltip={<InfoTooltip label="每周最多页面说明" content="单次每周同步最多抓取的 Sitemap 页面数；超出时优先抓取最近更新（lastmod）的页面。" />}
                         type="number"
                         value={String(draft.crawl.max_pages ?? 2000)}
                         onChange={(value) => patchCrawl("max_pages", value === "" ? undefined : Number(value))}
                       />
                       <SelectField
                         label="商品消失时"
+                        tooltip={<InfoTooltip label="商品消失时说明" content="商品未出现在当日 Feed 时的初始状态；“先记缺货”可避免临时断流误判下架。" />}
                         value={draft.crawl.missing_as ?? "out_of_stock"}
                         options={[
                           { value: "out_of_stock", label: "先记缺货" },
@@ -819,6 +868,7 @@ export function ProjectSettingsConfigPage() {
                       />
                       <TextField
                         label="缺货转下架天数"
+                        min={1} step={1}
                         type="number"
                         value={draft.crawl.missing_removed_after_days === undefined ? "" : String(draft.crawl.missing_removed_after_days)}
                         placeholder="例如 14"
@@ -827,25 +877,30 @@ export function ProjectSettingsConfigPage() {
                       />
                       <TextField
                         label="移除保护阈值（0–1）"
+                        min={0} max={1} step={0.05}
+                        tooltip={<InfoTooltip label="移除保护阈值说明" content="单次同步消失商品占比超过该比例（如 0.1 = 10%）时判定为 Feed 异常并中止批量下架，保护历史数据。" />}
                         type="number"
                         value={String(draft.crawl.max_removed_ratio ?? 0.1)}
                         onChange={(value) => patchCrawl("max_removed_ratio", value === "" ? undefined : Number(value))}
                       />
-                      <label className="si-config-check">
+                      <div className="si-config-check">
                         <input
+                          id="si-crawl-product-pages"
                           type="checkbox"
                           checked={draft.crawl.crawl_product_pages ?? true}
                           onChange={(event) => patchCrawl("crawl_product_pages", event.target.checked)}
                         />
-                        <span>每周抓取产品页 SEO</span>
-                      </label>
+                        <label htmlFor="si-crawl-product-pages">每周抓取产品页 SEO</label>
+                        <InfoTooltip label="每周抓取产品页 SEO 说明" content="关闭后每周同步将跳过商品详情页 HTML 抓取，仅巡检首页、分类页、博客与普通页面。" />
+                      </div>
                     </div>
                     <TextAreaField
                       label="排除 URL 规则（每行一条）"
+                      tooltip={<InfoTooltip label="排除 URL 规则说明" content="匹配的 URL 将在每周 Sitemap 抓取中被跳过，支持路径前缀或 * 通配符。" />}
                       value={lineDrafts?.exclude_url_patterns ?? asLines(draft.crawl.exclude_url_patterns)}
                       onChange={(value) => updateLineDraft("exclude_url_patterns", value)}
                       onBlur={() => commitLineDraft("exclude_url_patterns")}
-                      rows={3}
+                      rows={4}
                     />
                   </ConfigCard>
                 </div>
@@ -876,91 +931,89 @@ export function ProjectSettingsConfigPage() {
                     />
                   </ConfigCard>
 
-                  <ConfigCard
-                    id="blog-recognition"
-                    title="博客识别与关注分类"
-                    tooltip={<InfoTooltip label="博客识别与关注分类说明" content="博客 Sitemap 将文章 URL 加入抓取队列；关注分类决定产品与库存趋势页默认展示的重点分类。" />}
-                  >
-                    <div className="si-config-grid si-config-grid-2">
+                  <ConfigCard id="blog-recognition" title="博客内容识别">
+                    <div className="si-config-grid">
                       <TextAreaField
                         label="博客 Sitemap（每行一个地址）"
+                        tooltip={<InfoTooltip label="博客 Sitemap 说明" content="显式指定博客文章 Sitemap 地址，确保独立博客目录完整纳入内容索引。" />}
                         value={lineDrafts?.blog_sitemaps ?? asLines(draft.content?.blog_sitemaps)}
                         onChange={(value) => updateLineDraft("blog_sitemaps", value)}
                         onBlur={() => commitLineDraft("blog_sitemaps")}
-                        rows={3}
+                        rows={4}
                       />
                       <TextAreaField
                         label="博客 URL 前缀或规则（每行一条）"
+                        tooltip={<InfoTooltip label="博客 URL 前缀或规则说明" content="按路径前缀（如 /blog/）或 * 通配符将匹配页面识别为博客文章并追踪关联缺货商品。" />}
                         value={lineDrafts?.blog_url_patterns ?? asLines(draft.content?.blog_url_patterns)}
                         onChange={(value) => updateLineDraft("blog_url_patterns", value)}
                         onBlur={() => commitLineDraft("blog_url_patterns")}
-                        rows={3}
+                        rows={4}
                       />
                     </div>
+                  </ConfigCard>
 
-                    <div id="watched-categories" className="si-config-subblock">
+                  <ConfigCard id="watched-categories" title="库存页重点关注分类">
+                    <div className="si-config-watched-heading">
+                      <strong>已抓取 {availableCategories.length} 个分类</strong>
+                      <span>已选 {watchedCategories.length} 个</span>
+                    </div>
+                    {categoryPreviewQuery.isLoading ? (
+                      <p className="si-muted">正在读取抓取分类…</p>
+                    ) : categoryPreviewQuery.isError ? (
+                      <div className="si-config-inline-error">
+                        <span>抓取分类读取失败。</span>
+                        <Button size="small" onClick={() => void categoryPreviewQuery.refetch()}>重试</Button>
+                      </div>
+                    ) : availableCategories.length > 0 ? (
+                      <div className="si-config-watched-options">
+                        {availableCategories.map((category) => (
+                          <label className="si-config-watched-option" key={category.slug}>
+                            <input
+                              type="checkbox"
+                              checked={watchedCategories.some((item) => sameCategory(item, category))}
+                              onChange={() => toggleWatchedCategory(category)}
+                            />
+                            <span>
+                              <strong>{category.name}</strong>
+                              <small>{category.slug} · {category.url}</small>
+                            </span>
+                            <small>{category.sku_count.toLocaleString("zh-CN")} 个 SKU</small>
+                          </label>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="si-config-empty">暂未发现抓取分类，可在下方手动添加。</p>
+                    )}
+
+                    <div className="si-config-manual-watched">
+                      <strong>手动添加关注分类</strong>
+                      <div className="si-config-grid si-config-grid-2">
+                        <TextField label="分类名称" value={watchedName} onChange={setWatchedName} placeholder="例如：户外灯具" />
+                        <TextField label="Slug" value={watchedSlug} onChange={setWatchedSlug} placeholder="例如：outdoor-lights" />
+                        <TextField label="分类 URL" span2 value={watchedUrl} onChange={setWatchedUrl} type="url" placeholder="https://shop.example.test/collections/lights" />
+                      </div>
+                      <Button size="small" onClick={addManualWatchedCategory}>添加关注分类</Button>
+                    </div>
+
+                    <div className="si-config-watched-list">
                       <div className="si-config-watched-heading">
-                        <strong>库存页关注分类（抓取到 {availableCategories.length} 个）</strong>
-                        <span>已选 {watchedCategories.length} 个</span>
+                        <strong>当前关注</strong>
+                        <span>{watchedCategories.length} 个</span>
                       </div>
-                      {categoryPreviewQuery.isLoading ? (
-                        <p className="si-muted">正在读取抓取分类…</p>
-                      ) : categoryPreviewQuery.isError ? (
-                        <div className="si-config-inline-error">
-                          <span>抓取分类读取失败。</span>
-                          <Button size="small" onClick={() => void categoryPreviewQuery.refetch()}>重试</Button>
-                        </div>
-                      ) : availableCategories.length > 0 ? (
-                        <div className="si-config-watched-options">
-                          {availableCategories.map((category) => (
-                            <label className="si-config-watched-option" key={category.slug}>
-                              <input
-                                type="checkbox"
-                                checked={watchedCategories.some((item) => sameCategory(item, category))}
-                                onChange={() => toggleWatchedCategory(category)}
-                              />
-                              <span>
-                                <strong>{category.name}</strong>
-                                <small>{category.slug} · {category.url}</small>
-                              </span>
-                              <small>{category.sku_count.toLocaleString("zh-CN")} 个 SKU</small>
-                            </label>
-                          ))}
-                        </div>
+                      {watchedCategories.length > 0 ? (
+                        watchedCategories.map((category) => (
+                          <div className="si-config-watched-item" key={categoryKey(category)}>
+                            <span>
+                              <strong>{category.name}</strong>
+                              <small>{category.slug ?? "未设置 slug"}{category.url ? " · " + category.url : ""}</small>
+                            </span>
+                            <Chip tone={category.manual ? "info" : "neutral"}>{category.manual ? "手动" : "抓取"}</Chip>
+                            <Button size="small" variant="quiet" onClick={() => removeWatchedCategory(category)}>移除</Button>
+                          </div>
+                        ))
                       ) : (
-                        <p className="si-config-empty">暂未发现抓取分类，可在下方手动添加。</p>
+                        <p className="si-config-empty">尚未关注分类。库存页会显示默认分类。</p>
                       )}
-
-                      <div className="si-config-manual-watched">
-                        <strong>手动添加关注分类</strong>
-                        <div className="si-config-grid si-config-grid-2">
-                          <TextField label="分类名称" value={watchedName} onChange={setWatchedName} placeholder="例如：户外灯具" />
-                          <TextField label="Slug" value={watchedSlug} onChange={setWatchedSlug} placeholder="例如：outdoor-lights" />
-                          <TextField label="分类 URL" span2 value={watchedUrl} onChange={setWatchedUrl} type="url" placeholder="https://example.com/collections/lights" />
-                        </div>
-                        <Button size="small" onClick={addManualWatchedCategory}>添加关注分类</Button>
-                      </div>
-
-                      <div className="si-config-watched-list">
-                        <div className="si-config-watched-heading">
-                          <strong>当前关注</strong>
-                          <span>{watchedCategories.length} 个</span>
-                        </div>
-                        {watchedCategories.length > 0 ? (
-                          watchedCategories.map((category) => (
-                            <div className="si-config-watched-item" key={categoryKey(category)}>
-                              <span>
-                                <strong>{category.name}</strong>
-                                <small>{category.slug ?? "未设置 slug"}{category.url ? " · " + category.url : ""}</small>
-                              </span>
-                              <Chip tone={category.manual ? "info" : "neutral"}>{category.manual ? "手动" : "抓取"}</Chip>
-                              <Button size="small" variant="quiet" onClick={() => removeWatchedCategory(category)}>移除</Button>
-                            </div>
-                          ))
-                        ) : (
-                          <p className="si-config-empty">尚未关注分类。库存页会显示默认分类。</p>
-                        )}
-                      </div>
                     </div>
                   </ConfigCard>
 
@@ -985,25 +1038,28 @@ export function ProjectSettingsConfigPage() {
                   <ConfigCard id="seo" title="关键词与竞争监控">
                     <TextAreaField
                       label="核心关键词（每行一项）"
+                      tooltip={<InfoTooltip label="核心关键词说明" content="写入项目认知简报与概览追踪，指导 SEO 诊断与博客写作的核心目标词对齐。" />}
                       value={lineDrafts?.core_keywords ?? asLines(draft.seo?.core_keywords)}
                       onChange={(value) => updateLineDraft("core_keywords", value)}
                       onBlur={() => commitLineDraft("core_keywords")}
-                      rows={3}
+                      rows={4}
                     />
                     <div className="si-config-grid si-config-grid-2">
                       <TextAreaField
                         label="竞品域名（每行一个）"
+                        tooltip={<InfoTooltip label="竞品域名说明" content="供外链拓展与 SEO 分析 Skill 识别竞品基准并过滤竞品域名。" />}
                         value={lineDrafts?.competitors ?? asLines(draft.seo?.competitors)}
                         onChange={(value) => updateLineDraft("competitors", value)}
                         onBlur={() => commitLineDraft("competitors")}
-                        rows={3}
+                        rows={4}
                       />
                       <TextAreaField
                         label="品牌词 / 标题后缀词（每行一项）"
+                        tooltip={<InfoTooltip label="品牌词 / 标题后缀词说明" content="站点常用品牌词及页面 Title 固定后缀（如 | Brand），供 Agent 拟定合规标题与区分品牌词。" />}
                         value={lineDrafts?.brand_terms ?? asLines(draft.seo?.brand_terms)}
                         onChange={(value) => updateLineDraft("brand_terms", value)}
                         onBlur={() => commitLineDraft("brand_terms")}
-                        rows={3}
+                        rows={4}
                       />
                     </div>
                   </ConfigCard>
@@ -1011,7 +1067,10 @@ export function ProjectSettingsConfigPage() {
                   <ConfigCard id="seo-thresholds" title="页面元数据与巡检阈值">
                     <div className="si-config-grid si-config-grid-2">
                       <div className="si-config-range">
-                        <span>Title 长度范围</span>
+                        <span className="si-config-field-label">
+                          Title 长度范围
+                          <InfoTooltip label="Title 长度范围说明" content="每周 SEO 巡检判定页面 Title 过短或过长的字符数阈值区间（默认 30–60）。" />
+                        </span>
                         <div>
                           <input
                             aria-label="Title 最短长度"
@@ -1031,7 +1090,10 @@ export function ProjectSettingsConfigPage() {
                         </div>
                       </div>
                       <div className="si-config-range">
-                        <span>Description 长度范围</span>
+                        <span className="si-config-field-label">
+                          Description 长度范围
+                          <InfoTooltip label="Description 长度范围说明" content="每周 SEO 巡检判定 Meta Description 过短或过长的字符数阈值区间（默认 70–155）。" />
+                        </span>
                         <div>
                           <input
                             aria-label="Description 最短长度"
@@ -1052,6 +1114,8 @@ export function ProjectSettingsConfigPage() {
                       </div>
                       <TextField
                         label="薄内容字数阈值"
+                        min={50} step={50}
+                        tooltip={<InfoTooltip label="薄内容字数阈值说明" content="博客正文词数低于该阈值时标记为“薄内容（thin_content）”，默认 300 词。" />}
                         type="number"
                         placeholder="300"
                         value={draft.seo?.thin_content_words === undefined ? "" : String(draft.seo?.thin_content_words)}
@@ -1059,23 +1123,14 @@ export function ProjectSettingsConfigPage() {
                       />
                       <TextField
                         label="URL 最大长度阈值"
+                        min={40} step={5}
+                        tooltip={<InfoTooltip label="URL 最大长度阈值说明" content="页面完整 URL 字符数超过该阈值时标记为“URL 过长（url_too_long）”。" />}
                         type="number"
                         placeholder="115"
                         value={draft.seo?.max_url_length === undefined ? "" : String(draft.seo?.max_url_length)}
                         onChange={(value) => patchSeo("max_url_length", value === "" ? undefined : Number(value))}
                       />
                     </div>
-                    <label className="si-config-check">
-                      <input
-                        type="checkbox"
-                        checked={draft.crawl.crawl_product_pages ?? true}
-                        onChange={(event) => patchCrawl("crawl_product_pages", event.target.checked)}
-                      />
-                      <span>每周抓取产品页 SEO</span>
-                    </label>
-                  </ConfigCard>
-
-                  <ConfigCard id="seo-gsc" title="Google Search Console 数据源">
                     <GscSettingsCard />
                   </ConfigCard>
 
@@ -1096,10 +1151,15 @@ export function ProjectSettingsConfigPage() {
                 className="si-config-group-panel"
               >
                 <div className="si-config-cards-grid">
-                  <ConfigCard id="edm" title="选品规则与促销档位">
+                  <ConfigCard
+                    id="edm"
+                    title="选品规则与促销档位"
+                    tooltip={<InfoTooltip label="首图与选品规则说明" content="EDM 首图默认优先采用有效手动首图，也可在 EDM 页面按 SKU 单独切换“Agent 使用”来源。" />}
+                  >
                     <div className="si-config-grid si-config-grid-2">
                       <SelectField
                         label="邮件平台"
+                        tooltip={<InfoTooltip label="邮件平台说明" content="指定项目当前使用的发信平台，决定 Agent 出稿规范及是否启用 Mailchimp 草稿推送流程。" />}
                         value={draft.edm?.platform ?? "mailchimp"}
                         options={[
                           { value: "mailchimp", label: "Mailchimp" },
@@ -1110,30 +1170,20 @@ export function ProjectSettingsConfigPage() {
                       />
                       <TextField
                         label="每封推荐产品数"
+                        required min={1} max={24} step={1}
+                        tooltip={<InfoTooltip label="每封推荐产品数说明" content="单期 EDM 自动选品与生成商品卡片的默认数量上限（可在单次活动计划中按需调整）。" />}
                         type="number"
                         value={String(draft.edm?.max_products ?? 6)}
-                        onChange={(value) => patchEdm("max_products", Number(value) || 0)}
+                        onChange={(value) => patchEdm("max_products", Number(value))}
                       />
                       <TextField
                         label="推荐冷却期（天）"
+                        required min={0} step={1}
+                        tooltip={<InfoTooltip label="推荐冷却期说明" content="已发送（status=sent）活动中的商品在该天数内避免再次主推，防止短期重复推品（草稿与排期不计入冷却）。" />}
+                        span2
                         type="number"
                         value={String(draft.edm?.cooldown_days ?? 21)}
-                        onChange={(value) => patchEdm("cooldown_days", Number(value) || 0)}
-                      />
-                      <SelectField
-                        label="默认首图优先级"
-                        value={edmImagePriorityValue}
-                        options={[
-                          { value: "manual", label: "手动首图优先" },
-                          { value: "feed", label: "Feed 抓取图优先" },
-                        ]}
-                        tooltip={
-                          <InfoTooltip
-                            label="图片取用规则"
-                            content="在 EDM 按 SKU 选择“Agent 使用”的图片；未单独选择时优先使用有效手动首图，再使用抓取首图。都没有时标记为待补图。"
-                          />
-                        }
-                        onChange={(value) => patchEdm("image_priority", value === "feed" ? ["feed", "manual"] : ["manual", "feed"])}
+                        onChange={(value) => patchEdm("cooldown_days", Number(value))}
                       />
                       <TextField
                         label="可选折扣档位（%）"
@@ -1152,16 +1202,21 @@ export function ProjectSettingsConfigPage() {
                     <div className="si-config-grid si-config-grid-2">
                       <TextField
                         label="UTM source"
+                        placeholder="mailchimp"
+                        tooltip={<InfoTooltip label="UTM source 说明" content="构建 EDM 商品与按钮跳转链接时自动附加的 utm_source 追踪参数。" />}
                         value={draft.edm?.utm?.source ?? ""}
                         onChange={(value) => patchEdm("utm", { ...draft.edm?.utm, source: value })}
                       />
                       <TextField
                         label="UTM medium"
+                        placeholder="email"
+                        tooltip={<InfoTooltip label="UTM medium 说明" content="构建 EDM 商品与按钮跳转链接时自动附加的 utm_medium 追踪参数。" />}
                         value={draft.edm?.utm?.medium ?? ""}
                         onChange={(value) => patchEdm("utm", { ...draft.edm?.utm, medium: value })}
                       />
                       <TextField
                         label="UTM campaign 命名模板"
+                        tooltip={<InfoTooltip label="UTM campaign 命名模板说明" content="支持 {date}、{theme}、{campaign_id} 占位符，用于统一生成每期邮件链接的 utm_campaign 参数。" />}
                         span2
                         placeholder="例如 {date}-{theme}"
                         value={draft.edm?.utm?.campaign_template ?? ""}
@@ -1169,18 +1224,22 @@ export function ProjectSettingsConfigPage() {
                       />
                       <TextField
                         label="默认发件人名称"
+                        placeholder="例如品牌官方名称"
+                        tooltip={<InfoTooltip label="默认发件人名称说明" content="调用发信 Skill 创建邮件草稿时默认填入的发件人显示名称（from_name）。" />}
                         value={draft.edm?.sender_name ?? ""}
                         onChange={(value) => patchEdm("sender_name", value)}
                       />
                       <TextField
                         label="默认回复邮箱"
+                        tooltip={<InfoTooltip label="默认回复邮箱说明" content="调用发信 Skill 创建邮件草稿时默认填入的读者回复邮箱（reply_to）。" />}
                         type="email"
-                        placeholder="reply@example.com"
+                        placeholder="reply@shop.example.test"
                         value={draft.edm?.reply_to ?? ""}
                         onChange={(value) => patchEdm("reply_to", value)}
                       />
                       <TextField
                         label="默认受众"
+                        tooltip={<InfoTooltip label="默认受众说明" content="调用策划与发信 Skill 时默认关联的目标受众列表或分群标识（Audience / Segment）。" />}
                         span2
                         value={String(draft.integrations?.mailchimp?.audience ?? "")}
                         placeholder="Mailchimp audience / segment"
@@ -1215,14 +1274,20 @@ export function ProjectSettingsConfigPage() {
                     <div className="si-config-grid si-config-grid-2">
                       <TextField
                         label="LinkFlow MCP 服务"
+                        placeholder="选择或输入已添加的 MCP 服务名"
+                        list="si-linkflow-mcp-servers"
                         value={draft.integrations?.linkflow?.mcp_server ?? ""}
                         onChange={(value) => patch("integrations", {
                           ...draft.integrations,
                           linkflow: { ...draft.integrations?.linkflow, mcp_server: value },
                         })}
                       />
+                      <datalist id="si-linkflow-mcp-servers">
+                        {mcpServers.data?.map((server) => <option key={server.name} value={server.name} />)}
+                      </datalist>
                       <TextField
                         label="录入工具"
+                        placeholder="例如 create_prospect"
                         value={draft.integrations?.linkflow?.create_tool ?? ""}
                         onChange={(value) => patch("integrations", {
                           ...draft.integrations,

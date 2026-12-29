@@ -329,10 +329,10 @@ function imageColumns(projectId: string, manualDraftsRef: { current: ManualImage
       const variant = visibleVariantTitle(row.original.variant_title);
       return <span className="si-edm-product-cell"><ImageThumbnail src={previewImageUrl(row.original)} label={row.original.sku + " 首图"} /><span className="si-edm-product"><span className="si-edm-product-title" title={row.original.title}>{row.original.title}</span>{variant && <small title={variant}>{variant}</small>}</span></span>;
     }, enableSorting: true },
-    { id: "stock_status", accessorKey: "stock_status", header: "库存", meta: { width: 88, grow: 0, minWidth: 84, text: "single", defaultHidden: true }, cell: ({ row }) => <Chip tone={stockTone[row.original.stock_status]}>{stockLabels[row.original.stock_status]}</Chip>, enableSorting: true },
+    { id: "stock_status", accessorKey: "stock_status", header: "库存", meta: { cellTitle: false, width: 88, grow: 0, minWidth: 84, text: "single", defaultHidden: true }, cell: ({ row }) => <Chip tone={stockTone[row.original.stock_status]}>{stockLabels[row.original.stock_status]}</Chip>, enableSorting: true },
     { id: "feed_image_url", accessorKey: "feed_image_url", header: "抓取到的首图 URL", meta: { width: 300, grow: 2, minWidth: 210, text: "single", defaultHidden: true }, cell: ({ row }) => <code className="si-edm-feed-url" title={row.original.feed_image_url ?? undefined}>{feedImageLabel(row.original.feed_image_url)}</code> },
-    { id: "manual_image_url", accessorKey: "manual_image_url", header: "手动输入的首图 URL", meta: { width: 300, grow: 2, minWidth: 260, text: "single" }, cell: ({ row }) => <ManualImageCell key={`${projectId}:${row.original.sku}`} projectId={projectId} row={row.original} draftsRef={manualDraftsRef} /> },
-    { id: "used", accessorKey: "used", header: "Agent 使用", meta: { width: 140, grow: 0, minWidth: 124, text: "single" }, cell: ({ row }) => <ImageSourceCell projectId={projectId} row={row.original} />, enableSorting: true },
+    { id: "manual_image_url", accessorKey: "manual_image_url", header: "手动输入的首图 URL", meta: { cellTitle: false, width: 300, grow: 2, minWidth: 260, text: "single" }, cell: ({ row }) => <ManualImageCell key={`${projectId}:${row.original.sku}`} projectId={projectId} row={row.original} draftsRef={manualDraftsRef} /> },
+    { id: "used", accessorKey: "used", header: "Agent 使用", meta: { cellTitle: false, width: 140, grow: 0, minWidth: 124, text: "single" }, cell: ({ row }) => <ImageSourceCell projectId={projectId} row={row.original} />, enableSorting: true },
   ];
 }
 

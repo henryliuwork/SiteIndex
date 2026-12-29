@@ -16,6 +16,8 @@ describe("项目配置区块导航", () => {
     expect(configGroupForSection("watched-categories")).toBe("content-processing");
     expect(configGroupForSection("categories")).toBe("content-processing");
     expect(configGroupForSection("seo")).toBe("seo-config");
+    expect(isConfigSectionId("seo-gsc")).toBe(true);
+    expect(configGroupForSection("seo-gsc")).toBe("seo-config");
     expect(configGroupForSection("edm")).toBe("edm-config");
     expect(configGroupForSection("mcp")).toBe("mcp-config");
     expect(configGroupForSection("integrations")).toBe("mcp-config");
@@ -64,6 +66,6 @@ describe("项目配置区块导航", () => {
     expect(filesRoute).toContain("ProjectSettingsConfigPage");
     expect(inventorySource).toContain("/settings/config?section=watched-categories");
     expect(inventorySource).not.toContain("/settings/config#watched-categories");
-    expect(source).toContain("未单独选择时优先使用有效手动首图，再使用抓取首图");
+    expect(source).toContain("EDM 首图默认优先采用有效手动首图，也可在 EDM 页面按 SKU 单独切换“Agent 使用”来源。");
   });
 });

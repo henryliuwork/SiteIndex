@@ -18,6 +18,7 @@ export type ConfigSectionId =
   | "watched-categories"
   | "categories"
   | "seo"
+  | "seo-gsc"
   | "edm"
   | "integrations"
   | "mcp"
@@ -30,7 +31,7 @@ type ConfigSectionGroup = { id: ConfigGroupId; label: string; sections: readonly
 export const configSectionGroups: readonly ConfigSectionGroup[] = [
   { id: "brand-info", label: "品牌信息", sections: [["basic", "站点与市场"], ["brand", "品牌定位"], ["readme", "项目说明（README）"]] },
   { id: "data-crawl", label: "数据抓取", sections: [["source", "商品数据源（GMC Feed）"], ["crawl", "站点地图与抓取策略"]] },
-  { id: "content-processing", label: "内容处理", sections: [["sku-grouping", "父子 SKU 聚合规则"], ["blog-recognition", "博客识别与关注分类"], ["watched-categories", "库存页关注分类"], ["categories", "分类设置"]] },
+  { id: "content-processing", label: "内容处理", sections: [["sku-grouping", "父子 SKU 聚合规则"], ["blog-recognition", "博客内容识别"], ["watched-categories", "库存页重点关注分类"], ["categories", "分类设置"]] },
   { id: "seo-config", label: "SEO配置", sections: [["seo", "关键词与竞争监控"]] },
   { id: "edm-config", label: "EDM配置", sections: [["edm", "选品规则与促销档位"]] },
   { id: "mcp-config", label: "MCP配置", sections: [["mcp", "MCP 服务列表"], ["integrations", "外部工具绑定（LinkFlow）"]] },
@@ -47,11 +48,13 @@ export function configSectionsForGroup(groupId: ConfigGroupId): readonly ConfigS
 }
 
 export function configGroupForSection(sectionId: ConfigSectionId): ConfigGroupId {
+  // 分析快照是卡片内的深链锚点，不单列为导航区块。
+  if (sectionId === "seo-gsc") return "seo-config";
   return configSectionGroups.find(({ sections }) => sections.some(([id]) => id === sectionId))!.id;
 }
 
 export function isConfigSectionId(value: string | null): value is ConfigSectionId {
-  return configSectionIds.some((sectionId) => sectionId === value);
+  return value === "seo-gsc" || configSectionIds.some((sectionId) => sectionId === value);
 }
 
 export function scrollToConfigSection(sectionId: ConfigSectionId, root: Pick<Document, "getElementById"> = document): boolean {
