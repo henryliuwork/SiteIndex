@@ -343,7 +343,7 @@ function isWebAddress(value: string | null): value is string {
 function SourceAssetsCard({ tokens, onCopy, copied }: { tokens: DesignTokens | null; onCopy: (value: string) => void; copied: string }) {
   const toast = useToast();
   const openLink = async (url: string) => {
-    try { await api.shell.openExternal(url); }
+    try { await api.shell.openExternal(url); toast.success("已在浏览器中打开链接。"); }
     catch (cause) { toast.error(apiErrorMessage(cause, "打开链接失败。")); }
   };
   if (!tokens) return null;
