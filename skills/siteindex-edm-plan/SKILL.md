@@ -1,6 +1,6 @@
 ---
 name: siteindex-edm-plan
-version: 1.4.0
+version: 1.5.0
 description: 按项目已批准的 EDM 日历、实际商品数据和活动历史制定可审核计划。
 reads:
   - _site-index/workspace.json
@@ -28,6 +28,11 @@ writes:
 
 - 先读 `_site-index/workspace.json`，所有项目文件都按逻辑键解析，不硬编码目录。
 - 按 `workspace.paths.edm.planner` 读取用户已批准的日历/活动条目，按 `workspace.paths.edm.strategy` 读取适用策略；模板路径来自 `workspace.paths.edm.templates`。
+- 从 `DATA_ROOT/site.json` 读取以下项目设置，用户另有指定时以本次批准计划为准。
+  - 通过 `edm.platform` 识别目标发信平台（`mailchimp` / `wordpress` / `other`）。新建 Mailchimp 活动计划时，以 `integrations.mailchimp.audience` 作为默认受众 `audience` 的参考值。
+  - 单封邮件自动选品时，主推与辅推商品合计不超过 `edm.max_products`，缺省按 6 款。按 `edm.cooldown_days` 检查重复推广。
+  - 逐 SKU 显式图片来源偏好优先，未指定时按 `edm.image_priority` 核对项目默认首图顺序。用 `edm.discount_tiers` 核对商品折扣档位，只有活动已批准的折扣才可使用。
+  - 读取 `edm.utm` 的 `source` 和 `medium` 作为默认追踪来源与媒介。新计划未指定 `utm_campaign` 时，可按 `campaign_template` 的命名规范拟定，交用户审核。
 - 商品候选与 handle 使用 `DATA_ROOT/views/products.jsonl`（可结合 `is_new`、`restocked_at`、`price_dropped_at`、`on_sale`、`highlights`、`rating`、`review_count` 筛选上新、补货、降价或高口碑卖点商品）；用 `DATA_ROOT/inventory/latest.jsonl` 核对底层库存状态和 `checked_at`。SKU 标签、选品备注与折扣档位从 `DATA_ROOT/ledgers/sku_tags.csv`（`priority`、`email_blurb`、`discount_tier`、`exclude_edm`）读取，首图来源从 `DATA_ROOT/ledgers/sku_media.csv` 与商品视图读取。
 - 历史活动读取 `DATA_ROOT/ledgers/edm_campaigns.jsonl`。`DATA_ROOT/erp/snapshot.json` 是可选来源，只能在项目范围一致且 SKU 唯一匹配时使用；未匹配、多重匹配或共享映射的 ERP 销量不得分配给单个网站 SKU。
 - 先看当前商品有效正价和库存核验时间。无有效正价、库存未知或过期的商品标记为待补全，不当作可直接制作/发送候选。保留原始库存状态与核验时间。

@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectId, SkillPlatform } from "@siteindex/shared";
-import { createSkillService, type SkillProject } from "./skill-service.js";
+import { createSkillService, SKILL_BUSINESS_ORDER, type SkillProject } from "./skill-service.js";
 import { pathsFor, SITEINDEX_SKILLS_DIR, type ProjectLayout } from "@siteindex/shared";
 
 const temporaryDirectories: string[] = [];
@@ -255,19 +255,20 @@ describe("desktop skill service", () => {
     );
     const skills = await service.list();
     expect(skills).toHaveLength(10);
+    expect(skills.filter((skill) => !skill.retired).map((skill) => skill.name)).toEqual(SKILL_BUSINESS_ORDER);
     expect(skills.every((skill) => skill.name.startsWith("siteindex-"))).toBe(true);
     expect(skills.every((skill) => skill.reads.length > 0)).toBe(true);
     for (const [name, version] of [
       ["siteindex-data", "1.8.0"],
-      ["siteindex-seo-audit", "1.0.0"],
-      ["siteindex-blog-writer", "1.5.0"],
-      ["siteindex-edm-plan", "1.4.0"],
-      ["siteindex-edm-build", "1.5.0"],
-      ["siteindex-edm-mc-send", "1.1.3"],
+      ["siteindex-seo-audit", "1.1.0"],
+      ["siteindex-blog-writer", "1.6.0"],
+      ["siteindex-edm-plan", "1.5.0"],
+      ["siteindex-edm-build", "1.6.0"],
+      ["siteindex-edm-mc-send", "1.2.0"],
       ["siteindex-sku-media-enrich", "2.0.0"],
       ["siteindex-stock-report", "1.4.0"],
       ["siteindex-page-design", "1.2.0"],
-      ["siteindex-link-prospect", "1.2.0"],
+      ["siteindex-link-prospect", "1.3.0"],
     ]) {
       expect(skills.find((skill) => skill.name === name)?.version).toBe(version);
     }
@@ -288,13 +289,15 @@ describe("desktop skill service", () => {
     expect(edmPlan.body).toContain("edm-campaign-safety");
     expect(edmPlan.body).toContain("edm-media-gaps");
     const edmBuild = await service.get("siteindex-edm-build");
+    expect(edmBuild.info.reads).toContain("DATA_ROOT/site.json");
     expect(edmBuild.body).toContain("按批准的 `campaign_id` 幂等更新");
     expect(edmBuild.info.reads).toContain("DATA_ROOT/design/tokens.json");
     expect(edmBuild.body).toContain("discount_tier");
     expect(edmBuild.body).not.toContain("fall-bird-feeding-guide");
     expect(edmBuild.body).not.toContain("Lora 标题");
     const mcSend = await service.get("siteindex-edm-mc-send");
-    expect(mcSend.info.version).toBe("1.1.3");
+    expect(mcSend.info.version).toBe("1.2.0");
+    expect(mcSend.info.reads).toContain("DATA_ROOT/site.json");
     expect(mcSend.body).toContain("只在确认不存在同活动草稿后");
     expect(mcSend.body).toContain("Maton");
     expect(mcSend.body).toContain("Composio");
@@ -346,7 +349,7 @@ describe("desktop skill service", () => {
     expect(pageDesign.body).toContain("1440px");
     expect(pageDesign.body).toContain("390px");
     const linkProspect = await service.get("siteindex-link-prospect");
-    expect(linkProspect.info.version).toBe("1.2.0");
+    expect(linkProspect.info.version).toBe("1.3.0");
     expect(linkProspect.body).toContain("siteindex ledger upsert <project> outreach");
     for (const retiredName of [
       "edm-builder",
@@ -576,6 +579,8 @@ describe("desktop skill service", () => {
     const homeDirectory = path.join(root, "home");
     const retiredNames = ["edm-builder", "siteindex-edm-manual-image", "project-readme"] as const;
     await writeSkill(sourceDirectory, "siteindex-edm-plan", "1.0.0");
+    await writeSkill(sourceDirectory, "z-extra", "1.0.0");
+    await writeSkill(sourceDirectory, "a-extra", "1.0.0");
     const originals = new Map<string, string>();
     for (const name of retiredNames) {
       await writeSkill(path.join(homeDirectory, ".agents", "skills"), name, "1.1.0", `\n# Local copy of ${name}\n`);
@@ -585,6 +590,9 @@ describe("desktop skill service", () => {
     const service = skillService(sourceDirectory, homeDirectory, []);
 
     const listed = await service.list();
+    expect(listed.map((skill) => skill.name)).toEqual([
+      "siteindex-edm-plan", "a-extra", "z-extra", "edm-builder", "project-readme", "siteindex-edm-manual-image",
+    ]);
     for (const name of retiredNames) {
       expect(listed).toContainEqual(expect.objectContaining({ name, retired: true }));
       await expect(service.get(name)).resolves.toMatchObject({

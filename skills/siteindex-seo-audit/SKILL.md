@@ -1,6 +1,6 @@
 ---
 name: siteindex-seo-audit
-version: 1.0.0
+version: 1.1.0
 description: 按项目全站 SEO 页面、问题、内链、收录历史与分析快照诊断技术及分类/商品落地页问题，输出可审核修复方案并按同 URL 复核。
 reads:
   - README.md
@@ -38,6 +38,7 @@ writes:
 ## 读取与优先级证据
 
 1. 先读 `README.md` 的「工作规则与偏好」与 `_site-index/workspace.json` 解析 `DATA_ROOT` 及工作区逻辑键；再读 `DATA_ROOT/context-brief.md`、`DATA_ROOT/site.json`、`DATA_ROOT/site/tech.json` 与 `DATA_ROOT/site/sitemaps.json`，掌握站点结构、核心关键词、政策事实与 sitemap 状态。
+   从 `DATA_ROOT/site.json` 读取 `seo.core_keywords` 核对页面核心词覆盖，用 `seo.competitors` 识别竞品站点，按 `seo.brand_terms` 区分品牌词与非品牌词。拟定与审查页面 `<title>` 时遵循其中的品牌词写法和标题后缀规范，避免重复追加品牌名。
 2. 结合以下三张核心 SEO 表（或调用 `siteindex query <project> seo-issue-candidates --json`、`siteindex query <project> seo-page-brief <url> --json`、`siteindex query <project> seo-internal-link-context <url> --json` 及对应 stdio MCP 工具）：
    - `DATA_ROOT/seo/issues.jsonl`：核对 25+ 项检测规则、`severity`（`high` / `mid` / `low`）及 `status`（`open` / `fixed` / `ignored`）；只处理 `open` 问题，已标记 `ignored` 的条目不重复派发；
    - `DATA_ROOT/seo/pages.jsonl`：核对 `page_type`、`status_code`、`redirect_chain`、`canonical` / `canonical_status`、`indexable`、`in_sitemap`、`google_indexed`、`schema_types` / `schema_errors`、`links_internal_in`、`word_count` 与 `last_crawled`；

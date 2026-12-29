@@ -1,6 +1,6 @@
 ---
 name: siteindex-edm-mc-send
-version: 1.1.3
+version: 1.2.0
 description: 经人工审核和本次授权后，通过 Maton 或 Composio 创建 Mailchimp 草稿并回读；排期、取消或恢复均须再次确认，实际发送由用户手动完成。
 reads:
   - _site-index/workspace.json
@@ -9,6 +9,7 @@ reads:
   - edm.templates
   - edm.emails
   - workspace.paths.outputs
+  - DATA_ROOT/site.json
   - DATA_ROOT/ledgers/edm_campaigns.jsonl
 writes:
   - workspace.paths.outputs
@@ -22,6 +23,8 @@ writes:
 
 - 只处理用户本次指定、审核通过且已验证的 HTML。文件输入必须是 workspace 映射目录中的 `*-ready.html`；未验证的 `*-draft.html` 不可推送。用户直接提供完整 HTML 或已验证片段时可作为本次输入，不得因此覆盖或另存用户原件。片段尚未组装/验证时交回 `siteindex-edm-build`。
 - 先读 `_site-index/workspace.json`，按逻辑键定位 `edm.planner`、`edm.profile`、`edm.templates`、`edm.emails` 与可选的 `workspace.paths.outputs`，再读现有 `DATA_ROOT/ledgers/edm_campaigns.jsonl`。`outputs` 不是必需输入。映射缺失、路径冲突、目标不唯一或文件不在批准映射范围时停止，不猜测路径、不建平行目录。
+- 调用平台前先读取 `DATA_ROOT/site.json`，核对 `edm.platform`。若显式配置为非 `mailchimp` 平台，向用户说明项目配置与本次目标的差异，确认是否继续 Mailchimp 流程。未获确认前暂停。
+- 按字段优先使用 `edm.profile` 的单独设置。未覆盖的字段从 `DATA_ROOT/site.json` 读取项目级默认值，`edm.sender_name` 对应发件人名称 `from_name`，`edm.reply_to` 对应回复邮箱 `reply_to`，`integrations.mailchimp.audience` 用于核对默认目标受众（List）。推送前向用户展示最终发件人名称、回复邮箱和受众名称并取得确认，不展示受众 ID。
 - 创建平台草稿需要用户本次明确授权。没有授权时不调用 ESP。默认只创建草稿；绝不调用 `/actions/send` 或 `Send campaign`，实际发送由用户手动完成。
 - 排期、取消排期或恢复只有在用户本轮明确要求后，逐项复述受众、主题、日期、时区和时间并再次取得确认，才可执行。操作后必须按平台回读的实际状态汇报。
 - `edm.profile` 只读；连接、受众、发件人等只从当前项目配置读取。凭据不进入对话、文件或日志；不得借用其他项目或账号的配置。

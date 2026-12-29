@@ -1,6 +1,6 @@
 ---
 name: siteindex-blog-writer
-version: 1.5.0
+version: 1.6.0
 description: 按 SEO 与内容证据筛选已有博客生成更新审阅稿并同 URL 复核，或基于计划关键词与项目真实商品/政策事实起草新博客草稿。
 reads:
   - README.md
@@ -32,6 +32,7 @@ writes:
 ## 读取什么
 
 - 先读 README 的「工作规则与偏好」及 `_site-index/workspace.json`，确认项目、逻辑路径和待审目录；再读 `DATA_ROOT/context-brief.md` 和 `DATA_ROOT/site.json` 的品牌、locale 与 SEO 设置。仅当文章涉及技术能力时读 `DATA_ROOT/site/tech.json`，涉及分类事实时读 `DATA_ROOT/catalog/categories.json`。
+- 从 `DATA_ROOT/site.json` 读取 `seo.core_keywords`、`seo.competitors` 与 `seo.brand_terms`。生成或改写博客时，结合文章搜索意图在 SEO 标题与正文中自然布局相关核心词，按品牌词约定统一写法，标题遵循品牌后缀规范。用竞品清单识别外部参考站点，避免将竞品资料当作本站事实。
 - 从 `DATA_ROOT/seo/issues.jsonl`、`pages.jsonl`、`links.jsonl`、`content/blog_index.jsonl` 和 `content/keywords.jsonl` 读取已有问题、关键词、内链与文章 URL。需要判断产品库存是否影响文章时，再读 `inventory/latest.jsonl`；不得把 unknown 映射成缺货。
 - 如果存在并有效，参考 `DATA_ROOT/analytics/gsc.json` 的 clicks、impressions、ctr、position，以及 `DATA_ROOT/analytics/ga4.json` 的 sessions、active_users、key_events。按快照自己的站点、`from/to/updated_at` 和逐 URL 数据标来源；一个来源缺失或无效不阻断另一个来源或本地 SEO 证据。
 
