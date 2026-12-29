@@ -370,7 +370,7 @@ describe("system schedule definitions", () => {
     await expect(scheduler.verify(project)).resolves.toMatchObject({
       state: "error",
       mode: "system_task", repairable: true,
-      message: expect.stringContaining("Trigger.Time：期望 02:00，实际 03:00"),
+      message: expect.stringContaining("触发时间：期望 02:00，实际 03:00"),
     });
     xmlByName.delete(dailyName);
     await expect(scheduler.verify(project)).resolves.toMatchObject({ state: "unregistered", mode: "system_task", repairable: true });

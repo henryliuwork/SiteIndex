@@ -51,6 +51,32 @@ afterEach(async () => {
 });
 
 describe("desktop skill service", () => {
+  it("labels project targets by catalog name, site name or project ID in both layouts", async () => {
+    const root = await temporaryDirectory("siteindex-skill-names-");
+    const source = path.join(root, "bundled");
+    await writeSkill(source, "blog-writer", "1.0.0");
+    const projects: SkillProject[] = [];
+    for (const [id, layout, name, site] of [
+      ["a", "legacy", " 示例项目 ", { brand: { name: "配置名称" } }],
+      ["b", "workspace", "  ", { brand: { name: " 示例工作区 " } }],
+      ["c", "legacy", undefined, { name: "示例目录" }],
+      ["d", "workspace", undefined, { brand: { name: " " } }],
+    ] as const) {
+      const projectPath = path.join(root, id);
+      await projectConfig(projectPath, layout);
+      await writeFile(path.join(projectPath, pathsFor(layout).site), JSON.stringify(site));
+      projects.push({ id, path: projectPath, name });
+    }
+    const service = skillService(source, path.join(root, "home"), projects);
+    const targets = await service.targets("blog-writer");
+    expect(targets.filter(({ target_id }) => target_id.startsWith("project:"))).toMatchObject([
+      { target_id: "project:a", name: "示例项目" },
+      { target_id: "project:b", name: "示例工作区" },
+      { target_id: "project:c", name: "示例目录" },
+      { target_id: "project:d", name: "d 项目" },
+    ]);
+  });
+
   it("upgrades the unchanged official blog-writer v1.1.0 copy from a legacy manifest without a hash", async () => {
     const root = await temporaryDirectory("siteindex-skill-official-legacy-");
     const projectPath = path.join(root, "project");

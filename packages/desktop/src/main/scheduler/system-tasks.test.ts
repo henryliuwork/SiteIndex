@@ -98,6 +98,23 @@ describe("read-only system scheduled task listing", () => {
     expect(runCommand.mock.calls.every(([file, args]) => file === "schtasks.exe" && args[0] === "/Query")).toBe(true);
   });
 
+  it("uses Chinese labels for Windows trigger and settings differences", async () => {
+    const definition = windowsDefinition("fixture-store", projects[0]!.projectPath);
+    const xml = buildWindowsTaskXml({
+      ...definition,
+      schedule: { ...definition.schedule, time: "03:00" },
+      options: { ...definition.options, wake_to_run: false },
+    });
+    const scheduler = createSystemScheduler({
+      platform: "win32",
+      executablePath: definition.executablePath,
+      runCommand: async (_file, args) => args.includes("/XML")
+        ? xml : windowsRuntimeCsv(windowsTaskName(definition.projectId, definition.job)),
+    });
+    const [row] = await scheduler.listSystemTasks(projects);
+    expect(row?.differences).toEqual(["唤醒执行：期望 true，实际 false", "触发时间：期望 02:00，实际 03:00"]);
+  });
+
   it("marks an unregistered Windows task as orphaned and reports disabled state", async () => {
     const taskName = windowsTaskName("moved-store", "daily");
     const xml = buildWindowsTaskXml(windowsDefinition("moved-store", "D:\\Old\\moved-store"));
