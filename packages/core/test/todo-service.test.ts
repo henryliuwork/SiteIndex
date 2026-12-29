@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { CSV_HEADERS, PATHS, pathsFor, type PathKey } from "@siteindex/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCoreService } from "../src/service";
 import { writeCsv } from "../src/io/csv";
 import { writeJsonl, type JsonRecord } from "../src/io/jsonl";
@@ -80,6 +80,112 @@ afterEach(async () => {
 });
 
 describe("Core project todos", () => {
+  const manual = {
+    id: "review", name: "人工复核", module: "custom", severity: "high", enabled: true,
+  } as const;
+
+  it("keeps an enabled manual check done across complete scans with its original identity and note", async () => {
+    const { todos } = service(await makeProject());
+    await todos.saveRules!("demo", {
+      disabled_builtin_ids: [],
+      custom_rules: [{ ...manual, description: "核对清单", condition: "备用说明" }],
+    });
+    const first = await todos.list("demo");
+    expect(first.scan.status).toBe("complete");
+    const key = "custom:review";
+    const initial = first.items.find(({ finding }) => finding.dedupe_key === key);
+    expect(initial).toMatchObject({
+      finding: {
+        dedupe_key: key, rule_id: manual.id, title: manual.name, severity: "high", detail: "核对清单",
+        subject: { kind: "manual_check", key: manual.id, label: manual.name },
+        first_seen_at: first.scan.evaluated_at, last_seen_at: first.scan.evaluated_at,
+        sources: [{ path: "todoRules", record_key: manual.id, collected_at: first.scan.evaluated_at }],
+      },
+      state: { status: "open", note: null },
+    });
+
+    await todos.update("demo", { dedupe_key: key, status: "done", note: "已逐项核对" });
+    let lastSeen = first.scan.evaluated_at;
+    for (let i = 0; i < 2; i++) {
+      const next = await todos.list("demo");
+      expect(next.scan.status).toBe("complete");
+      const matches = next.items.filter(({ finding }) => finding.dedupe_key === key);
+      expect(matches).toHaveLength(1);
+      expect(matches[0]).toMatchObject({
+        finding: {
+          first_seen_at: first.scan.evaluated_at, last_seen_at: next.scan.evaluated_at,
+          sources: [{ collected_at: lastSeen }],
+        },
+        state: { status: "done", note: "已逐项核对", absence_confirmed_at: null },
+      });
+      lastSeen = next.scan.evaluated_at;
+    }
+    expect((await todos.history("demo", key)).map((entry) => entry.action)).toEqual(["status_changed", "note_changed"]);
+  }, 30_000);
+
+  it("accepts manual updates before a scan and preserves deferral and ignored status", async () => {
+    const { todos } = service(await makeProject());
+    await todos.saveRules!("demo", {
+      disabled_builtin_ids: [], custom_rules: [{ ...manual, condition: "核对条件" }, { ...manual, id: "other" }],
+    });
+    const key = "custom:review";
+    await todos.update("demo", { dedupe_key: key, status: "in_progress", note: "等待确认" });
+    await todos.update("demo", { dedupe_key: key, deferred_until: "2099-01-01", defer_reason: "下次复核" });
+    await todos.update("demo", { dedupe_key: "custom:other", status: "ignored", note: "无需处理" });
+    const { items } = await todos.list("demo");
+    expect(items.find(({ finding }) => finding.dedupe_key === key)).toMatchObject({
+      finding: { detail: "核对条件" },
+      state: { status: "in_progress", note: "等待确认", deferred_until: "2099-01-01", defer_reason: "下次复核" },
+    });
+    const other = items.find(({ finding }) => finding.dedupe_key === "custom:other");
+    expect(other?.state).toMatchObject({ status: "ignored", note: "无需处理" });
+    expect(other?.finding).not.toHaveProperty("detail");
+  }, 30_000);
+
+  it.each(["complete", "partial", "failed", "LOCKED", "PROJECT_CLOUD_SYNC_UNSUPPORTED"])(
+    "uses current manual rules instead of stale findings during %s", async (mode) => {
+      const projectPath = await makeProject();
+      const { todos } = service(projectPath);
+      const paths = pathsFor("legacy");
+      await todos.saveRules!("demo", {
+        disabled_builtin_ids: [], custom_rules: [manual, { ...manual, id: "removed" }],
+      });
+      await todos.list("demo");
+      const file = path.join(projectPath, paths.todos);
+      const before = await readFile(file, "utf8");
+      expect(before).toContain("custom:review");
+      expect(before).toContain("custom:removed");
+      await todos.saveRules!("demo", {
+        disabled_builtin_ids: ["inventory.unknown_stock"],
+        custom_rules: [{ ...manual, enabled: false }, { ...manual, id: "added" }],
+      });
+      for (const key of ["custom:review", "custom:removed"]) {
+        await expect(todos.update("demo", { dedupe_key: key, status: "done" }))
+          .rejects.toMatchObject({ message: expect.stringContaining("待办项已不存在") });
+      }
+
+      if (mode === "partial") await rm(path.join(projectPath, paths.inventoryLatest));
+      if (mode === "failed") await writeFile(path.join(projectPath, paths.seoIssues), "{broken\n");
+      if (mode === "LOCKED") {
+        await writeFile(path.join(projectPath, paths.lock), JSON.stringify({
+          host_id: "11111111-1111-4111-8111-111111111111", pid: process.pid, heartbeat: new Date().toISOString(),
+        }));
+      }
+      if (mode === "PROJECT_CLOUD_SYNC_UNSUPPORTED") vi.stubEnv("NEXTCLOUD_ROOT", projectPath);
+      try {
+        const { items, scan } = await todos.list("demo");
+        const readOnly = mode === "LOCKED" || mode === "PROJECT_CLOUD_SYNC_UNSUPPORTED";
+        expect(scan.status).toBe(readOnly ? "not_run" : mode);
+        expect(items.some(({ finding }) => finding.rule_id === "inventory.unknown_stock")).toBe(false);
+        expect(items.filter(({ finding }) => finding.dedupe_key.startsWith("custom:")))
+          .toMatchObject([{ finding: { dedupe_key: "custom:added" }, state: { status: "open" } }]);
+        if (readOnly) expect(await readFile(file, "utf8")).toBe(before);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }, 30_000,
+  );
+
   it("scans local sources, preserves manual fields, and retains findings on partial or failed scans", async () => {
     const projectPath = await makeProject();
     const api = service(projectPath);
