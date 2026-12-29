@@ -108,13 +108,42 @@ export function createScheduleHandlers(context: IpcContext): IpcHandlerImplement
       return context.scheduler.listSystemTasks(projects);
     },
     "schedule.removeOrphan": async (taskName) => {
-      if (typeof taskName !== "string" || !taskName.replace(/^\\+/, "").toLowerCase().startsWith("siteindex")) {
-        throw { code: "CONFIG_INVALID", message: "只能清理名称以 SiteIndex 开头的计划任务。" };
+      const batch = Array.isArray(taskName);
+      const names = batch ? taskName.filter((name) => typeof name === "string" && name.trim()) : [taskName];
+      const requested = new Set<string>();
+      for (const name of names) {
+        if (typeof name !== "string" || !name.replace(/^\\+/, "").toLowerCase().startsWith("siteindex")) {
+          throw { code: "CONFIG_INVALID", message: "只能清理名称以 SiteIndex 开头的计划任务。" };
+        }
+        requested.add(name.toLowerCase());
       }
+      if (!requested.size) return;
       const entries = await context.projects.refresh(await context.settings.get());
       const orphans = await context.scheduler.listOrphans(entries.map(({ path: projectPath }) => ({ projectPath })));
-      const orphan = orphans.find(({ taskName: candidate }) => candidate.toLowerCase() === taskName.toLowerCase());
+      const matched = orphans.filter((item) => requested.delete(item.taskName.toLowerCase()));
+      const orphan = matched[0];
       if (!orphan) throw { code: "PROJECT_NOT_FOUND", message: "该计划任务不在孤立任务列表中。" };
+      if (batch) {
+        const lines = matched.slice(0, 8).map((item) => `${item.taskName}：${item.path}`);
+        if (matched.length > 8) lines.push(`…等共 ${matched.length} 个`);
+        const confirmation = await dialog.showMessageBox({
+          type: "warning",
+          title: "批量清理孤立计划任务",
+          message: `确认清理 ${matched.length} 个孤立计划任务吗？`,
+          detail: lines.join("\n"),
+          buttons: ["取消", "全部清理"],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        });
+        if (confirmation.response !== 1) return;
+        if (context.scheduler.removeOrphans) {
+          await context.scheduler.removeOrphans(matched.map((item) => item.taskName));
+        } else {
+          for (const item of matched) await context.scheduler.removeOrphan(item.taskName);
+        }
+        return;
+      }
       const confirmation = await dialog.showMessageBox({
         type: "warning",
         title: "清理孤立计划任务",

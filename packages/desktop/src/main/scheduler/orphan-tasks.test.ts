@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -62,5 +62,40 @@ describe("orphan scheduled tasks", () => {
     expect(reconcile).not.toHaveBeenCalled();
     await scheduler.removeOrphan("\\SiteIndex\\moved-daily");
     expect(reconcile).toHaveBeenCalledWith([], ["\\SiteIndex\\moved-daily"], [], true, "system");
+  });
+
+  it("uses one Windows batch and updates only the selected cache entries after authorization", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "siteindex-orphan-batch-"));
+    tempRoots.push(directory);
+    const runtimeStatePath = path.join(directory, "state.json");
+    const names = ["\\SiteIndex\\moved-daily", "\\SiteIndex\\moved-weekly"];
+    const remaining = "\\SiteIndex\\other-monthly";
+    const orphaned = [...names, remaining].map((taskName) => ({
+      taskName, path: "C:\\Synthetic\\missing", reason: "目录不存在",
+    }));
+    const state = {
+      mode: "system", authorization_required: false,
+      registered_task_names: [...names, remaining], orphaned_tasks: orphaned,
+    };
+    await writeFile(runtimeStatePath, JSON.stringify(state));
+    const reconcile = vi.fn<WindowsTaskRegistrar["reconcile"]>()
+      .mockResolvedValueOnce({ mode: "resident", authorization_required: true, registered_task_names: [] })
+      .mockResolvedValueOnce({ mode: "system", authorization_required: false, registered_task_names: [] });
+    const scheduler = createSystemScheduler({
+      platform: "win32", executablePath: "unused.exe", runtimeStatePath, windowsTaskRegistrar: { reconcile },
+    });
+
+    await expect(scheduler.removeOrphans!([...names, "\\Other\\backup"])).rejects.toThrow("SiteIndex");
+    expect(reconcile).not.toHaveBeenCalled();
+    await expect(scheduler.removeOrphans!(names)).rejects.toThrow("管理员授权");
+    expect(await readFile(runtimeStatePath, "utf8")).toBe(JSON.stringify(state));
+    await scheduler.removeOrphans!(names);
+    expect(reconcile.mock.calls).toEqual([
+      [[], names, [], true, "system"],
+      [[], names, [], true, "system"],
+    ]);
+    expect(JSON.parse(await readFile(runtimeStatePath, "utf8"))).toMatchObject({
+      registered_task_names: [remaining], orphaned_tasks: [orphaned[2]],
+    });
   });
 });

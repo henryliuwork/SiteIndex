@@ -23,6 +23,7 @@ import {
   parseWindowsTaskRuntimeCsv,
   WINDOWS_SCHEDULED_JOBS,
   type WindowsTaskDefinition,
+  type WindowsTaskDifference,
   type WindowsTaskRegistrar,
 } from "./windows-tasks.js";
 
@@ -46,6 +47,7 @@ export interface SystemScheduler {
   verify(project: ScheduleProjectDefinition): Promise<ScheduleVerification>;
   listOrphans(projects: { projectPath: string }[]): Promise<{ taskName: string; path: string; reason: string }[]>;
   removeOrphan(taskName: string): Promise<void>;
+  removeOrphans?(taskNames: readonly string[]): Promise<void>;
   listSystemTasks(projects: SystemTaskProjectDefinition[]): Promise<SystemTaskRow[]>;
   reconcile(
     projects: ScheduleProjectDefinition[],
@@ -139,6 +141,38 @@ function isSiteIndexTaskName(taskName: string): boolean {
 }
 
 export { parseWindowsTaskNamesCsv } from "./windows-tasks.js";
+
+const WINDOWS_TASK_FIELD_LABELS: Record<string, string> = {
+  XML: "任务定义文件",
+  UserId: "执行账户",
+  LogonType: "登录方式",
+  RunLevel: "运行权限",
+  Command: "执行程序",
+  Arguments: "启动参数",
+  WorkingDirectory: "工作目录",
+  StartWhenAvailable: "错过补跑",
+  WakeToRun: "唤醒执行",
+  MultipleInstancesPolicy: "重复运行策略",
+  ExecutionTimeLimit: "执行超时限制",
+  DisallowStartIfOnBatteries: "使用电池时禁止启动",
+  StopIfGoingOnBatteries: "切换到电池时停止",
+  AllowHardTerminate: "允许强制终止",
+  Enabled: "任务启用状态",
+  Priority: "任务优先级",
+  "Action.Count": "操作数量",
+  "Trigger.Count": "触发器数量",
+  "Trigger.Time": "触发时间",
+  "Trigger.Enabled": "触发器启用状态",
+  "Trigger.Type": "触发类型",
+  "Trigger.Weekdays": "执行星期",
+  "Trigger.WeeksInterval": "间隔周数",
+  "Trigger.MonthDays": "每月日期",
+  "Trigger.Months": "执行月份",
+};
+
+function formatWindowsTaskDifference({ field, expected, actual }: WindowsTaskDifference): string {
+  return `${WINDOWS_TASK_FIELD_LABELS[field] ?? field}：期望 ${expected}，实际 ${actual}`;
+}
 
 function pathKey(value: string): string {
   const normalized = path.win32.resolve(value);
@@ -679,9 +713,7 @@ export function createSystemScheduler(options: {
           };
           const differences = windowsTaskDifferences(foundXml, definition);
           if (differences.length > 0) {
-            const details = differences
-              .map(({ field, expected, actual }) => `${field}：期望 ${expected}，实际 ${actual}`)
-              .join("；");
+            const details = differences.map(formatWindowsTaskDifference).join("；");
             return verificationError(`${job} 任务配置不一致：${details}。`);
           }
         }
@@ -773,7 +805,7 @@ export function createSystemScheduler(options: {
         };
         for (const difference of windowsTaskDifferences(xml, definition)) {
           if (["UserId", "LogonType", "RunLevel", "Command"].includes(difference.field)) continue;
-          differences.push(`${difference.field}：期望 ${difference.expected}，实际 ${difference.actual}`);
+          differences.push(formatWindowsTaskDifference(difference));
         }
       }
       const rawStatus = runtime.status?.toLowerCase() ?? "";
@@ -1129,6 +1161,26 @@ export function createSystemScheduler(options: {
     return { mode: "system", authorization_required: false };
   }
 
+  async function removeWindowsOrphans(taskNames: readonly string[]): Promise<void> {
+    if (!taskNames.every(isSiteIndexTaskName)) throw new Error("只能清理名称以 SiteIndex 开头的计划任务。");
+    const state = await loadRuntimeState();
+    const result = await windowsTaskRegistrar.reconcile([], [...taskNames], [], true, state.mode);
+    if (result.authorization_required) throw new Error("删除计划任务需要管理员授权，任务尚未清理。");
+    const removed = new Set(taskNames.map((name) => name.toLowerCase()));
+    const identities = new Set(taskNames.map(taskIdentity).filter((id) => id !== null));
+    const keep = (name: string) => {
+      const identity = taskIdentity(name);
+      return !removed.has(name.toLowerCase()) && (!identity || !identities.has(identity));
+    };
+    await saveRuntimeState({
+      ...state,
+      mode: result.mode,
+      authorization_required: result.authorization_required,
+      registered_task_names: state.registered_task_names.filter(keep),
+      orphaned_tasks: state.orphaned_tasks.filter((task) => keep(task.taskName)),
+    });
+  }
+
   return {
     async listOrphans(projects) {
       if (platform !== "win32") return [];
@@ -1165,21 +1217,12 @@ export function createSystemScheduler(options: {
     },
     async removeOrphan(taskName) {
       if (platform !== "win32") throw new Error("当前平台不支持 Windows 计划任务清理。");
-      if (!isSiteIndexTaskName(taskName)) throw new Error("只能清理名称以 SiteIndex 开头的计划任务。");
-      const state = await loadRuntimeState();
-      const identity = taskIdentity(taskName);
-      const result = await windowsTaskRegistrar.reconcile([], [taskName], [], true, state.mode);
-      if (result.authorization_required) throw new Error("删除计划任务需要管理员授权，任务尚未清理。");
-      const registeredNames = state.registered_task_names.filter((name) => {
-        if (name.toLowerCase() === taskName.toLowerCase()) return false;
-        return !identity || taskIdentity(name) !== identity;
-      });
-      await saveRuntimeState({
-        ...state,
-        mode: result.mode,
-        authorization_required: result.authorization_required,
-        registered_task_names: registeredNames,
-      });
+      await removeWindowsOrphans([taskName]);
+    },
+    async removeOrphans(taskNames) {
+      if (!taskNames.length) return;
+      if (platform === "win32") return removeWindowsOrphans(taskNames);
+      for (const taskName of taskNames) await this.removeOrphan(taskName);
     },
     async listSystemTasks(projects) {
       if (platform === "win32") return listWindowsSystemTasks(projects);

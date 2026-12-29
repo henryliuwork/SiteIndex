@@ -7,6 +7,7 @@ import {
   PATHS,
   SITEINDEX_SKILLS_DIR,
   type ProjectId,
+  type ProjectPaths,
   type SkillInfo,
   type SkillPlatform,
   type SkillTargetStatus,
@@ -17,6 +18,7 @@ import {
 export interface SkillProject {
   id: ProjectId;
   path: string;
+  name?: string;
 }
 
 export interface SkillService {
@@ -259,9 +261,31 @@ function isMissingFile(error: unknown): boolean {
   return isRecord(error) && error.code === "ENOENT";
 }
 
-async function projectSkillsDirectory(projectPath: string): Promise<string> {
+async function projectSkillTarget(project: SkillProject) {
+  const paths = await pathsForProject(project.path);
+  let name = project.name?.trim();
+  if (!name) {
+    try {
+      const site: unknown = JSON.parse(await readFile(path.join(project.path, paths.site), "utf8"));
+      if (isRecord(site)) {
+        const brand = isRecord(site.brand) ? site.brand.name : undefined;
+        name = (typeof brand === "string" && brand.trim()) || (typeof site.name === "string" ? site.name.trim() : "");
+      }
+    } catch {
+      // 显示名不可用时沿用项目 ID，目录解析和写入校验仍按原流程执行。
+    }
+  }
+  return {
+    targetId: `project:${project.id}`,
+    name: name || `${project.id} 项目`,
+    directory: await projectSkillsDirectory(project.path, paths),
+    projectPath: project.path,
+  };
+}
+
+async function projectSkillsDirectory(projectPath: string, paths?: ProjectPaths): Promise<string> {
   const projectRoot = path.resolve(projectPath);
-  const projectPaths = await pathsForProject(projectRoot);
+  const projectPaths = paths ?? await pathsForProject(projectRoot);
   const workspaceIndex = pathsFor("workspace").index;
   let mappedDirectory: string | undefined;
 
@@ -466,12 +490,7 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
 
   async function baseTargets(): Promise<SkillTarget[]> {
     const [projects, customPlatforms] = await Promise.all([projectEntries(), options.getPlatforms()]);
-    const projectTargets: SkillTarget[] = await Promise.all(projects.map(async (project) => ({
-      targetId: `project:${project.id}`,
-      name: `${project.id} 项目`,
-      directory: await projectSkillsDirectory(project.path),
-      projectPath: project.path,
-    })));
+    const projectTargets = await Promise.all(projects.map(projectSkillTarget));
     const defaultTargets: SkillTarget[] = [
       {
         targetId: "claude-code",
@@ -689,17 +708,15 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
       // Preflight every project before writing any target so a cloud project cannot
       // leave a partially synchronized batch behind.
       await Promise.all(projects.map(({ path: projectPath }) => assertProjectStorageLocal(projectPath)));
-      const directories = await Promise.all(projects.map(async (project) =>
-        projectSkillsDirectory(project.path)));
-      for (const directory of directories) await readManifest(path.join(directory, path.basename(PATHS.skillsManifest)));
+      const targets = await Promise.all(projects.map(projectSkillTarget));
+      for (const { directory } of targets) await readManifest(path.join(directory, path.basename(PATHS.skillsManifest)));
       const skipped: string[] = [];
-      for (const project of projects) {
+      for (const [index, project] of projects.entries()) {
+        const base = targets[index]!;
         for (const document of documents) {
           const target: SkillTarget = {
-            targetId: `project:${project.id}`,
-            name: `${project.id} 项目`,
-            directory: path.join(directories[projects.indexOf(project)]!, document.info.name),
-            projectPath: project.path,
+            ...base,
+            directory: path.join(base.directory, document.info.name),
           };
           try {
             await installDocument(document, target, true);
