@@ -81,6 +81,7 @@ import {
   type TagStat,
   type TodoManualHistoryEntry,
   type TodoManualState,
+  type TodoRuleConfigItem,
   type TodoRuleFinding,
   type TodoRuleScanSummary,
   type TodoRuleSourceReference,
@@ -1359,18 +1360,44 @@ async function writeTodoFindings(projectPath: string, findings: readonly TodoRul
   });
 }
 
+const CUSTOM_TODO_PREFIX = "custom:";
+
 function mergeTodoFindings(
   previous: readonly TodoRuleFinding[],
   current: readonly TodoRuleFinding[],
   scan: TodoRuleScanSummary,
+  customRules: readonly TodoRuleConfigItem[],
+  observedAt: string,
 ): TodoRuleFinding[] {
   const previousByKey = new Map(previous.map((finding) => [finding.dedupe_key, finding]));
   const merged = new Map(current.map((finding) => {
     const old = previousByKey.get(finding.dedupe_key);
     return [finding.dedupe_key, old ? { ...finding, first_seen_at: old.first_seen_at } : finding] as const;
   }));
+  // 人工检查项以当前配置为准，扫描不完整时也不能从旧结果恢复已停用或删除的项。
+  for (const rule of customRules) {
+    if (rule.enabled === false) continue;
+    const key = CUSTOM_TODO_PREFIX + rule.id;
+    const old = previousByKey.get(key);
+    const detail = rule.description ?? rule.condition;
+    merged.set(key, {
+      dedupe_key: key,
+      rule_id: rule.id,
+      subject: { kind: "manual_check", key: rule.id, label: rule.name },
+      title: rule.name,
+      ...(detail ? { detail } : {}),
+      severity: rule.severity,
+      sources: [{ path: "todoRules", record_key: rule.id, collected_at: old?.last_seen_at ?? observedAt }],
+      first_seen_at: old?.first_seen_at ?? observedAt,
+      last_seen_at: observedAt,
+    });
+  }
   if (scan.status !== "complete") {
-    for (const finding of previous) if (!merged.has(finding.dedupe_key)) merged.set(finding.dedupe_key, finding);
+    for (const finding of previous) {
+      if (!finding.dedupe_key.startsWith(CUSTOM_TODO_PREFIX) && !merged.has(finding.dedupe_key)) {
+        merged.set(finding.dedupe_key, finding);
+      }
+    }
   }
   return [...merged.values()].sort((left, right) => compareKeys(left.dedupe_key, right.dedupe_key));
 }
@@ -3693,12 +3720,10 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
             generated = null;
           }
 
-          const { disabledIds } = await readTodoRules(projectPath);
+          const { disabledIds, customRules } = await readTodoRules(projectPath);
           const scan: TodoRuleScanSummary = generated?.scan ?? { status: "failed", evaluated_at: observedAt };
-          const filteredGenerated = generated
-            ? generated.findings.filter((finding) => !disabledIds.has(finding.rule_id))
-            : null;
-          const findings = filteredGenerated ? mergeTodoFindings(previous, filteredGenerated, scan) : previous;
+          const filteredGenerated = generated?.findings.filter((finding) => !disabledIds.has(finding.rule_id)) ?? [];
+          const findings = mergeTodoFindings(previous, filteredGenerated, scan, customRules, observedAt);
           if (generated && scan.status !== "not_run") await writeTodoFindings(projectPath, findings);
           const visibleFindings = findings.filter((finding) => !disabledIds.has(finding.rule_id));
           const states = generated
@@ -3708,13 +3733,15 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         }, lockOptions);
       } catch (error) {
         if (isSiteIndexError(error) && (error.code === "LOCKED" || error.code === "PROJECT_CLOUD_SYNC_UNSUPPORTED")) {
-          const [findings, states, { disabledIds }] = await Promise.all([
+          const [previous, states, { disabledIds, customRules }] = await Promise.all([
             readTodoFindings(projectPath),
             readTodoManualStates(projectPath),
             readTodoRules(projectPath),
           ]);
+          const scan: TodoRuleScanSummary = { status: "not_run", evaluated_at: null };
+          const findings = mergeTodoFindings(previous, [], scan, customRules, new Date().toISOString());
           const visibleFindings = findings.filter((finding) => !disabledIds.has(finding.rule_id));
-          return { items: projectTodoItems(visibleFindings, states), scan: { status: "not_run", evaluated_at: null } };
+          return { items: projectTodoItems(visibleFindings, states), scan };
         }
         throw setError(error);
       }
@@ -3722,8 +3749,11 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
     update: async (id, input: UpdateTodoManualInput): Promise<TodoManualState> => {
       const projectPath = resolve(id);
       return withLock(projectPath, async () => {
-        const findings = await readTodoFindings(projectPath);
-        if (!findings.some((finding) => finding.dedupe_key === input.dedupe_key)) {
+        const exists = input.dedupe_key.startsWith(CUSTOM_TODO_PREFIX)
+          ? (await readTodoRules(projectPath)).customRules.some((rule) =>
+            rule.enabled !== false && CUSTOM_TODO_PREFIX + rule.id === input.dedupe_key)
+          : (await readTodoFindings(projectPath)).some((finding) => finding.dedupe_key === input.dedupe_key);
+        if (!exists) {
           throw siteError("UNKNOWN", "待办项已不存在或尚未扫描，请刷新待办列表后重试。", input.dedupe_key);
         }
         try { return await updateTodoManualState(projectPath, input); }
