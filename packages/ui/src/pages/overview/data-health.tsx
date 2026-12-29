@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+import { InfoTooltip } from "../../components";
 import { useNavigate } from "react-router-dom";
 import type { InventorySummary, RunLog, SeoSummary } from "@siteindex/shared";
 
@@ -58,20 +60,23 @@ export function DataHealthBar({ projectId, runs, runsError, inventory, seo }: Da
       label: "今日库存变更",
       value: todayChanges,
       active: false,
-      onToggle: () => navigate(`/p/${projectId}/products`),
+      onToggle: () => navigate(`/p/${projectId}/products?summary_metric=changed`),
     },
     {
       id: "health-validate",
       label: "校验异常",
       value: validateErrors,
       active: false,
-      onToggle: () => navigate(`/p/${projectId}/runs`),
+      onToggle: () => navigate(`/p/${projectId}/settings/files`),
     },
   ];
 
   return <div className="si-summary-line" role="group" aria-label="项目数据健康状态">
-    {items.map((item) => <button key={item.id} type="button" className="si-summary-line-item" aria-pressed={item.active} onClick={item.onToggle}>
-      <span>{item.label}</span><strong>{item.value.toLocaleString()}</strong>
-    </button>)}
+    {items.map((item) => <Fragment key={item.id}>
+      <button type="button" className="si-summary-line-item" aria-pressed={item.active} onClick={item.onToggle}>
+        <span>{item.label}</span><strong>{item.value.toLocaleString()}</strong>
+      </button>
+      {item.id === "health-feed" && droppedTotal > 0 && <InfoTooltip label="Feed 丢弃统计说明" content="丢弃条目包括缺少商品 ID、SKU 重复或缺少价格或链接的记录。" />}
+    </Fragment>)}
   </div>;
 }

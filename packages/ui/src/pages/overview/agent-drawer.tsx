@@ -6,6 +6,7 @@ import type { ProjectDetail } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../../api";
 import {
   Button,
+  Chip,
   Drawer,
   DrawerFooter,
   DrawerKeyValueList,
@@ -87,7 +88,7 @@ export function AgentAccessDrawer({
       open={open}
       onOpenChange={onOpenChange}
       title="Agent 接入"
-      description={project.summary.name}
+      description={project.summary.domain}
       width="standard"
       footer={
         <DrawerFooter>
@@ -99,7 +100,7 @@ export function AgentAccessDrawer({
               navigate("/skills");
             }}
           >
-            管理 Skills
+            {activeSkills.length > 6 ? `查看全部 ${activeSkills.length} 个 Skill` : "管理 Skills"}
           </Button>
           <Button
             variant="primary"
@@ -134,7 +135,7 @@ export function AgentAccessDrawer({
               key: item.key,
               primary: item.label,
               secondary: item.cmd,
-              actions: (
+              trailing: (
                 <Button size="small" onClick={() => void copyText(item.cmd, item.label)}>
                   复制
                 </Button>
@@ -151,7 +152,7 @@ export function AgentAccessDrawer({
             </Button>
           }
         >
-          <pre className="si-agent-code-block">{mcpSnippet}</pre>
+          <code className="si-agent-code-block">{mcpSnippet}</code>
         </DrawerSection>
 
         <DrawerSection title="已内置 Skills" meta={skillsQuery.data ? `${activeSkills.length} 个` : undefined}>
@@ -169,7 +170,7 @@ export function AgentAccessDrawer({
                 key: skill.name,
                 primary: skill.name,
                 secondary: skill.description,
-                meta: skill.has_update ? "有更新" : `v${skill.version}`,
+                trailing: <Chip tone={skill.has_update ? "warn" : "neutral"}>{skill.version}{skill.has_update ? " · 待同步" : ""}</Chip>,
               }))}
             />
           </DrawerState>

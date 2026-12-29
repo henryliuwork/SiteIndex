@@ -134,7 +134,7 @@ describe("ProjectTodosPage", () => {
     expect(screen.queryByText("库存状态与 Feed 记录不一致")).toBeNull();
     fireEvent.click(screen.getByRole("combobox", { name: "待办状态筛选" }));
     fireEvent.click(await screen.findByRole("option", { name: "暂缓中" }));
-    expect(await screen.findByText("暂缓至 2030-01-15")).toBeTruthy();
+    expect(await screen.findByText("暂缓至 01-15")).toBeTruthy();
     fireEvent.click(screen.getByText("库存状态与 Feed 记录不一致"));
     expect(await screen.findByText("等合成来源刷新")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "复制暂缓说明" })).toBeTruthy();
@@ -149,6 +149,60 @@ describe("ProjectTodosPage", () => {
     expect(updates.at(-1)).toEqual({ dedupe_key: targetKey, deferred_until: null });
   });
 
+  it("按对象打开后一次保存状态、备注和暂缓，摘要可筛选高优项", async () => {
+    const mock = await renderTodos(undefined, false, "/p/demo/todos?subject=DEMO001CP01");
+    const update = vi.spyOn(mock.todos!, "update");
+    fireEvent.click(await screen.findByRole("combobox", { name: "更新待办状态" }));
+    fireEvent.click(await screen.findByRole("option", { name: "进行中" }));
+    fireEvent.change(screen.getByLabelText("编辑待办备注"), { target: { value: "核查中" } });
+    fireEvent.change(screen.getByLabelText("暂缓至"), { target: { value: "2030-02-20" } });
+    fireEvent.change(screen.getByLabelText("暂缓原因"), { target: { value: "等待数据" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await screen.findByText("待办修改已保存。");
+    expect(update).toHaveBeenCalledTimes(2);
+    expect((await mock.todos!.list("demo")).items[0]?.state).toMatchObject({
+      status: "in_progress", note: "核查中", deferred_until: "2030-02-20", defer_reason: "等待数据",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "关闭抽屉" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^高优/ }));
+    expect(await screen.findByText("没有匹配的待办")).toBeTruthy();
+  });
+
+  it("备注已保存但暂缓失败时显示部分结果，并保留决定供单独重试", async () => {
+    const mock = await renderTodos();
+    const original = mock.todos!.update;
+    const update = vi.spyOn(mock.todos!, "update").mockImplementationOnce(original).mockRejectedValueOnce(new Error("模拟失败"));
+    fireEvent.click(await screen.findByText("库存状态与 Feed 记录不一致"));
+    fireEvent.change(await screen.findByLabelText("编辑待办备注"), { target: { value: "等待处理" } });
+    fireEvent.change(screen.getByLabelText("暂缓至"), { target: { value: "2030-03-20" } });
+    fireEvent.change(screen.getByLabelText("暂缓原因"), { target: { value: "等待反馈" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    expect(await screen.findByText(/状态或备注已保存，暂缓未保存/)).toBeTruthy();
+    const save = await screen.findByRole("button", { name: "保存修改" });
+    expect((screen.getByLabelText("暂缓原因") as HTMLTextAreaElement).value).toBe("等待反馈");
+    fireEvent.click(save);
+    await screen.findByText("待办修改已保存。");
+    expect(update).toHaveBeenCalledTimes(3);
+    expect(update.mock.calls[2]).toEqual(update.mock.calls[1]);
+  });
+
+  it("人工检查项按项目保存，完成后重读不会重开，停用后隐藏", async () => {
+    const todos = createMockApi().todos!;
+    const rule = { id: "custom.demo", name: "核对首页横幅", severity: "mid", module: "custom", enabled: true } as const;
+    await todos.saveRules!("demo", { disabled_builtin_ids: [], custom_rules: [rule] });
+    const manual = async (id: string) => (await todos.list(id)).items.find((item) => item.finding.subject.kind === "manual_check");
+    expect((await manual("demo"))?.finding.subject).toEqual({ kind: "manual_check", key: rule.id, label: rule.name });
+    expect(await manual("other")).toBeUndefined();
+    const dedupe_key = "custom:custom.demo";
+    await todos.update("demo", { dedupe_key, deferred_until: "2030-02-20", defer_reason: "等待确认" });
+    expect((await manual("demo"))?.state.deferred_until).toBe("2030-02-20");
+    await todos.update("demo", { dedupe_key, status: "done", note: "已核对" });
+    expect((await manual("demo"))?.state).toMatchObject({ status: "done", note: "已核对" });
+    expect((await manual("demo"))?.state.deferred_until).toBeUndefined();
+    await todos.saveRules!("demo", { disabled_builtin_ids: [], custom_rules: [{ ...rule, enabled: false }] });
+    expect(await manual("demo")).toBeUndefined();
+  });
+
   it("暂缓日期与原因独立保存，未保存的决定会禁用单条派发", async () => {
     const mockApi = await renderTodos();
     const update = vi.spyOn(mockApi.todos!, "update");
@@ -157,9 +211,9 @@ describe("ProjectTodosPage", () => {
     fireEvent.change(screen.getByLabelText("暂缓至"), { target: { value: "2030-02-20" } });
     fireEvent.change(screen.getByRole("textbox", { name: "暂缓原因" }), { target: { value: "等合成证据" } });
     expect((copyButton as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "保存暂缓" }));
-    expect(await screen.findByText("暂缓决定已保存。")).toBeTruthy();
-    expect(await screen.findByText("暂缓至 2030-02-20")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    expect(await screen.findByText("待办修改已保存。")).toBeTruthy();
+    expect(await screen.findByText("暂缓至 02-20")).toBeTruthy();
     expect(await screen.findByText("暂缓至 2030-02-20：等合成证据")).toBeTruthy();
     expect(update).toHaveBeenLastCalledWith("demo", {
       dedupe_key: "demo:inventory.stock-mismatch:DEMO001CP01",
@@ -253,14 +307,14 @@ describe("ProjectTodosPage", () => {
     expect(seoTab.getAttribute("aria-selected")).toBe("true");
     expect(todosPanel).toBeTruthy();
     expect(screen.queryByText("返回项目概览")).toBeNull();
-    expect(screen.getByText("虚构演示数据")).toBeTruthy();
+    expect(screen.queryByText("虚构演示数据")).toBeNull();
 
     fireEvent.click(await screen.findByText("页面标题需要复核"));
 
     expect(await screen.findByRole("heading", { name: "状态与备注" })).toBeTruthy();
     expect((screen.getByRole("textbox", { name: "编辑待办备注" }) as HTMLTextAreaElement).value).toBe("等待内容负责人确认新版标题。");
     expect(screen.getByText("SEO 页面")).toBeTruthy();
-    expect(screen.getByText("seoPages")).toBeTruthy();
+    expect(screen.queryByText("seoPages")).toBeNull();
     expect(screen.getByText("记录：https://demo-store.example.test/products/demo-item-001")).toBeTruthy();
     expect(await screen.findByText("状态：待处理 → 待复核")).toBeTruthy();
     expect(history).toHaveBeenCalledWith("demo", "demo:seo.title-review:https://demo-store.example.test/products/demo-item-001");
@@ -380,11 +434,11 @@ describe("ProjectTodosPage", () => {
 
     fireEvent.click(await screen.findByRole("combobox", { name: "更新待办状态" }));
     fireEvent.click(await screen.findByRole("option", { name: "已完成" }));
-    fireEvent.click(screen.getByRole("button", { name: "保存状态" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
 
-    expect(await screen.findAllByRole("button", { name: "正在保存…" })).toHaveLength(2);
+    expect(await screen.findAllByRole("button", { name: "正在保存…" })).toHaveLength(1);
     finishUpdate();
-    expect(await screen.findByText("待办状态已保存。")).toBeTruthy();
+    expect(await screen.findByText("待办修改已保存。")).toBeTruthy();
     expect(update).toHaveBeenCalledWith("demo", {
       dedupe_key: "demo:seo.title-review:https://demo-store.example.test/products/demo-item-001",
       status: "done",
@@ -403,9 +457,9 @@ describe("ProjectTodosPage", () => {
     fireEvent.click(await screen.findByText("页面标题需要复核"));
     const listCallsBeforeSave = list.mock.calls.length;
     fireEvent.change(screen.getByRole("textbox", { name: "编辑待办备注" }), { target: { value: "复核演示页面的新版标题。" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
 
-    expect(await screen.findByText("待办备注已保存。")).toBeTruthy();
+    expect(await screen.findByText("待办修改已保存。")).toBeTruthy();
     expect(update).toHaveBeenCalledWith("demo", {
       dedupe_key: "demo:seo.title-review:https://demo-store.example.test/products/demo-item-001",
       note: "复核演示页面的新版标题。",
@@ -421,9 +475,9 @@ describe("ProjectTodosPage", () => {
     fireEvent.click(await screen.findByText("页面标题需要复核"));
     fireEvent.click(await screen.findByRole("combobox", { name: "更新待办状态" }));
     fireEvent.click(await screen.findByRole("option", { name: "已完成" }));
-    fireEvent.click(screen.getByRole("button", { name: "保存状态" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
 
-    expect(await screen.findByText("待办状态保存失败，请重试。")).toBeTruthy();
+    expect(await screen.findByText("待办修改保存失败，请重试。")).toBeTruthy();
     expect(screen.getAllByText("待复核").length).toBeGreaterThan(0);
   });
 
@@ -433,9 +487,9 @@ describe("ProjectTodosPage", () => {
     fireEvent.click(await screen.findByText("页面标题需要复核"));
     const note = screen.getByRole("textbox", { name: "编辑待办备注" });
     fireEvent.change(note, { target: { value: "保留待重试的虚构备注。" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
 
-    expect(await screen.findByText("待办备注保存失败，请重试。")).toBeTruthy();
+    expect(await screen.findByText("待办修改保存失败，请重试。")).toBeTruthy();
     expect((note as HTMLTextAreaElement).value).toBe("保留待重试的虚构备注。");
   });
 

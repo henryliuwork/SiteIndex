@@ -1,10 +1,12 @@
-import { Link, useParams } from "react-router-dom";
-import type { ReactNode } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useState, type ReactNode } from "react";
 import type { PathKey, ProjectTodo, TodoManualHistoryEntry, TodoManualStatus } from "@siteindex/shared";
 import {
   Button,
   Chip,
+  ConfirmDialog,
   Drawer,
+  DrawerFooter,
   DrawerKeyValueList,
   DrawerList,
   DrawerSection,
@@ -32,6 +34,14 @@ const statusTones: Record<TodoManualStatus, "neutral" | "info" | "warn" | "ok"> 
 };
 
 const pathLabels: Partial<Record<PathKey, string>> = {
+  site: "项目配置",
+  categories: "商品分类",
+  todos: "待办快照",
+  todoRules: "人工检查规则",
+  todoStates: "待办状态",
+  todoHistory: "待办记录",
+  eventsDir: "变更记录",
+  runs: "运行记录",
   skus: "SKU 主表",
   productDetails: "产品详情",
   inventoryLatest: "最新库存",
@@ -46,6 +56,22 @@ const pathLabels: Partial<Record<PathKey, string>> = {
   skuStockView: "SKU 库存视图",
 };
 
+
+export function todoPathLabel(path: PathKey) {
+  return pathLabels[path] ?? "项目数据";
+}
+
+const subjectLabels: Record<string, string> = {
+  manual_check: "人工检查", sku: "商品", sku_group: "商品组", product: "商品",
+  seo_page: "SEO 页面", seo_issue: "SEO 问题", url: "SEO 页面", page: "SEO 页面",
+  blog: "博客", blog_post: "博客", article: "文章", job: "抓取任务", run: "运行记录", campaign: "邮件活动",
+};
+
+function subjectDescription(subject: ProjectTodo["finding"]["subject"]) {
+  const name = (subject.label || subject.key).replace(/[。！？]/g, " ").trim() || "未命名";
+  const shortName = name.length > 40 ? name.slice(0, 39) + "…" : name;
+  return `${subjectLabels[subject.kind] ?? "检查对象"} · ${shortName}`;
+}
 
 export function todoSourcePath(id: string, kind: string, key: string): string | null {
   const base = `/p/${encodeURIComponent(id)}`;
@@ -71,13 +97,13 @@ export interface TodoDetailDrawerProps {
   onDraftNoteChange: (note: string) => void;
   hasUpdateApi: boolean;
   isUpdating: boolean;
-  onSaveStatus: () => void;
-  onSaveNote: () => void;
+  onSave?: () => void;
+  onSaveStatus?: () => void;
+  onSaveNote?: () => void;
   draftDeferredUntil?: string;
   onDraftDeferredUntilChange?: (value: string) => void;
   draftDeferReason?: string;
   onDraftDeferReasonChange?: (value: string) => void;
-  onSaveDeferral?: () => void;
   onCancelDeferral?: () => void;
   enableDeferral?: boolean;
   statusOptions?: readonly { value: TodoManualStatus; label: string }[];
@@ -114,7 +140,7 @@ export function TodoDetailDrawer({
   onDraftDeferredUntilChange = () => undefined,
   draftDeferReason = "",
   onDraftDeferReasonChange = () => undefined,
-  onSaveDeferral = () => undefined,
+  onSave,
   onCancelDeferral = () => undefined,
   enableDeferral = false,
   statusOptions,
@@ -125,23 +151,42 @@ export function TodoDetailDrawer({
   onCopyInstruction,
 }: TodoDetailDrawerProps) {
   const { id = "demo" } = useParams();
+  const navigate = useNavigate();
+  const [pendingSource, setPendingSource] = useState<string | null>(null);
+  const canDefer = draftStatus === "open" || draftStatus === "in_progress";
+  const incompleteDeferral = canDefer && !todo?.state.deferred_until && Boolean(draftDeferredUntil || draftDeferReason)
+    && (!draftDeferredUntil || !draftDeferReason.trim());
   const dirty = hasUnsavedChanges ?? Boolean(todo && (draftStatus !== todo.state.status || draftNote !== (todo.state.note ?? "")));
   const sourceLink = (kind: string, key: string, label: ReactNode) => {
     const to = todoSourcePath(id, kind, key);
-    return to ? <Link to={to} onClick={(event) => { if (dirty && !window.confirm("放弃未保存的修改并打开来源？")) event.preventDefault(); }}>{label}</Link> : label;
+    return to ? <Link to={to} onClick={(event) => { if (dirty || isUpdating) event.preventDefault(); if (dirty && !isUpdating) setPendingSource(to); }}>{label}</Link> : label;
   };
   const options = statusOptions ?? (Object.entries(statusLabels) as [TodoManualStatus, string][]).map(([value, label]) => ({ value, label }));
-  const subjectText = todo ? (todo.finding.subject.label ?? todo.finding.subject.key) : "";
+  const subjectText = todo ? (todo.finding.subject.label || todo.finding.subject.key) : "";
 
   return (
     <Drawer
       open={Boolean(selectedKey ?? todo)}
       hasUnsavedChanges={dirty}
-      onOpenChange={(open) => { if (!open) onClose(); }}
+      onOpenChange={(open) => { if (!open && !isUpdating) onClose(); }}
       title={todo?.finding.title ?? "待办详情"}
-      description={todo ? `${ruleName} · ${statusLabels[todo.state.status]}` : undefined}
+      description={todo ? subjectDescription(todo.finding.subject) : undefined}
+      footer={todo && hasUpdateApi && <DrawerFooter>
+        {enableDeferral && todo.state.deferred_until && <Button disabled={isUpdating} onClick={onCancelDeferral}>取消暂缓</Button>}
+        {onSave ? (
+          <Button variant="primary" disabled={isUpdating || !dirty || incompleteDeferral} onClick={onSave}>
+            {isUpdating ? "正在保存…" : "保存修改"}
+          </Button>
+        ) : <>
+          {onSaveNote && <Button disabled={isUpdating || todo.state.note === (draftNote.trim() || null)} onClick={onSaveNote}>保存备注</Button>}
+          {onSaveStatus && <Button variant="primary" disabled={isUpdating || draftStatus === todo.state.status} onClick={onSaveStatus}>保存状态</Button>}
+        </>}
+      </DrawerFooter>}
       width="wide"
     >
+      <ConfirmDialog open={Boolean(pendingSource)} onOpenChange={(open) => { if (!open) setPendingSource(null); }}
+        title="放弃未保存的修改？" description="打开来源将丢弃本次编辑。" confirmLabel="放弃并打开"
+        onConfirm={() => { if (pendingSource) navigate(pendingSource); }} />
       {!todo && <DrawerState empty emptyTitle="待办已不在最新结果中" />}
       {todo && (
           <div className="si-todo-detail">
@@ -156,7 +201,7 @@ export function TodoDetailDrawer({
               items={[
                 { label: "当前状态", value: <Chip tone={statusTones[todo.state.status]}>{statusLabels[todo.state.status]}</Chip> },
                 { label: "规则来源", value: ruleName },
-                { label: "对象", value: <>{sourceLink(todo.finding.subject.kind, todo.finding.subject.key, subjectText)} <span className="si-muted">({todo.finding.subject.kind})</span></> },
+                { label: "对象", value: sourceLink(todo.finding.subject.kind, todo.finding.subject.key, subjectText) },
                 { label: "首次发现", value: formatDateTime(todo.finding.first_seen_at) },
                 { label: "最近发现", value: formatDateTime(todo.finding.last_seen_at) },
                 { label: "备注", value: todo.state.note?.trim() || <span className="si-muted">尚无备注</span> },
@@ -175,14 +220,6 @@ export function TodoDetailDrawer({
                       onValueChange={(value) => onDraftStatusChange(value as TodoManualStatus)}
                       disabled={isUpdating}
                     />
-                    <Button
-                      size="small"
-                      variant="primary"
-                      disabled={isUpdating || draftStatus === todo.state.status}
-                      onClick={onSaveStatus}
-                    >
-                      {isUpdating ? "正在保存…" : "保存状态"}
-                    </Button>
                   </div>
                 </div>
                 <div className="si-todo-edit-field">
@@ -197,16 +234,6 @@ export function TodoDetailDrawer({
                     onChange={(event) => onDraftNoteChange(event.target.value)}
                     placeholder="补充处理说明；留空保存会清除备注"
                   />
-                  <div className="si-todo-edit-actions">
-                    <Button
-                      size="small"
-                      variant="primary"
-                      disabled={isUpdating || todo.state.note === (draftNote.trim() || null)}
-                      onClick={onSaveNote}
-                    >
-                      {isUpdating ? "正在保存…" : "保存备注"}
-                    </Button>
-                  </div>
                 </div>
               </div>
             ) : (
@@ -222,12 +249,9 @@ export function TodoDetailDrawer({
                 { label: "暂缓至", value: todo.state.deferred_until },
                 { label: "原因", value: todo.state.defer_reason || <span className="si-muted">未提供</span> },
               ]} />
-              <Notice tone="info" title="暂缓期间不派发">证据不足或扫描不完整时保留此决定；满足到期复核条件后由 Core 转为待复核。</Notice>
-              <div className="si-todo-edit-actions">
-                <Button size="small" disabled={isUpdating} onClick={onCancelDeferral}>{isUpdating ? "正在保存…" : "取消暂缓"}</Button>
-              </div>
+              <Notice tone="info" title="暂缓期间不派发">证据不足或扫描不完整时保留此决定；满足到期复核条件后自动转为待复核。</Notice>
             </DrawerSection>
-          ) : enableDeferral && hasUpdateApi && !todo.state.deferred_until && (todo.state.status === "open" || todo.state.status === "in_progress") ? (
+          ) : enableDeferral && hasUpdateApi && !todo.state.deferred_until && canDefer ? (
             <DrawerSection title="暂缓决定">
               <div className="si-todo-edit-field">
                 <label htmlFor="si-todo-deferred-until">暂缓至</label>
@@ -252,16 +276,6 @@ export function TodoDetailDrawer({
                   placeholder="说明暂缓原因"
                 />
               </div>
-              <div className="si-todo-edit-actions">
-                <Button
-                  size="small"
-                  variant="primary"
-                  disabled={isUpdating || !draftDeferredUntil || !draftDeferReason.trim()}
-                  onClick={onSaveDeferral}
-                >
-                  {isUpdating ? "正在保存…" : "保存暂缓"}
-                </Button>
-              </div>
             </DrawerSection>
           ) : null}
 
@@ -271,8 +285,8 @@ export function TodoDetailDrawer({
                 ariaLabel="规则依据列表"
                 items={todo.finding.sources.map((source, index) => ({
                   key: `${source.path}-${source.record_key}-${index}`,
-                  primary: sourceLink(source.path, source.record_key, <strong>{pathLabels[source.path] ?? source.path}</strong>),
-                  secondary: <><span>{source.path}</span> · <span>记录：{source.record_key}</span> · <small>数据采集于 {formatDateTime(source.collected_at)}</small></>,
+                  primary: sourceLink(source.path, source.record_key, <strong>{todoPathLabel(source.path)}</strong>),
+                  secondary: <><span>记录：{source.record_key}</span> · <small>数据采集于 {formatDateTime(source.collected_at)}</small></>,
                 }))}
               />
             </DrawerSection>

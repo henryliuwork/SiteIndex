@@ -240,18 +240,31 @@
 }
 
 .si-design-font-families code {
+  font-variant-numeric: tabular-nums;
   color: var(--color-ink-2);
   font-family: var(--font-sans);
   font-size: var(--fs-caption);
   overflow-wrap: anywhere;
 }
 
-.si-design-font-fallback-note {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--color-muted);
-  font-size: var(--fs-caption);
-  line-height: var(--lh-caption);
+.si-design-asset-preview {
+  inline-size: var(--control-height);
+  block-size: var(--control-height);
+  object-fit: contain;
+}
+
+.si-design-variable-row dd {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-inline);
+}
+
+.si-design-variable-swatch {
+  flex: none;
+  inline-size: var(--gap-group);
+  block-size: var(--gap-group);
+  border: 1px solid var(--color-line);
+  border-radius: 50%;
 }
 
 .si-design-type-list {

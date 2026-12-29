@@ -68,7 +68,8 @@
 .si-todo-rule-cell code,
 .si-todo-detail code {
   color: var(--color-ink-2);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   font-size: var(--fs-mono);
 }
 
@@ -80,16 +81,6 @@
 .si-todo-detail section {
   display: grid;
   gap: var(--space-3);
-}
-
-.si-todo-detail h3 {
-  align-items: center;
-  color: var(--color-ink);
-  display: flex;
-  font-size: var(--fs-section-title);
-  font-weight: var(--fw-section-title);
-  gap: var(--space-2);
-  margin: 0;
 }
 
 .si-todo-detail-summary dl {

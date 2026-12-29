@@ -6,6 +6,14 @@
 .si-runs-job-menu { display: grid; gap: var(--gap-inline); }
 .si-runs-job-menu .si-button { justify-content: flex-start; }
 .si-runs-heading-with-info { display: inline-flex; align-items: center; gap: var(--space-2); }
+.si-run-console-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--gap-inline);
+  padding: var(--gap-inline);
+  background: var(--color-subtle);
+}
+
 .si-run-console { overflow: hidden; border: 1px solid var(--color-line); border-radius: 10px; background: var(--color-ink); color: var(--color-surface); }
 .si-run-log-list { display: grid; max-height: 250px; min-height: 160px; align-content: start; gap: var(--space-2); overflow: auto; padding: var(--space-4) var(--space-4); font-family: var(--font-mono); font-size: var(--fs-mono); }
 .si-run-log-list > p { align-self: center; justify-self: center; max-width: 380px; color: var(--color-line-strong); font-family: var(--font-sans); font-size: var(--fs-caption); text-align: center; }
@@ -71,8 +79,6 @@
 .si-runs-device-inline strong { color: var(--color-ink-2); }
 .si-runs-device-inline .si-runs-inline-error { margin: 0; }
 .si-run-state { display: grid; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-subtle); }
-.si-run-state.is-idle { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; padding-block: var(--gap-inline); }
-.si-run-state.is-idle strong { font-size: var(--fs-body); }
 .si-run-state.is-running { border-color: var(--color-line-strong); background: var(--color-row-hover); }
 .si-run-state.is-failed { border-color: var(--color-danger-soft); background: var(--color-danger-soft); }
 .si-run-state-heading { display: flex; align-items: center; gap: var(--space-3); }
@@ -167,6 +173,7 @@
 }
 
 .si-run-history-actions {
+  align-items: center;
   display: flex;
   flex-wrap: wrap;
   gap: var(--gap-inline);

@@ -25,6 +25,7 @@ export function ContentModule({ id, summaryQuery, blogsQuery, coreKeywords }: {
   coreKeywords: string[] | undefined;
 }) {
   const to = `/p/${encodeURIComponent(id)}/content`;
+  const settings = `/p/${encodeURIComponent(id)}/settings/config?section=seo`;
   const posts = blogsQuery.data;
   const uncovered = summaryQuery.data?.uncovered_core_keywords;
   const configured = [...new Set(coreKeywords?.map((keyword) => keyword.trim().toLowerCase()).filter(Boolean) ?? [])];
@@ -37,9 +38,9 @@ export function ContentModule({ id, summaryQuery, blogsQuery, coreKeywords }: {
             <div className="si-overview-module-metrics">
               <Metric label="博客文章" value={String(posts.total)} to={to} />
               <Metric label="近 7 天新增" value={String(recentBlogCount(posts.rows))} to={to} />
-              <Metric label="核心词覆盖" value={covered === null ? "—" : `${covered}/${configured.length}`} />
+              <Metric label="核心词覆盖" to={settings} value={covered === null ? "—" : `${covered}/${configured.length}`} />
             </div>
-            {!configured.length && <p className="si-overview-module-hint">尚未配置核心关键词。</p>}
+            {!configured.length && <p className="si-overview-module-hint"><Link to={settings}>尚未配置核心关键词</Link></p>}
             {!posts.total && <p className="si-overview-module-empty">尚无博客文章，请运行每周抓取。</p>}
           </>}
   </Module>;

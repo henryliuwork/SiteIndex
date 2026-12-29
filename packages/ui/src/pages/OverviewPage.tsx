@@ -195,7 +195,7 @@ export function OverviewPage() {
       onRefresh={() => void overviewQuery.refetch()} onCopyAgentInstruction={copyAnalyticsInstruction} />}
     {running && <Notice tone="info" title="每日同步进行中">{syncMessage || "正在同步项目数据…"}</Notice>}
     {guardAbortRunId && <Notice tone="warn" title="每日同步被商品消失比例保护拦截" action={<Button size="small" onClick={() => navigate(`/p/${id}/runs?run=${encodeURIComponent(guardAbortRunId)}`)}>查看运行记录</Button>}>本次同步未执行；可在运行记录中查看拦截原因。</Notice>}
-    {summary.sync.state === "failed" && !running && <Notice tone="error" title="最近一次同步失败">请查看运行记录中的原因，或重新同步。</Notice>}
+    {!guardAbortRunId && summary.sync.state === "failed" && !running && <Notice tone="error" title="最近一次同步失败" action={<Button size="small" onClick={() => navigate(`/p/${id}/runs`)}>查看运行记录</Button>}>请查看运行记录中的原因，或重新同步。</Notice>}
     <div className="si-overview-modules" aria-label="项目概览模块">
       <TodoModule key={id} id={id} available={hasTodos} query={todosQuery} />
       <ProductModule id={id} query={productQuery} />
@@ -211,7 +211,6 @@ export function OverviewPage() {
       <div className="si-overview-readme-body"><div className="si-panel-heading"><a href={"#/p/" + id + "/readme"} onClick={(event) => { event.preventDefault(); navigate("/p/" + id + "/readme"); }}>编辑 README</a></div>
       {overview.readme.overview.trim() ? <OverviewSummary markdown={overview.readme.overview} /> : <div className="si-empty-state si-overview-readme-empty">暂无 README 项目概况。</div>}
       {overview.readme.focus.trim() && <div className="si-overview-focus"><span>本月重点与注意事项</span><p>{overview.readme.focus}</p></div>}
-      {overview.agent_instruction && <details className="si-overview-instruction"><summary>Agent 接入指令</summary><pre>{overview.agent_instruction}</pre></details>}
       </div>
     </details>
     </>}

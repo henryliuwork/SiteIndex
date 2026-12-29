@@ -69,6 +69,27 @@ describe("OverviewPage 布局和操作", () => {
     await waitFor(() => expect(mockApi.overview.get).toHaveBeenCalledTimes(2));
   });
 
+  it("Agent 抽屉显示四个命令复制按钮、有效 Skill 版本与全部入口", async () => {
+    const mock = createMockApi();
+    const copy = vi.spyOn(mock.shell, "copyText");
+    const skills = (await mock.skills.list()).slice(0, 8).map((skill, index) => ({
+      ...skill, retired: index === 0, has_update: index === 1,
+    }));
+    mock.skills.list = vi.fn(async () => skills);
+    await renderOverview(mock);
+    fireEvent.click(await screen.findByRole("button", { name: "Agent 接入" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Agent 接入" }));
+    expect(await drawer.findByText(`${skills[1]!.version} · 待同步`)).toBeTruthy();
+    expect(drawer.queryByText(skills[0]!.name)).toBeNull();
+    const buttons = drawer.getAllByRole("button", { name: "复制" });
+    expect(buttons).toHaveLength(4);
+    buttons.forEach((button) => fireEvent.click(button));
+    expect(copy).toHaveBeenCalledTimes(4);
+    expect(copy).toHaveBeenCalledWith("siteindex query demo products --json");
+    fireEvent.click(drawer.getByRole("button", { name: "查看全部 7 个 Skill" }));
+    expect(screen.getByTestId("current-location").textContent).toBe("/skills");
+  });
+
   it("系统提醒中的 SEO 入口直接打开 SEO 主表，不携带旧待办 Tab", async () => {
     await renderOverview(createMockApi());
     const link = await screen.findByRole("link", { name: /^SEO 待办/ });
@@ -158,9 +179,10 @@ describe("OverviewPage 布局和操作", () => {
     await waitFor(() => expect(screen.getByRole("region", { name: "产品管理" }).textContent).toContain("75%"));
     const modules = document.querySelectorAll(".si-overview-module");
     expect([...modules].map((module) => module.getAttribute("aria-label"))).toEqual(["系统提醒", "产品管理", "SEO", "内容", "网站主色", "最近抓取任务记录"]);
-    await waitFor(() => expect(document.querySelectorAll(".si-overview-module-metric[href]").length).toBeGreaterThanOrEqual(8));
-    const links = [...document.querySelectorAll<HTMLAnchorElement>(".si-overview-module-metric[href]")].slice(0, 8);
+    await waitFor(() => expect(document.querySelectorAll(".si-overview-module-metric[href]").length).toBeGreaterThanOrEqual(9));
+    const links = [...document.querySelectorAll<HTMLAnchorElement>(".si-overview-module-metric[href]")].slice(0, 9);
     expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      [expect.stringMatching(/^运营待办\d+$/), "/p/demo/todos?status=active"],
       ["SEO 待办1", "/p/demo/seo"],
       ["在线率75%", "/p/demo/products?summary_metric=in_stock"],
       ["今日变化2", "/p/demo/products?summary_metric=changed"],
@@ -324,8 +346,7 @@ describe("OverviewPage 布局和操作", () => {
     expect(screen.getByText("本月重点与注意事项")).toBeTruthy();
     expect(screen.queryByText("当前重点")).toBeNull();
     expect(document.querySelector(".si-overview-content > .si-page-header")).toBeNull();
-    expect(document.querySelector<HTMLDetailsElement>(".si-overview-instruction")?.open).toBe(false);
-    expect(document.querySelector(".si-overview-instruction")?.textContent).toContain("Agent 接入指令");
+    expect(document.querySelector(".si-overview-instruction")).toBeNull();
 
     fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
     expect(await screen.findByRole("menuitem", { name: "校验本地数据文件" })).toBeTruthy();
