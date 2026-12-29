@@ -176,6 +176,7 @@ export function SkillsPage() {
   const openDirectory = async (dir: string) => {
     try {
       await api.shell.openPath(dir);
+      toast.success("已打开安装目录");
     } catch (error) {
       toast.error(apiErrorMessage(error, "打开目录失败。"));
     }
