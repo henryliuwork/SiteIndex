@@ -87,6 +87,21 @@ it.each([false, true])("deduplicates explicit families, validates prices and pre
   expect((await f.api.edm.candidates("test", {})).data!.rows).toEqual([]);
 });
 
+it("listImages no_manual includes feed-only and imageless rows and excludes manual images", async () => {
+  const { api } = await fixture();
+  const all = await api.edm.listImages("test", { page: 1, pageSize: 50 });
+  expect(all.rows.find((row) => row.sku === "RANGE")).toMatchObject({ manual_image_url: manual });
+
+  const result = await api.edm.listImages("test", { page: 1, pageSize: 50, filters: { view: "no_manual" } });
+  const expected = all.rows.filter((row) => row.manual_image_url === null);
+  expect(result.total).toBe(expected.length);
+  expect(result.rows).toEqual(expected);
+  expect(result.rows.find((row) => row.sku === "TINY")).toMatchObject({
+    feed_image_url: "https://images.example.test/feed.jpg", manual_image_url: null,
+  });
+  expect(result.rows.find((row) => row.sku === "NOIMAGE")).toMatchObject({ feed_image_url: null, manual_image_url: null });
+});
+
 it.each(["https://images.example.test/feed.jpg", null, placeholder])("uses the same valid manual/gallery image at all four exits (feed %s)", async (image) => {
   const f = await fixture(image);
   const images = await f.api.edm.listImages("test", { page: 1, pageSize: 0 });

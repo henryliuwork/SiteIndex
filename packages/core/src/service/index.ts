@@ -3269,6 +3269,7 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       }).filter((row) => {
         if (query.filters?.view === "in_stock") return row.stock_status === "in_stock";
         if (query.filters?.view === "no_feed") return row.feed_image_url === null;
+        if (query.filters?.view === "no_manual") return row.manual_image_url === null;
         if (query.filters?.view === "has_manual") return row.manual_image_url !== null;
         if (query.filters?.view === "none") return row.feed_image_url === null && row.manual_image_url === null;
         return true;
