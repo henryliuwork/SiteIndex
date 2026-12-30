@@ -363,8 +363,8 @@ function visibleVariantTitle(value: string | null | undefined): string | null {
 
 function imageColumns(projectId: string, manualDraftsRef: { current: ManualImageDraftMap }): ColumnDef<SkuImageRow, unknown>[] {
   return [
-    { id: "sku", accessorKey: "sku", header: "SKU", meta: { width: 136, grow: 0, minWidth: 112, sticky: "left", text: "single" }, enableHiding: false, cell: ({ row }) => <CopyableCell value={row.original.sku} label="复制 SKU" toastMessage="已复制 SKU"><span className="si-edm-sku">{row.original.sku}</span></CopyableCell>, enableSorting: true },
-    { id: "product", accessorKey: "title", header: "产品 / 变体", meta: { width: 290, grow: 2, minWidth: 210, text: "clamp2" }, enableHiding: false, cell: ({ row }) => {
+    { id: "sku", accessorKey: "sku", header: "SKU", meta: { width: 176, grow: 0, minWidth: 148, sticky: "left", text: "single" }, enableHiding: false, cell: ({ row }) => <CopyableCell value={row.original.sku} label="复制 SKU" toastMessage="已复制 SKU"><span className="si-edm-sku">{row.original.sku}</span></CopyableCell>, enableSorting: true },
+    { id: "product", accessorKey: "title", header: "产品 / 变体", meta: { width: 264, grow: 2, minWidth: 200, text: "clamp2" }, enableHiding: false, cell: ({ row }) => {
       const variant = visibleVariantTitle(row.original.variant_title);
       return <span className="si-edm-product-cell"><ImageThumbnail src={previewImageUrl(row.original)} label={row.original.sku + " 首图"} /><span className="si-edm-product"><span className="si-edm-product-title" title={row.original.title}>{row.original.title}</span>{variant && <small title={variant}>{variant}</small>}</span></span>;
     }, enableSorting: true },
@@ -386,6 +386,7 @@ export function EdmPage() {
   return <EdmPageContent
     id={id}
     project={project}
+    groupingKey={`${projectQuery.data?.config_revision ?? ""}:${JSON.stringify(projectQuery.data?.config.sku_grouping ?? null)}`}
     skuGrouping={projectQuery.data?.config.sku_grouping}
     wordpressImageHost={projectQuery.data?.config.edm?.image_host?.type === "wordpress"}
     siteUrl={projectQuery.data?.config.base_url ?? ""}
@@ -397,12 +398,13 @@ export function EdmPage() {
 }
 
 function EdmPageContent({
-  id, project, skuGrouping, wordpressImageHost, siteUrl,
+  id, project, skuGrouping, groupingKey, wordpressImageHost, siteUrl,
   exportFeedbackByProject, setExportFeedbackByProject,
   exportSafetyUnavailableProjectId, setExportSafetyUnavailableProjectId,
 }: {
   id: string;
   project: NonNullable<Awaited<ReturnType<typeof api.projects.get>>["summary"]>;
+  groupingKey: string;
   skuGrouping: Awaited<ReturnType<typeof api.projects.get>>["config"]["sku_grouping"];
   wordpressImageHost: boolean;
   siteUrl: string;
@@ -495,10 +497,10 @@ function EdmPageContent({
   const [groupingDrawerOpen, setGroupingDrawerOpen] = useState(false);
   const [scenarioDrawerOpen, setScenarioDrawerOpen] = useState(false);
   const [mediaHistoryDrawerOpen, setMediaHistoryDrawerOpen] = useState(false);
-  const summaryQueryKey = ["edm", "summary", id] as const;
+  const summaryQueryKey = ["edm", "summary", id, groupingKey] as const;
   const imageRequest = useMemo(() => query.sort?.field === "product"
     ? { ...query, sort: { ...query.sort, field: "title" } } : query, [query]);
-  const imageQueryKey = ["edm", "images", id, imageRequest] as const;
+  const imageQueryKey = ["edm", "images", id, imageRequest, groupingKey] as const;
   const summaryQuery = useQuery({ queryKey: summaryQueryKey, queryFn: () => {
     recordEdmQueryFetchStart(queryClient, summaryQueryKey);
     return api.edm.summary(id);
@@ -588,10 +590,11 @@ function EdmPageContent({
     mutationFn: async (input: { projectId: string; projectName: string; rows: SkuImageRow[]; parentOnly: boolean }) => {
       const candidatesQuery = api.edm.candidates;
       if (!candidatesQuery) throw new Error("当前版本暂不支持读取 EDM 商品详情，未复制交接文本。");
-      const result = await candidatesQuery(input.projectId, {
-        stock: "any",
-        parent_only: input.parentOnly,
-        include_excluded: true,
+      const filters = { stock: "any", parent_only: input.parentOnly, include_excluded: true } as const;
+      const result = await queryClient.fetchQuery({
+        queryKey: ["edm", "scenario", "candidates", input.projectId, groupingKey, filters],
+        queryFn: () => candidatesQuery(input.projectId, filters),
+        staleTime: 0,
       });
       if (!result.data) throw new Error("暂无可用的 EDM 商品数据，未复制交接文本。");
       const text = buildEdmAgentHandoff(input.projectName, input.rows, result.data.rows);
@@ -666,7 +669,7 @@ function EdmPageContent({
       refreshedMediaCacheStateRef.current = { runKey: recoveredMediaRunKey, handledQueryKeys: new Set() };
     }
     const handledQueryKeys = refreshedMediaCacheStateRef.current.handledQueryKeys;
-    const summaryState = queryClient.getQueryState(["edm", "summary", id]);
+    const summaryState = queryClient.getQueryState(summaryQueryKey);
     const imageQueries = queryClient.getQueryCache().findAll({ queryKey: ["edm", "images", id] });
     const summaryQueryId = edmQueryKeyId(summaryQueryKey);
     const summaryFetchStartedAt = getEdmQueryFetchStartedAt(queryClient, summaryQueryKey);

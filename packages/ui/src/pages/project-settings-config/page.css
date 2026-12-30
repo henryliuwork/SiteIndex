@@ -43,6 +43,7 @@
 .si-config-grouping-controls .si-chip { white-space: normal; }
 .si-config-grouping [role="radiogroup"] { gap: var(--gap-inline) var(--gap-group); }
 .si-config-grouping [role="radiogroup"] label, .si-config-grouping summary { cursor: pointer; }
+.si-config-grouping .si-config-sku-marker { width: 8ch; }
 .si-config-grouping summary { color: var(--color-ink); font-weight: 600; }
 .si-config-grouping details[open] > summary { padding-bottom: var(--gap-inline); }
 .si-config-grouping-examples-panel {

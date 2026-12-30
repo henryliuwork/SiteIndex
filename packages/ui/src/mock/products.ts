@@ -1,3 +1,4 @@
+import { mockSkuFamilies } from "./sku";
 import { isSkuGroupingActive } from "../pages/project-settings-config/sku-grouping-preview";
 import type { InventoryEvent, ListQuery, ProductFilters, ProductFull, ProductView, SiteIndexApi } from "@siteindex/shared";
 import { fixtures, productRows, productsByProject, projectConfigs, projectKey, recordsByProject, reply, rowsByProject, seoPages, selectRows, tagNamesByProject, tagsByHandle } from "./context";
@@ -37,15 +38,20 @@ function familyRows(id: string, parentOnly: boolean): ProductView[] {
   const key = projectKey(id);
   const config = projectConfigs[key].sku_grouping;
   if (!isSkuGroupingActive(config)) return rows.map(row => ({ ...row, row_kind: "single", parent_sku: null }));
-  const stocks = new Map(rowsByProject[key].map(stock => [stock.sku, stock]));
-  const manual = new Map(config?.examples?.map(({ child, parent }) => [child, parent]));
+  const families = mockSkuFamilies(id);
+  const stocks = new Map(families.rows.map(stock => [stock.sku, stock]));
+  const actualParents = new Map<string, ProductView>();
   const groups = new Map<string, ProductView[]>();
   const result: ProductView[] = [];
   for (const row of rows) {
     if (!row.skus.length) result.push({ ...row, row_kind: "single" });
     for (const sku of row.skus) {
       const stock = stocks.get(sku);
-      const parent = manual.get(sku) ?? stock?.parent_sku;
+      if (parentOnly && families.children.has(sku)) {
+        actualParents.set(sku, row);
+        continue;
+      }
+      const parent = stock?.parent_sku;
       const child: ProductView = { ...row, skus: [sku], parent_sku: parent ?? null, row_kind: parent ? "child" : "single" };
       if (!parent || !parentOnly) result.push(child);
       else {
@@ -59,7 +65,7 @@ function familyRows(id: string, parentOnly: boolean): ProductView[] {
     const skus = children.flatMap(child => child.skus);
     const prices = skus.map(sku => stocks.get(sku)?.price).filter((price): price is number => !!price && price > 0);
     const inStock = skus.filter(sku => stocks.get(sku)?.stock_status === "in_stock").length;
-    result.push({ ...children[0]!, row_kind: "parent", parent_sku: null, product_id: parent, skus,
+    result.push({ ...(actualParents.get(parent) ?? children[0]!), row_kind: "parent", parent_sku: null, product_id: parent, skus,
       variant_count: skus.length, in_stock_variants: inStock, stock_status: inStock ? "in_stock" : "out_of_stock",
       price_min: prices.length ? Math.min(...prices) : null, price_max: prices.length ? Math.max(...prices) : null });
   }
@@ -120,7 +126,7 @@ export function createProductsMock(): SiteIndexApi["products"] {
     groupFamily: (id, sku) => reply(() => {
       const records = recordsByProject[projectKey(id)];
       const record = records.find((item) => item.sku === sku);
-      const rows = isSkuGroupingActive(projectConfigs[projectKey(id)].sku_grouping) ? rowsByProject[projectKey(id)] : [];
+      const { rows } = mockSkuFamilies(id);
       const stock = rows.find((item) => item.sku === sku);
       const child_skus = rows.filter((item) => item.parent_sku === sku).map((item) => item.sku).sort();
       return { data: record ? {

@@ -1,6 +1,6 @@
-import { isSkuGroupingActive } from "../pages/project-settings-config/sku-grouping-preview";
+import { mockSkuFamilies } from "./sku";
 import type { HistoryRange, InventorySkuTimeline, InventorySummary, InventoryTimelineRange, InventoryTimelineSegment, ListQuery, ProjectId, SkuStockFilters, SiteIndexApi, SkuStockView } from "@siteindex/shared";
-import { FIXED_TODAY, fixtures, inventorySummary, projectConfigs, projectKey, projectSummaries, reply, rowsByProject, selectRows, todaySkus } from "./context";
+import { FIXED_TODAY, fixtures, inventorySummary, projectConfigs, projectKey, projectSummaries, reply, selectRows, todaySkus } from "./context";
 
 type MockSkuRow = SkuStockView;
 type SummaryMetric = NonNullable<SkuStockFilters["summary_metric"]>;
@@ -46,18 +46,12 @@ function recentStockChanges(history: string, asOf: string): { count: number; las
   return { count, lastChangedAt };
 }
 
-function parentRows(rows: readonly SkuStockView[]): MockSkuRow[] {
-  const groups = new Map<string, SkuStockView[]>();
-  const existingSkus = new Set(rows.map((row) => row.sku));
-  for (const row of rows) {
-    if (!row.parent_sku || existingSkus.has(row.parent_sku)) continue;
-    const children = groups.get(row.parent_sku) ?? [];
-    children.push(row);
-    groups.set(row.parent_sku, children);
-  }
+function parentRows({ rows, children: groups }: ReturnType<typeof mockSkuFamilies>): MockSkuRow[] {
+  const catalog = new Map(rows.map(row => [row.sku, row]));
   const parents = [...groups].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([parentSku, children]) => {
     children.sort((a, b) => a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0);
-    const representative = children[0]!;
+    const representative = catalog.get(parentSku) ?? children[0]!;
+    const prices = children.map(child => child.price).filter(price => price > 0);
     const categoryCounts = new Map<string, number>();
     for (const child of children) categoryCounts.set(child.category, (categoryCounts.get(child.category) ?? 0) + 1);
     const category = [...categoryCounts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))[0]?.[0] ?? "";
@@ -71,7 +65,7 @@ function parentRows(rows: readonly SkuStockView[]): MockSkuRow[] {
       sku: parentSku,
       variant_title: null,
       category,
-      price: Math.min(...children.map((child) => child.price)),
+      price: prices.length ? Math.min(...prices) : representative.price,
       stock_status: stockStatus,
       since: FIXED_TODAY,
       days_in_status: 0,
@@ -88,8 +82,7 @@ function parentRows(rows: readonly SkuStockView[]): MockSkuRow[] {
       in_stock_children_count: children.filter((child) => child.stock_status === "in_stock").length,
     };
   });
-  const groupedChildren = new Set([...groups.values()].flatMap((children) => children.map((child) => child.sku)));
-  return [...parents, ...rows.filter((row) => !groupedChildren.has(row.sku))];
+  return [...parents, ...rows.filter(row => !row.parent_sku && !groups.has(row.sku))];
 }
 
 function priceChangedWithin(row: SkuStockView, range: HistoryRange): boolean {
@@ -100,14 +93,9 @@ function priceChangedWithin(row: SkuStockView, range: HistoryRange): boolean {
 }
 
 function productManagementMock(id: ProjectId) {
-  const key = projectKey(id);
-  const rows = isSkuGroupingActive(projectConfigs[key].sku_grouping) ? parentRows(rowsByProject[key]) : rowsByProject[key];
-  const children = new Map<string, SkuStockView[]>();
-  for (const row of rowsByProject[key]) if (row.parent_sku) {
-    const members = children.get(row.parent_sku) ?? [];
-    members.push(row);
-    children.set(row.parent_sku, members);
-  }
+  const families = mockSkuFamilies(id);
+  const rows = parentRows(families);
+  const { children } = families;
   const selected: Record<SummaryMetric, Set<string>> = {
     in_stock: new Set(), changed: new Set(), out_of_stock_7d: new Set(), fluctuating_30d: new Set(),
   };
@@ -150,16 +138,10 @@ export function createInventoryMock(): MockInventoryApi {
       const filters = query.filters ?? {};
       const watchedCategories = projectConfigs[key].categories.watched ?? [];
       const watchedCategoryKeys = new Set(watchedCategories.flatMap((item) => [item.slug, item.name]).map((value) => value?.trim()).filter((value): value is string => Boolean(value)));
-      const parentView = Boolean((filters.parent_only || filters.summary_metric) && isSkuGroupingActive(projectConfigs[key].sku_grouping));
-      const source: MockSkuRow[] = parentView ? parentRows(rowsByProject[key]) : rowsByProject[key];
+      const families = mockSkuFamilies(id);
+      const source = filters.parent_only || filters.summary_metric ? parentRows(families) : families.rows;
       const metricSelection = filters.summary_metric ? productManagementMock(id).selected[filters.summary_metric] : null;
-      const childrenByParent = new Map<string, SkuStockView[]>();
-      if (parentView) for (const row of rowsByProject[key]) {
-        if (!row.parent_sku) continue;
-        const children = childrenByParent.get(row.parent_sku) ?? [];
-        children.push(row);
-        childrenByParent.set(row.parent_sku, children);
-      }
+      const childrenByParent = families.children;
       const relatedRows = (row: SkuStockView) => row.is_parent ? childrenByParent.get(row.sku) ?? [] : [row];
       return selectRows(
       source, query,
@@ -180,10 +162,8 @@ export function createInventoryMock(): MockInventoryApi {
     }),
     dailyReport: (id, date) => reply(() => fixtures.dailyReports.find((report) => report.date === date)?.markdown ?? "# " + projectSummaries[projectKey(id)].domain + " 库存日报 · " + date + "\n\n暂无该日期的日报。"),
     skuTimeline: (id, sku, range: InventoryTimelineRange = 30) => reply((): InventorySkuTimeline => {
-      const key = projectKey(id);
-      const allRows = rowsByProject[key];
-      const target = allRows.find((row) => row.sku === sku)
-        ?? parentRows(allRows).find((row) => row.sku === sku);
+      const families = mockSkuFamilies(id);
+      const target = parentRows(families).find(row => row.sku === sku) ?? families.rows.find(row => row.sku === sku);
       const totalDays = range === "all" ? 365 : range;
       const baseHistory = target?.history_30d ?? "i".repeat(30);
       const normalizeCode = (ch: string): InventoryTimelineSegment["code"] =>

@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { ConfigSaveOptions, FeedInspectResult, SiteConfig, SiteConfigPatch, WatchedCategory } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectDataQueries, invalidateProjectSummary, projectQueryKeys } from "../project-queries";
 import { ApiErrorNotice, Button, Chip, Notice, InfoTooltip, PageFrame, ProjectHeader, ProjectTabPanel, WorkspaceUpdateDialog, ErpConnectionPanel, useToast } from "../components";
+import { writeParentSkuPreference } from "./parent-sku-preference";
+import { isSkuGroupingActive } from "./project-settings-config/sku-grouping-preview";
 import { SkuGroupingEditor } from "./project-settings-config/sku-grouping-editor";
 import { groupingExamplesError, groupingRuleError } from "./project-settings-config/sku-grouping-presets";
 import { configGroupForSection, configSectionGroups, configSectionsForGroup, isConfigSectionId, scrollToConfigSection, type ConfigGroupId, type ConfigSectionId } from "./project-settings-config/section-navigation";
@@ -284,6 +286,7 @@ function sameCategory(left: WatchedCategory, right: WatchedCategory): boolean {
 export function ProjectSettingsConfigPage() {
   const { id = "demo" } = useParams<{ id: string }>();
   const location = useLocation();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const routeSection: ConfigSectionId | null = location.pathname.endsWith("/settings/categories") ? "categories"
     : location.pathname.endsWith("/settings/files") ? "files" : null;
@@ -302,6 +305,7 @@ export function ProjectSettingsConfigPage() {
   const discountTiersError = discountTiersDirty ? discountTiersValidation.error : null;
 
   const loadedConfig = useRef<SiteConfig | null>(null);
+  const skuGroupingDirty = JSON.stringify(draft?.sku_grouping ?? null) !== JSON.stringify(loadedConfig.current?.sku_grouping ?? null);
   const skuRuleError = groupingExamplesError(draft?.sku_grouping?.examples ?? []) ?? (draft?.sku_grouping && draft.sku_grouping.rule !== loadedConfig.current?.sku_grouping?.rule
     ? groupingRuleError(draft.sku_grouping.rule) : null);
 
@@ -489,6 +493,7 @@ export function ProjectSettingsConfigPage() {
     if (!changes.options.dirty_paths?.length) { toast.info("配置未更改。"); return true; }
     if (!loadedRevision.current && !isMockApi) { toast.error("当前版本无法安全保存配置，请更新软件后重试。"); return false; }
     const previousCategories = loadedConfig.current?.categories ?? config.categories;
+    const previousSkuGrouping = loadedConfig.current?.sku_grouping;
     const previousBlogRecognition = loadedConfig.current?.content;
     setSaving(true);
     try {
@@ -514,6 +519,11 @@ export function ProjectSettingsConfigPage() {
       if (didBlogRecognitionConfigChange(previousBlogRecognition, saved.content)) {
         markBlogRecognitionConfigUpdated(id);
       }
+      const groupingActive = isSkuGroupingActive(refreshed.config.sku_grouping);
+      if (changes.patch.sku_grouping || (!isSkuGroupingActive(previousSkuGrouping) && groupingActive)) {
+        writeParentSkuPreference(id, groupingActive);
+      }
+      queryClient.setQueryData(projectQueryKeys.detail(id), refreshed);
       loadedConfig.current = refreshed.config;
       loadedRevision.current = refreshed.config_revision ?? null;
       setDraft(refreshed.config);
@@ -587,6 +597,7 @@ export function ProjectSettingsConfigPage() {
     return await save(categoryDirty && draft && loadedConfig.current
       ? { ...draft, categories: { ...loadedConfig.current.categories, watched: draft.categories.watched } } : draft!);
   };
+  const saveSkuGroupingAndApply = () => void save();
   const navigation = useSettingsNavigation(configDirty || categoryDirty || readmeDirty, {
     save: saveAll,
     discard: () => { readmeEditor.current?.discard(); discardConfig(); },
@@ -954,6 +965,9 @@ export function ProjectSettingsConfigPage() {
                       key={id}
                       id={id}
                       config={draft.sku_grouping}
+                      dirty={skuGroupingDirty}
+                      onSave={saveSkuGroupingAndApply}
+                      onOpenProducts={() => navigate(`/p/${id}/products`)}
                       onChange={(next) => patch("sku_grouping", next)}
                       error={skuRuleError}
                       saving={saving}

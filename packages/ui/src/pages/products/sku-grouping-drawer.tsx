@@ -14,7 +14,7 @@ import {
   DrawerState,
   InfoTooltip,
 } from "../../components";
-import { modeLabels, ruleLabels } from "../project-settings-config/sku-grouping-presets";
+import { modeLabels, ruleLabels, skuTemplateForRule } from "../project-settings-config/sku-grouping-presets";
 import { fetchSkuGroupingPreview, groupingMode, reasonItems, basisLabels, unmatchedLabels, usesSkuRule, skuGroupingPreviewQueryKey } from "../project-settings-config/sku-grouping-preview";
 
 export interface SkuGroupingRuleDrawerProps {
@@ -63,7 +63,7 @@ export function SkuGroupingRuleDrawer({
       }
       footer={
         <DrawerFooter>
-          <Button variant="primary" onClick={onOpenSettings}>前往项目设置</Button>
+          <Button variant="primary" onClick={onOpenSettings}>前往设置修改规则</Button>
         </DrawerFooter>
       }
     >
@@ -71,6 +71,8 @@ export function SkuGroupingRuleDrawer({
       <DrawerSection title="当前规则">
         <DrawerKeyValueList items={[
           { label: "识别方式", value: modeLabels[groupingMode(config)] },
+          ...(groupingMode(config) === "off" ? [] : [{ label: "编码模板", value: usesSkuRule(config)
+            ? skuTemplateForRule(config.rule)?.label ?? "自定义" + ruleLabels[config.rule.type] : "仅靠自动结构识别" }]),
           { label: "标题前缀识别", value: groupingMode(config) !== "off" && config.use_title_prefix ? "已启用" : "未启用" },
           { label: "示例与手动指定", value: (config.examples?.length ?? 0) + " 组" },
           ...(usesSkuRule(config) ? [{ label: ruleLabels[config.rule.type], value: <code>{config.rule.value}</code> }] : []),

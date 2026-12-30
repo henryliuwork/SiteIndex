@@ -176,7 +176,10 @@ describe("OverviewPage 布局和操作", () => {
       summary: { latest_crawl_date: "2026-11-13", open_pages: 9, new_pages: 4, unindexed_pages: 3, fixed_pages: 2 } }));
     await renderOverview(mockApi);
 
-    await waitFor(() => expect(screen.getByRole("region", { name: "产品管理" }).textContent).toContain("75%"));
+    await waitFor(() => {
+      expect(screen.getByRole("region", { name: "产品管理" }).textContent).toContain("75%");
+      expect(screen.getByRole("region", { name: "SEO" }).textContent).toContain("本次新增问题页4");
+    });
     const modules = document.querySelectorAll(".si-overview-module");
     expect([...modules].map((module) => module.getAttribute("aria-label"))).toEqual(["系统提醒", "产品管理", "SEO", "内容", "网站主色", "最近抓取任务记录"]);
     await waitFor(() => expect(document.querySelectorAll(".si-overview-module-metric[href]").length).toBeGreaterThanOrEqual(9));
