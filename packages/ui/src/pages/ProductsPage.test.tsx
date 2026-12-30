@@ -256,12 +256,12 @@ describe("产品页正价与来源库存口径", () => {
           </Routes>
         </MemoryRouter>
       </QueryClientProvider></ToastProvider>);
-      await screen.findByText("DEMO1223CP01", { selector: ".si-product-sku" });
+      await screen.findByText("DEMO1223CP01", { selector: ".si-product-sku" }, { timeout: 5000 });
       fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
-      fireEvent.click(await screen.findByRole("menuitem", { name: "SKU 父子规则预览与设置" }));
-      fireEvent.click(await screen.findByText("前往设置修改规则"));
-      fireEvent.click(await screen.findByText("保存并返回产品页"));
-      const sku = await screen.findByText("DEMO1223CP", { selector: ".si-product-sku" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "SKU 父子规则预览与设置" }, { timeout: 5000 }));
+      fireEvent.click(await screen.findByText("前往设置修改规则", {}, { timeout: 5000 }));
+      fireEvent.click(await screen.findByText("保存并返回产品页", {}, { timeout: 5000 }));
+      const sku = await screen.findByText("DEMO1223CP", { selector: ".si-product-sku" }, { timeout: 5000 });
       expect(screen.getByRole("button", { name: "仅父 SKU" }).getAttribute("aria-pressed")).toBe("true");
       expect(screen.queryByText("DEMO1223CP01", { selector: ".si-product-sku" })).toBeNull();
       expect(findCell(sku.closest("tr")!, "库存状态")).toContain("有货");

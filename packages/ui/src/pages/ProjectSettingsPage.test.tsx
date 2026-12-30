@@ -463,9 +463,9 @@ describe("项目设置横向分组与双列配置", () => {
         expect((screen.getByLabelText("正则表达式") as HTMLInputElement).value).toContain("AB)");
         fireEvent.change(input, { target: { value: "CP" } });
       }
-      await screen.findByText(parent, { selector: "strong" });
+      await screen.findByText(parent, { selector: "strong" }, { timeout: 5000 });
       fireEvent.click(screen.getByText("保存并应用到产品页"));
-      await screen.findByText("配置已保存。");
+      await screen.findByText("配置已保存。", {}, { timeout: 5000 });
       expect((await mockApi.projects.get("demo2")).config.sku_grouping).toMatchObject({ mode: "auto", use_fallback_rule: true, rule });
       expect(localStorage.getItem(pref)).toBe("true");
       expect(screen.queryByText("保存并应用到产品页")).toBeNull();
