@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import * as Tooltip from "@radix-ui/react-tooltip";
 import { Check, Copy } from "lucide-react";
 import { useToast } from "./overlays";
 import { Button } from "./primitives";
@@ -61,21 +60,10 @@ export function CopyableCell({ value, label = "复制文本", toastMessage = "�
 
   return <span className={`si-copyable-cell${className ? ` ${className}` : ""}`}>
     <span className="si-copyable-cell-text" title={value}>{children}</span>
-    <Tooltip.Provider delayDuration={150}>
-      <Tooltip.Root>
-        <Tooltip.Trigger asChild>
-          <Button type="button" size="small" variant="ghost" className="si-copyable-cell-button"
-            aria-label={label} data-copied={copied}
-            icon={copied ? <Check size={16} /> : <Copy size={16} />}
-            onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); }}
-            onClick={(event) => { event.stopPropagation(); event.preventDefault(); void copy(); }} />
-        </Tooltip.Trigger>
-        <Tooltip.Portal>
-          <Tooltip.Content className="si-info-tooltip-content" side="top" sideOffset={4} collisionPadding={8}>
-            {label}<Tooltip.Arrow className="si-info-tooltip-arrow" />
-          </Tooltip.Content>
-        </Tooltip.Portal>
-      </Tooltip.Root>
-    </Tooltip.Provider>
+    <Button type="button" size="small" variant="ghost" className="si-copyable-cell-button"
+      title={label} aria-label={label} data-copied={copied}
+      icon={copied ? <Check size={16} /> : <Copy size={16} />}
+      onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); }}
+      onClick={(event) => { event.stopPropagation(); event.preventDefault(); void copy(); }} />
   </span>;
 }

@@ -75,7 +75,9 @@ const STATUS_META: Record<string, StockCellMeta> = {
 
 const STATUS_DISPLAY_ORDER = ["i", "p", "o", "u", "-"] as const;
 const TICK_INDICES = [0, 9, 19, 29] as const;
+const OPEN_DELAY_MS = 80;
 const CLOSE_DELAY_MS = 120;
+let closeActivePopover: (() => void) | null = null;
 const POPOVER_ESTIMATED_WIDTH = 336;
 const POPOVER_ESTIMATED_HEIGHT = 232;
 
@@ -184,6 +186,31 @@ function buildStepPath(days: readonly DayPoint[]): string {
   return commands.join(" ");
 }
 
+function dayIndex(rect: DOMRect, clientX: number) {
+  if (rect.width <= 0 || clientX <= 0) return 29;
+  return Math.max(0, Math.min(29, Math.floor(((clientX - rect.left) / rect.width) * 30)));
+}
+
+const StatusStrip = memo(function StatusStrip({ days }: { days: DayPoint[] }) {
+  return <svg viewBox="0 0 178 16" width="178" height="16" shapeRendering="crispEdges" aria-hidden="true">
+    {days.map((day) => <rect key={day.index} x={day.index * 6} y="0" width="4" height="16" fill={day.meta.color} />)}
+  </svg>;
+});
+
+const TrendBars = memo(function TrendBars({ days, onDay }: { days: DayPoint[]; onDay: (index: number) => void }) {
+  return <>
+    {days.map(({ index, meta }) => (
+      <rect key={index} x={index * 10 + 2} y={meta.barTop} width="6" height={meta.barHeight}
+        rx="1" fill={meta.color} opacity="0.78" />
+    ))}
+    <path d={buildStepPath(days)} className="si-status-trend-step-line" />
+    {days.map((day) => (
+      <rect key={day.index} x={day.index * 10} y="0" width="10" height="64" fill="transparent"
+        data-day-index={day.index} data-day-date={day.isoDate} onMouseEnter={() => onDay(day.index)} />
+    ))}
+  </>;
+});
+
 export const StatusCells = memo(function StatusCells({
   history,
   label = "近 30 日库存",
@@ -194,6 +221,9 @@ export const StatusCells = memo(function StatusCells({
   sku,
 }: StatusCellsProps) {
   const triggerRef = useRef<HTMLSpanElement | null>(null);
+  const triggerRectRef = useRef<DOMRect | null>(null);
+  const openTimerRef = useRef<number | null>(null);
+  const pendingIndexRef = useRef(29);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const [open, setOpen] = useState(false);
@@ -270,7 +300,12 @@ export const StatusCells = memo(function StatusCells({
     return segments.slice(-3).reverse();
   }, [days]);
 
-  const stepPath = useMemo(() => buildStepPath(days), [days]);
+  const clearOpenTimer = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+  }, []);
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -283,6 +318,7 @@ export const StatusCells = memo(function StatusCells({
     const trigger = triggerRef.current;
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
+    triggerRectRef.current = rect;
     const popWidth = popoverRef.current?.offsetWidth || POPOVER_ESTIMATED_WIDTH;
     const popHeight = popoverRef.current?.offsetHeight || POPOVER_ESTIMATED_HEIGHT;
     const viewportWidth = window.innerWidth || 1280;
@@ -310,19 +346,30 @@ export const StatusCells = memo(function StatusCells({
     }
   }, []);
 
-  const openPopover = useCallback((initialIndex = 29) => {
+  const closePopover = useCallback(function close() {
+    clearOpenTimer();
     clearCloseTimer();
-    setActiveIndex(Math.max(0, Math.min(29, initialIndex)));
+    if (closeActivePopover === close) closeActivePopover = null;
+    setOpen(false);
+  }, [clearOpenTimer, clearCloseTimer]);
+
+  const openPopover = useCallback((initialIndex = 29) => {
+    clearOpenTimer();
+    clearCloseTimer();
+    if (closeActivePopover !== closePopover) {
+      closeActivePopover?.();
+      closeActivePopover = closePopover;
+    }
+    setActiveIndex(initialIndex);
     setOpen(true);
-  }, [clearCloseTimer]);
+  }, [clearOpenTimer, clearCloseTimer, closePopover]);
 
   const scheduleClose = useCallback(() => {
+    clearOpenTimer();
+    if (closeActivePopover !== closePopover) return;
     clearCloseTimer();
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = null;
-      setOpen(false);
-    }, CLOSE_DELAY_MS);
-  }, [clearCloseTimer]);
+    closeTimerRef.current = window.setTimeout(closePopover, CLOSE_DELAY_MS);
+  }, [clearOpenTimer, clearCloseTimer, closePopover]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -340,7 +387,11 @@ export const StatusCells = memo(function StatusCells({
     };
   }, [open, updatePopoverPosition]);
 
-  useEffect(() => () => clearCloseTimer(), [clearCloseTimer]);
+  useEffect(() => () => {
+    clearOpenTimer();
+    clearCloseTimer();
+    if (closeActivePopover === closePopover) closeActivePopover = null;
+  }, [clearOpenTimer, clearCloseTimer, closePopover]);
 
   const startDate = days[0]?.isoDate ?? "";
   const endDate = days[days.length - 1]?.isoDate ?? "";
@@ -356,17 +407,23 @@ export const StatusCells = memo(function StatusCells({
         tabIndex={0}
         aria-label={`${label}（${startDate} ~ ${endDate}）：${summary}`}
         onMouseEnter={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          const ratio = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 1;
-          const idx = Number.isFinite(ratio) && event.clientX > 0 ? Math.max(0, Math.min(29, Math.floor(ratio * 30))) : 29;
-          openPopover(idx);
+          clearOpenTimer();
+          clearCloseTimer();
+          triggerRectRef.current = event.currentTarget.getBoundingClientRect();
+          const index = dayIndex(triggerRectRef.current, event.clientX);
+          if (open) {
+            if (index !== activeIndex) setActiveIndex(index);
+            return;
+          }
+          pendingIndexRef.current = index;
+          openTimerRef.current = window.setTimeout(() => openPopover(pendingIndexRef.current), OPEN_DELAY_MS);
         }}
         onMouseMove={(event) => {
-          if (!open) return;
-          const rect = event.currentTarget.getBoundingClientRect();
-          if (rect.width <= 0 || event.clientX <= 0) return;
-          const idx = Math.max(0, Math.min(29, Math.floor(((event.clientX - rect.left) / rect.width) * 30)));
-          setActiveIndex(idx);
+          const rect = triggerRectRef.current;
+          if (!rect || rect.width <= 0 || event.clientX <= 0) return;
+          const nextIndex = dayIndex(rect, event.clientX);
+          if (!open) pendingIndexRef.current = nextIndex;
+          else if (nextIndex !== activeIndex) setActiveIndex(nextIndex);
         }}
         onMouseLeave={scheduleClose}
         onFocus={() => openPopover(29)}
@@ -375,8 +432,7 @@ export const StatusCells = memo(function StatusCells({
           if (!open) return;
           if (event.key === "Escape") {
             event.stopPropagation();
-            clearCloseTimer();
-            setOpen(false);
+            closePopover();
           } else if (event.key === "ArrowLeft") {
             event.preventDefault();
             setActiveIndex((prev) => Math.max(0, prev - 1));
@@ -386,18 +442,7 @@ export const StatusCells = memo(function StatusCells({
           }
         }}
       >
-        <svg viewBox="0 0 178 16" width="178" height="16" shapeRendering="crispEdges" aria-hidden="true">
-          {days.map((day) => (
-            <rect
-              key={day.index}
-              x={day.index * 6}
-              y="0"
-              width="4"
-              height="16"
-              fill={day.meta.color}
-            />
-          ))}
-        </svg>
+        <StatusStrip days={days} />
       </span>
       {open && typeof document !== "undefined" && createPortal(
         <div
@@ -433,34 +478,10 @@ export const StatusCells = memo(function StatusCells({
               <line x1="0" y1="42" x2="300" y2="42" className="si-status-trend-gridline" />
               <line x1="0" y1={BASELINE_Y} x2="300" y2={BASELINE_Y} className="si-status-trend-baseline" />
 
-              {days.map((day) => {
-                const isActive = day.index === activeIndex;
-                return (
-                  <g key={day.index}>
-                    {isActive && (
-                      <rect
-                        x={day.index * 10}
-                        y="2"
-                        width="10"
-                        height="60"
-                        rx="2"
-                        className="si-status-trend-active-band"
-                      />
-                    )}
-                    <rect
-                      x={day.index * 10 + 2}
-                      y={day.meta.barTop}
-                      width="6"
-                      height={day.meta.barHeight}
-                      rx="1"
-                      fill={day.meta.color}
-                      opacity={isActive ? "1" : "0.78"}
-                    />
-                  </g>
-                );
-              })}
-
-              <path d={stepPath} className="si-status-trend-step-line" />
+              <rect x={activeIndex * 10} y="2" width="10" height="60" rx="2" className="si-status-trend-active-band" />
+              <rect x={activeIndex * 10 + 2} y={activeDay.meta.barTop} width="6" height={activeDay.meta.barHeight}
+                rx="1" fill={activeDay.meta.color} />
+              <TrendBars days={days} onDay={setActiveIndex} />
 
               <circle
                 cx={activeDay.index * 10 + 5}
@@ -470,19 +491,6 @@ export const StatusCells = memo(function StatusCells({
                 className="si-status-trend-active-node"
               />
 
-              {days.map((day) => (
-                <rect
-                  key={`hit-${day.index}`}
-                  x={day.index * 10}
-                  y="0"
-                  width="10"
-                  height="64"
-                  fill="transparent"
-                  data-day-index={day.index}
-                  data-day-date={day.isoDate}
-                  onMouseEnter={() => setActiveIndex(day.index)}
-                />
-              ))}
             </svg>
 
             <div className="si-status-trend-ticks" aria-hidden="true">

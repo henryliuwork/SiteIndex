@@ -26,6 +26,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem("siteindex.skills.retiredDismissedNames");
   vi.unstubAllGlobals();
   resetTestApiOverrides();
   for (const [name, snapshots] of Object.entries(initialTargetStatuses)) {
@@ -229,6 +230,65 @@ describe("SkillsPage skill catalog", () => {
     await expect(mockApi.skills.targets("siteindex-stock-report")).resolves.toEqual(expect.arrayContaining([
       expect.objectContaining({ target_id: "agents-dir", name: "Agents 通用目录", status: "not_installed" }),
     ]));
+  });
+
+  it("重新进入后仍隐藏已关闭的退役提示，出现新名称时重新提示，清空后重置记录", async () => {
+    const key = "siteindex.skills.retiredDismissedNames";
+    const mockApi = createMockApi();
+    renderCatalog(mockApi);
+    fireEvent.click(await screen.findByRole("button", { name: "关闭提示" }));
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual(["edm-builder"]);
+    cleanup();
+    const client = renderCatalog(mockApi);
+    await screen.findByRole("radio", { name: /siteindex-data/ });
+    expect(screen.queryByText(/检测到 .*已退役/)).toBeNull();
+    const list = vi.spyOn(mockApi.skills, "list").mockResolvedValue([...mockSkills, { ...mockSkills[0]!, name: "demo-retired", retired: true }]);
+    await client.invalidateQueries({ queryKey: ["skills"], exact: true });
+    fireEvent.click(await screen.findByRole("button", { name: "关闭提示" }));
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual(["edm-builder", "demo-retired"]);
+    list.mockResolvedValue(mockSkills.filter((skill) => !skill.retired));
+    await client.invalidateQueries({ queryKey: ["skills"], exact: true });
+    await waitFor(() => expect(localStorage.getItem(key)).toBeNull());
+  });
+
+  it("确认一键清理后刷新列表、移除提示并报告清理数量，其他实例保留旧副本", async () => {
+    const mockApi = createMockApi();
+    const clean = vi.spyOn(mockApi.skills, "cleanRetired");
+    renderCatalog(mockApi);
+    fireEvent.click(await screen.findByRole("button", { name: "一键清理" }));
+    const dialog = await screen.findByRole("dialog", { name: "清理已退役旧版 Skill 副本" });
+    expect(clean).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "一键清理" }));
+    expect(await screen.findByText("已清理 1 个已退役旧版 Skill 副本。")).toBeTruthy();
+    expect(clean).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/检测到 .*已退役/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "一键清理" })).toBeNull();
+    expect(await mockApi.skills.targets("edm-builder")).toHaveLength(0);
+    expect(await createMockApi().skills.targets("edm-builder")).toHaveLength(1);
+  });
+
+  it("清理失败时保留提示并显示错误通知", async () => {
+    const mockApi = createMockApi();
+    mockApi.skills.cleanRetired = vi.fn().mockRejectedValue(new Error("failed"));
+    renderCatalog(mockApi);
+    fireEvent.click(await screen.findByRole("button", { name: "一键清理" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "一键清理" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("清理已退役旧版 Skill 失败。");
+    expect(screen.getByText(/检测到 .*已退役/)).toBeTruthy();
+  });
+
+  it("列表错误展示脱敏原因与退出码，不重复主消息或泄露堆栈", async () => {
+    const mockApi = createMockApi();
+    vi.spyOn(mockApi.skills, "list").mockRejectedValue({
+      code: "UNKNOWN", message: "读取失败。", detail: "读取失败。",
+      error_detail: { code: "UNKNOWN", operation: "list", stderr: "目录访问被拒绝\n    at example (demo.js:1:2)", exitCode: 5 },
+    });
+    renderCatalog(mockApi);
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("读取失败。（UNKNOWN）")).toBeTruthy();
+    expect(within(alert).getByText("目录访问被拒绝 · 退出码 5")).toBeTruthy();
+    expect(alert.textContent).not.toContain("demo.js");
   });
 
   it("shows a newer local version without offering an overwrite action", async () => {

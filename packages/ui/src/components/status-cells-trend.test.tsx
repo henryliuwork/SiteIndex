@@ -56,6 +56,9 @@ describe("StatusCells 30-day stock trend popover", () => {
 
     const strip = screen.getByRole("img", { name: /近 30 日库存/ });
     fireEvent.mouseEnter(strip);
+    act(() => { vi.advanceTimersByTime(79); });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    act(() => { vi.advanceTimersByTime(1); });
 
     const tooltip = screen.getByRole("tooltip");
     expect(tooltip.parentElement).toBe(document.body);
@@ -103,6 +106,59 @@ describe("StatusCells 30-day stock trend popover", () => {
       vi.advanceTimersByTime(130);
     });
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("mounts no portals when sweeping across ten rows in short visits", () => {
+    vi.useFakeTimers();
+    render(<>{Array.from({ length: 10 }, (_, index) => <StatusCells key={index} history="i" />)}</>);
+    for (const strip of screen.getAllByRole("img")) {
+      fireEvent.mouseEnter(strip);
+      act(() => { vi.advanceTimersByTime(50); });
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      fireEvent.mouseLeave(strip);
+    }
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("replaces the previous portal during its close delay and opens immediately on focus", () => {
+    vi.useFakeTimers();
+    render(<><StatusCells history="i" sku="DEMO-A" /><StatusCells history="o" sku="DEMO-B" /></>);
+    const [first, second] = screen.getAllByRole("img");
+    fireEvent.mouseEnter(first!);
+    act(() => { vi.advanceTimersByTime(80); });
+    expect(screen.getByRole("tooltip").textContent).toContain("DEMO-A");
+    fireEvent.mouseLeave(first!);
+    fireEvent.mouseEnter(second!);
+    act(() => { vi.advanceTimersByTime(80); });
+    expect(screen.getByRole("tooltip").textContent).toContain("DEMO-B");
+    fireEvent.focus(first!);
+    expect(screen.getByRole("tooltip").textContent).toContain("DEMO-A");
+    act(() => { vi.advanceTimersByTime(120); });
+    expect(screen.getByRole("tooltip").textContent).toContain("DEMO-A");
+  });
+
+  it("reads geometry on viewport changes but never on mousemove", () => {
+    vi.useFakeTimers();
+    render(<StatusCells history={"i".repeat(30)} asOfDate="2026-12-28" />);
+    const strip = screen.getByRole("img");
+    const measure = vi.spyOn(strip, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 20, 300, 16));
+    fireEvent.mouseEnter(strip, { clientX: 15 });
+    fireEvent.mouseMove(strip, { clientX: 25 });
+    act(() => { vi.advanceTimersByTime(80); });
+    const readout = screen.getByTestId("status-trend-readout");
+    expect(readout.textContent).toContain("2026-11-30");
+    measure.mockClear();
+    fireEvent.mouseMove(strip, { clientX: 35 });
+    fireEvent.mouseMove(strip, { clientX: 36 });
+    expect(readout.textContent).toContain("2026-12-01");
+    expect(measure).not.toHaveBeenCalled();
+    measure.mockReturnValue(new DOMRect(30, 20, 300, 16));
+    fireEvent.scroll(window);
+    fireEvent.resize(window);
+    fireEvent.mouseMove(strip, { clientX: 35 });
+    expect(readout.textContent).toContain("2026-11-29");
+    expect(measure).toHaveBeenCalledTimes(2);
   });
 
   it("supports keyboard focus, arrow-key day navigation, and Escape dismissal", () => {

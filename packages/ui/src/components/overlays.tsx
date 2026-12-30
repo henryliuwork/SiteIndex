@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useMemo, useR
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { ConfirmDialog } from "./primitives";
+import { SharedTooltipProvider } from "./info-tooltip";
 
 export function Drawer({
   open,
@@ -129,7 +130,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   return (
     <ToastContext.Provider value={api}>
-      {children}
+      <SharedTooltipProvider>{children}</SharedTooltipProvider>
       <div className="si-toast-region" role="region" aria-label="通知">
         {toasts.map((toast) => <ToastItem key={toast.id} toast={toast} onDismiss={dismiss} />)}
       </div>

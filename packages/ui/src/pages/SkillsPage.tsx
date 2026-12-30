@@ -4,11 +4,22 @@ import { useNavigate } from "react-router-dom";
 import { Copy, RefreshCw } from "lucide-react";
 import type { SkillInfo, SkillTargetStatus } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
-import { ApiErrorNotice, Button, Card, Chip, Drawer, DrawerFooter, DrawerList, DrawerSection, DrawerState, EmptyState, InfoTooltip, Notice, PageFrame, PageHeader, Segmented, useToast } from "../components";
+import { ApiErrorNotice, Button, Card, Chip, ConfirmDialog, Drawer, DrawerFooter, DrawerList, DrawerSection, DrawerState, EmptyState, InfoTooltip, Notice, PageFrame, PageHeader, Segmented, useToast } from "../components";
 import { SkillMarkdown } from "./skills/skill-markdown";
 import "./skills/page.css";
 
 type SkillBodyViewMode = "read" | "raw";
+
+const RETIRED_DISMISSED_KEY = "siteindex.skills.retiredDismissedNames";
+
+function readDismissedNames(): string[] {
+  try {
+    const names: unknown = JSON.parse(localStorage.getItem(RETIRED_DISMISSED_KEY) ?? "[]");
+    return Array.isArray(names) ? names.filter((name) => typeof name === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 export const SKILL_CATEGORY_OPTIONS = [
   { value: "all", label: "全部" },
@@ -90,10 +101,24 @@ export function SkillsPage() {
 
   const [ioDrawerOpen, setIoDrawerOpen] = useState(false);
   const [targetsDrawerOpen, setTargetsDrawerOpen] = useState(false);
-  const [retiredDismissed, setRetiredDismissed] = useState(false);
+  const [dismissedRetiredNames, setDismissedRetiredNames] = useState(readDismissedNames);
+  const [cleaningRetired, setCleaningRetired] = useState(false);
+  const [cleanConfirmOpen, setCleanConfirmOpen] = useState(false);
+  const busy = updatingAll || syncing || busyTarget !== null || cleaningRetired;
 
   const skillsQuery = useQuery({ queryKey: ["skills"], queryFn: () => api.skills.list() });
   const retiredSkills = useMemo(() => (skillsQuery.data ?? []).filter((skill) => skill.retired), [skillsQuery.data]);
+  useEffect(() => {
+    if (!skillsQuery.isSuccess || skillsQuery.isFetching || retiredSkills.length) return;
+    setDismissedRetiredNames((names) => names.length ? [] : names);
+    try { localStorage.removeItem(RETIRED_DISMISSED_KEY); } catch { /* Storage may be disabled. */ }
+  }, [skillsQuery.isSuccess, skillsQuery.isFetching, retiredSkills.length]);
+
+  const dismissRetired = () => {
+    const names = [...new Set([...dismissedRetiredNames, ...retiredSkills.map((skill) => skill.name)])];
+    setDismissedRetiredNames(names);
+    try { localStorage.setItem(RETIRED_DISMISSED_KEY, JSON.stringify(names)); } catch { /* Keep the in-memory dismissal. */ }
+  };
   const activeSkills = useMemo(() => (skillsQuery.data ?? [])
     .filter((skill) => !skill.retired)
     .sort((a, b) => skillRank(a.name) - skillRank(b.name) || a.name.localeCompare(b.name, "en")), [skillsQuery.data]);
@@ -200,10 +225,36 @@ export function SkillsPage() {
     }
   };
 
-  const retiredNotice = retiredSkills.length > 0 && !retiredDismissed && (
-    <Notice tone="info" onDismiss={() => setRetiredDismissed(true)} title={`检测到 ${retiredSkills.length} 个已退役旧版 Skill 副本`}>
-      已更名的旧版目录（{retiredSkills.map((skill) => skill.name).join("、")}）不会自动删除，建议在对应平台 skills 目录中手动移除以免与新版重复加载。
-    </Notice>
+  const handleCleanRetired = async () => {
+    if (busy || !api.skills.cleanRetired) return;
+    setCleaningRetired(true);
+    try {
+      const result = await api.skills.cleanRetired();
+      await queryClient.invalidateQueries({ queryKey: ["skills"] });
+      const skipped = result.skipped.length ? `，跳过 ${result.skipped.length} 个` : "";
+      toast.success(`已清理 ${result.removed_count} 个已退役旧版 Skill 副本${skipped}。`);
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause, "清理已退役旧版 Skill 失败。"));
+    } finally {
+      setCleaningRetired(false);
+    }
+  };
+
+  const retiredNames = retiredSkills.map((skill) => skill.name).join("、");
+  const retiredNotice = retiredSkills.length > 0 && retiredSkills.some((skill) => !dismissedRetiredNames.includes(skill.name)) && (
+    <>
+      <Notice tone="info" onDismiss={dismissRetired} title={`检测到 ${retiredSkills.length} 个已退役旧版 Skill 副本`}
+        action={typeof api.skills.cleanRetired === "function" ? (
+          <Button size="small" disabled={busy} onClick={() => setCleanConfirmOpen(true)}>
+            {cleaningRetired ? "清理中…" : "一键清理"}
+          </Button>
+        ) : undefined}>
+        已更名的旧版目录（{retiredNames}）不会自动删除，建议移除以免与新版重复加载。
+      </Notice>
+      <ConfirmDialog open={cleanConfirmOpen} onOpenChange={setCleanConfirmOpen} title="清理已退役旧版 Skill 副本"
+        description={`将从已登记的项目和平台目录中删除旧版 Skill 副本（${retiredNames}）。此操作无法撤销。确定清理吗？`}
+        confirmLabel="一键清理" tone="danger" onConfirm={() => void handleCleanRetired()} />
+    </>
   );
   const stateHeader = <PageHeader title="Skill 中心" />;
   if (skillsQuery.isLoading) return <PageFrame kind="global" scroll="content" header={stateHeader}><div className="si-page-loading" role="status">正在加载 Skill…</div></PageFrame>;
@@ -220,7 +271,6 @@ export function SkillsPage() {
   const pendingCount = activeSkills.filter((skill) => skill.has_update).length;
   const hasUpdatableSkills = pendingCount > 0 || hasOutdatedCurrentTarget;
   const showEmptyTargetManageAction = targets.length === 0 && !targetsQuery.isLoading && !targetsQuery.isError;
-  const busy = updatingAll || syncing || busyTarget !== null;
 
   const pathSection = (title: string, paths: string[], emptyTitle: string) => (
     <DrawerSection title={`${title}数据（${paths.length}）`}>

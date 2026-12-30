@@ -23,13 +23,30 @@ const defaultIsMockApi = Boolean(mock);
 export interface ApiErrorDetails {
   message: string;
   code?: string;
+  detail?: string;
+}
+
+// Only display the first diagnostic line. Never serialize the error, stack or command.
+function diagnosticLine(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const line = value.trim().split(/[\r\n]/, 1)[0]?.trim();
+  if (!line || /^at\s|@\S+:\d+:\d+|(?:^|\s)at\s.*:\d+:\d+/i.test(line)) return;
+  if (/authorization\s*:|bearer\s+|(?:password|secret|token|api[_-]?key)["']?\s*[:=]|:\/\/[^/\s]+:[^/\s]+@/i.test(line)) return;
+  return line.slice(0, 2048);
 }
 
 const defaultApiErrorDetails = (error: unknown): ApiErrorDetails | null => {
   if (!isSiteIndexError(error) || typeof error.message !== "string") return null;
+  const diagnostic = error.error_detail;
+  const reason = [error.detail, diagnostic?.stderr, diagnostic?.cause]
+    .map(diagnosticLine).find((line) => line && !error.message.includes(line));
+  const exit = Number.isInteger(diagnostic?.exitCode) ? `退出码 ${diagnostic?.exitCode}` : "";
+  const detail = [reason, exit && !error.message.includes(exit) && !reason?.includes(exit) ? exit : ""]
+    .filter(Boolean).join(" · ");
   return {
     message: error.message,
     ...(typeof error.code === "string" ? { code: error.code } : {}),
+    ...(detail ? { detail } : {}),
   };
 };
 

@@ -1,10 +1,11 @@
-import { cloneElement, isValidElement, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { cloneElement, isValidElement, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import * as Popover from "@radix-ui/react-popover";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { Cloud, FolderOpen, MoreHorizontal } from "lucide-react";
 import type { ProjectSummary } from "@siteindex/shared";
 import { api } from "../api";
+import { SharedTooltipContext } from "./info-tooltip";
 import { PageHeaderActions, type HeaderInstructionAction, type PageHeaderOverflowAction } from "./layout-primitives";
 import { usePageFrameKind } from "./page-frame";
 import { Button, TabPanel, Tabs } from "./primitives";
@@ -96,16 +97,16 @@ export function fitPromotedActions(available: number, baseWidths: readonly numbe
 }
 
 function ProjectFolderButton({ path }: { path?: string }) {
+  const shared = useContext(SharedTooltipContext);
   if (!path) return null;
   const openFolder = () => { void api.shell.openPath(path).catch(() => undefined); };
-  return <Tooltip.Provider delayDuration={150}>
-    <Tooltip.Root>
+  const tooltip = (
+    <Tooltip.Root delayDuration={100} disableHoverableContent>
       <Tooltip.Trigger asChild>
         <button
           type="button"
           className="si-icon-circle-button"
           aria-label="打开项目文件夹"
-          title="打开项目文件夹"
           onClick={openFolder}
         >
           <FolderOpen size={15} aria-hidden="true" />
@@ -118,7 +119,8 @@ function ProjectFolderButton({ path }: { path?: string }) {
         </Tooltip.Content>
       </Tooltip.Portal>
     </Tooltip.Root>
-  </Tooltip.Provider>;
+  );
+  return shared ? tooltip : <Tooltip.Provider delayDuration={100} disableHoverableContent>{tooltip}</Tooltip.Provider>;
 }
 
 function ProjectHeaderActions({ activeTab, projectPath, actions, instructions, overflow = [] }: {
