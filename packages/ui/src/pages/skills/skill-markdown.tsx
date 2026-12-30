@@ -135,6 +135,7 @@ export function SkillMarkdown({ content }: { content: string }) {
   let blockKey = 0;
 
   while (i < lines.length) {
+    const startIndex = i;
     const rawLine = lines[i] ?? "";
     const trimmed = rawLine.trim();
 
@@ -260,6 +261,7 @@ export function SkillMarkdown({ content }: { content: string }) {
     const orderedStart = /^\d+[.)]\s+(.+)$/.exec(trimmed);
     if (bulletStart || orderedStart) {
       const listKind: "ul" | "ol" = bulletStart ? "ul" : "ol";
+      const baseIndent = rawLine.match(/^\s*/)?.[0].length ?? 0;
       const items: ParsedListItem[] = [];
 
       while (i < lines.length) {
@@ -268,8 +270,8 @@ export function SkillMarkdown({ content }: { content: string }) {
         if (!lineTrimmed) break;
 
         const indent = line.match(/^\s*/)?.[0].length ?? 0;
-        const subBullet = indent >= 2 ? /^[-*+]\s+(.+)$/.exec(lineTrimmed) : null;
-        const subOrdered = indent >= 2 ? /^\d+[.)]\s+(.+)$/.exec(lineTrimmed) : null;
+        const subBullet = indent >= baseIndent + 2 ? /^[-*+]\s+(.+)$/.exec(lineTrimmed) : null;
+        const subOrdered = indent >= baseIndent + 2 ? /^\d+[.)]\s+(.+)$/.exec(lineTrimmed) : null;
 
         if ((subBullet || subOrdered) && items.length > 0) {
           const lastItem = items[items.length - 1]!;
@@ -287,13 +289,13 @@ export function SkillMarkdown({ content }: { content: string }) {
         const matchItem = listKind === "ul"
           ? /^[-*+]\s+(.+)$/.exec(lineTrimmed)
           : /^\d+[.)]\s+(.+)$/.exec(lineTrimmed);
-        if (matchItem && indent < 2) {
+        if (matchItem && indent <= baseIndent + 1) {
           items.push({ text: matchItem[1]!.trim(), children: null });
           i += 1;
           continue;
         }
 
-        if (indent >= 2 && items.length > 0 && !/^(`{3,}|~{3,})/.test(lineTrimmed)) {
+        if (indent >= baseIndent + 2 && items.length > 0 && !/^(`{3,}|~{3,})/.test(lineTrimmed)) {
           const lastItem = items[items.length - 1]!;
           lastItem.text += " " + lineTrimmed;
           i += 1;
@@ -301,6 +303,10 @@ export function SkillMarkdown({ content }: { content: string }) {
         }
 
         break;
+      }
+      if (i === startIndex) {
+        i += 1;
+        continue;
       }
 
       const listKey = `${listKind}-${blockKey++}`;
@@ -364,8 +370,11 @@ export function SkillMarkdown({ content }: { content: string }) {
           {renderSkillInline(paragraphLines.join(" "), pKey)}
         </p>,
       );
-    } else {
+    } else if (i === startIndex) {
       i += 1;
+    }
+    if (i <= startIndex) {
+      i = startIndex + 1;
     }
   }
 

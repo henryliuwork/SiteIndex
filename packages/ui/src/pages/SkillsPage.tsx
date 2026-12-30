@@ -241,16 +241,19 @@ export function SkillsPage() {
   };
 
   const retiredNames = retiredSkills.map((skill) => skill.name).join("、");
-  const retiredNotice = retiredSkills.length > 0 && retiredSkills.some((skill) => !dismissedRetiredNames.includes(skill.name)) && (
+  const showRetiredNotice = retiredSkills.length > 0 && retiredSkills.some((skill) => !dismissedRetiredNames.includes(skill.name));
+  const retiredNotice = (
     <>
-      <Notice tone="info" onDismiss={dismissRetired} title={`检测到 ${retiredSkills.length} 个已退役旧版 Skill 副本`}
-        action={typeof api.skills.cleanRetired === "function" ? (
-          <Button size="small" disabled={busy} onClick={() => setCleanConfirmOpen(true)}>
-            {cleaningRetired ? "清理中…" : "一键清理"}
-          </Button>
-        ) : undefined}>
-        已更名的旧版目录（{retiredNames}）不会自动删除，建议移除以免与新版重复加载。
-      </Notice>
+      {showRetiredNotice && (
+        <Notice tone="info" onDismiss={dismissRetired} title={`检测到 ${retiredSkills.length} 个已退役旧版 Skill 副本`}
+          action={typeof api.skills.cleanRetired === "function" ? (
+            <Button size="small" disabled={busy} onClick={() => setCleanConfirmOpen(true)}>
+              {cleaningRetired ? "清理中…" : "一键清理"}
+            </Button>
+          ) : undefined}>
+          已更名的旧版目录（{retiredNames}）不会自动删除，建议移除以免与新版重复加载。
+        </Notice>
+      )}
       <ConfirmDialog open={cleanConfirmOpen} onOpenChange={setCleanConfirmOpen} title="清理已退役旧版 Skill 副本"
         description={`将从已登记的项目和平台目录中删除旧版 Skill 副本（${retiredNames}）。此操作无法撤销。确定清理吗？`}
         confirmLabel="一键清理" tone="danger" onConfirm={() => void handleCleanRetired()} />
