@@ -22,6 +22,7 @@ export function SummaryLine({ items, timeNote, ariaLabel = "板块摘要" }: {
   const measureRef = useRef<HTMLDivElement>(null);
   const [visibleCount, setVisibleCount] = useState(items.length);
   const [menuOpen, setMenuOpen] = useState(false);
+  const measureKey = JSON.stringify([items.map(({ id, label, value, active }) => [id, label, value, active]), timeNote]);
 
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -37,14 +38,14 @@ export function SummaryLine({ items, timeNote, ariaLabel = "板块摘要" }: {
       let count = widths.length;
       while (count > 0 && widths.slice(0, count).reduce((sum, width) => sum + width, 0)
         + gap * Math.max(0, count - 1) + (count < widths.length ? more + gap : 0) > available) count -= 1;
-      setVisibleCount(count);
+      setVisibleCount((prev) => prev === count ? prev : count);
     };
     const observer = new ResizeObserver(update);
     observer.observe(root);
     observer.observe(measure);
     update();
     return () => observer.disconnect();
-  }, [items, timeNote]);
+  }, [measureKey]);
 
   const shown = items.slice(0, Math.min(4, visibleCount));
   const hidden = items.slice(shown.length, 4);

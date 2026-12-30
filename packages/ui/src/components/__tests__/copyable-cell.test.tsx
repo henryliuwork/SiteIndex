@@ -44,6 +44,7 @@ describe("CopyableCell", () => {
       <CopyableCell value="https://example.test/products/full?variant=123" label="复制 URL" className="test-cell">/products/…</CopyableCell>
     </div></ToastProvider>);
     const button = screen.getByRole("button", { name: "复制 URL" });
+    expect(button.title).toBe("复制 URL");
 
     expect(fireEvent.click(button)).toBe(false);
     expect(writeText).toHaveBeenCalledWith("https://example.test/products/full?variant=123");

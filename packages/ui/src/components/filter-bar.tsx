@@ -40,18 +40,27 @@ export function FilterBar({ children, className = "" }: { children: ReactNode; c
       const rect = child.getBoundingClientRect();
       return { top: Math.round(rect.top - containerTop), height: Math.ceil(rect.height) };
     });
-    setCollapseHeight(calculateFilterBarCollapseHeight(metrics));
+    const next = calculateFilterBarCollapseHeight(metrics);
+    setCollapseHeight((prev) => prev === next ? prev : next);
   }, []);
 
   useEffect(() => {
     measureRows();
     const items = itemsRef.current;
-    if (!items || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measureRows);
-    observer.observe(items);
-    Array.from(items.children).forEach((child) => observer.observe(child));
-    return () => observer.disconnect();
-  }, [children, measureRows]);
+    if (!items) return;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measureRows);
+    observer?.observe(items);
+    Array.from(items.children).forEach((child) => observer?.observe(child));
+    const changes = new MutationObserver((records) => {
+      for (const { addedNodes, removedNodes } of records) {
+        removedNodes.forEach((node) => { if (node instanceof Element) observer?.unobserve(node); });
+        addedNodes.forEach((node) => { if (node instanceof Element) observer?.observe(node); });
+      }
+      measureRows();
+    });
+    changes.observe(items, { childList: true });
+    return () => { changes.disconnect(); observer?.disconnect(); };
+  }, [measureRows]);
 
   const canCollapse = collapseHeight !== null;
   return (

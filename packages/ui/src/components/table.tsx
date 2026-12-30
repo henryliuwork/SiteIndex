@@ -97,7 +97,7 @@ export function DataTable<T, F = Record<string, unknown>>({
   const headerSelectionRef = useRef<HTMLInputElement>(null);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
-  const [pinnedActionRowIds, setPinnedActionRowIds] = useState<string[]>([]);
+  const [pinnedActionRowIds, setPinnedActionRowIds] = useState(() => new Set<string>());
   const [availableWidth, setAvailableWidth] = useState(0);
   const [compactFillFallback, setCompactFillFallback] = useState(false);
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
@@ -153,24 +153,28 @@ export function DataTable<T, F = Record<string, unknown>>({
   const visibleColumns = table.getVisibleLeafColumns();
   const rowModel = table.getRowModel();
   const selectionWidth = selectable ? 40 : 0;
-  const columnWidths = calculateColumnWidths(visibleColumns.map((column) => column.columnDef.meta ?? {}), Math.max(0, availableWidth - selectionWidth));
-  const tableWidth = columnWidths.reduce((totalWidth, width) => totalWidth + width, selectionWidth);
-  const stickyLeftOffsets = new Map<string, number>();
-  let leftOffset = selectionWidth;
-  visibleColumns.forEach((column, index) => {
-    if (column.columnDef.meta?.sticky !== "left" || column.id === "actions") return;
-    stickyLeftOffsets.set(column.id, leftOffset);
-    leftOffset += columnWidths[index] ?? 0;
-  });
-  const stickyRightOffsets = new Map<string, number>();
-  let stickyOffset = 0;
-  for (const { index, column } of visibleColumns.map((column, index) => ({ column, index })).reverse()) {
-    if (column.columnDef.meta?.sticky !== "right" && column.id !== "actions") continue;
-    stickyRightOffsets.set(column.id, stickyOffset);
-    stickyOffset += columnWidths[index] ?? 0;
-  }
+  const { columnWidths, tableWidth, stickyLeftOffsets, stickyRightOffsets } = useMemo(() => {
+    const columnWidths = calculateColumnWidths(visibleColumns.map((column) => column.columnDef.meta ?? {}), Math.max(0, availableWidth - selectionWidth));
+    const tableWidth = columnWidths.reduce((totalWidth, width) => totalWidth + width, selectionWidth);
+    const stickyLeftOffsets = new Map<string, number>();
+    let leftOffset = selectionWidth;
+    visibleColumns.forEach((column, index) => {
+      if (column.columnDef.meta?.sticky !== "left" || column.id === "actions") return;
+      stickyLeftOffsets.set(column.id, leftOffset);
+      leftOffset += columnWidths[index] ?? 0;
+    });
+    const stickyRightOffsets = new Map<string, number>();
+    let stickyOffset = 0;
+    for (let index = visibleColumns.length - 1; index >= 0; index--) {
+      const column = visibleColumns[index]!;
+      if (column.columnDef.meta?.sticky !== "right" && column.id !== "actions") continue;
+      stickyRightOffsets.set(column.id, stickyOffset);
+      stickyOffset += columnWidths[index] ?? 0;
+    }
+    return { columnWidths, tableWidth, stickyLeftOffsets, stickyRightOffsets };
+  }, [visibleColumns, availableWidth, selectionWidth]);
   const pinnedActionIndices = useMemo(
-    () => pinnedActionRowIds.map((id) => rowModel.rows.findIndex((row) => row.id === id)).filter((index) => index >= 0),
+    () => Array.from(pinnedActionRowIds, (id) => rowModel.rows.findIndex((row) => row.id === id)).filter((index) => index >= 0),
     [pinnedActionRowIds, rowModel.rows],
   );
   const virtualizer = useVirtualizer({
@@ -189,7 +193,7 @@ export function DataTable<T, F = Record<string, unknown>>({
   const virtualRows = virtualizer.getVirtualItems();
   const visibleColumnCount = Math.max(1, visibleColumns.length + (selectable ? 1 : 0));
   const selectedIds = useMemo(() => new Set(selectedRowIds), [selectedRowIds]);
-  const selectedVisibleCount = rowModel.rows.filter((row) => selectedIds.has(row.id)).length;
+  const selectedVisibleCount = useMemo(() => rowModel.rows.filter((row) => selectedIds.has(row.id)).length, [rowModel.rows, selectedIds]);
   const allVisibleSelected = rowModel.rows.length > 0 && selectedVisibleCount === rowModel.rows.length;
   const pageSize = pageSizeState.pageSize;
 
@@ -312,15 +316,14 @@ export function DataTable<T, F = Record<string, unknown>>({
     const element = scrollRef.current;
     if (!element) return;
     const updatePinnedRows = () => {
-      const ids = [...new Set(Array.from(element.querySelectorAll<HTMLDetailsElement>("tbody tr details[open]"))
+      const ids = new Set(Array.from(element.querySelectorAll<HTMLDetailsElement>("tbody tr details[open]"))
         .map((details) => details.closest<HTMLTableRowElement>("tr")?.dataset.rowId)
-        .filter((id): id is string => Boolean(id)))];
-      setPinnedActionRowIds((current) => current.length === ids.length && current.every((id, index) => id === ids[index]) ? current : ids);
+        .filter((id): id is string => Boolean(id)));
+      setPinnedActionRowIds((current) => current.size === ids.size && [...ids].every((id) => current.has(id)) ? current : ids);
     };
-    const observer = new MutationObserver(updatePinnedRows);
-    observer.observe(element, { subtree: true, attributes: true, attributeFilter: ["open"] });
+    element.addEventListener("toggle", updatePinnedRows, true);
     updatePinnedRows();
-    return () => observer.disconnect();
+    return () => element.removeEventListener("toggle", updatePinnedRows, true);
   }, []);
 
   if (import.meta.env.DEV) {
@@ -405,7 +408,7 @@ export function DataTable<T, F = Record<string, unknown>>({
         key={`${row.id}-${virtualRow.index}`}
         data-row-id={row.id}
         style={{ height: virtualRow.size }}
-        className={(onRowClick ? "is-clickable " : "") + (selectedRowId === row.id || selected ? "is-selected" : "")}
+        className={(onRowClick ? "is-clickable " : "") + (selectedRowId === row.id || selected ? "is-selected " : "") + (pinnedActionRowIds.has(row.id) ? "has-open-details" : "")}
         aria-selected={selectedRowId === row.id || selected}
         tabIndex={onRowClick ? 0 : undefined}
         onClick={(event) => {

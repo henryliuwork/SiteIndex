@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { InfoTooltip } from "../info-tooltip";
+import { InfoTooltip, SharedTooltipProvider } from "../info-tooltip";
 
 beforeAll(() => {
   vi.stubGlobal("ResizeObserver", class {
@@ -22,7 +22,7 @@ describe("InfoTooltip", () => {
   });
 
   it("opens on hover and closes on Escape", async () => {
-    render(<InfoTooltip label="计划说明" content="每天执行一次。" />);
+    render(<SharedTooltipProvider><InfoTooltip label="计划说明" content="每天执行一次。" /></SharedTooltipProvider>);
     const trigger = screen.getByRole("button", { name: "计划说明" });
     fireEvent.pointerMove(trigger, { pointerType: "mouse" });
     expect((await screen.findByRole("tooltip")).textContent).toContain("每天执行一次。");
