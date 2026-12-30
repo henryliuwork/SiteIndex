@@ -140,6 +140,7 @@ export const API_INVOKE_METHODS = [
   "skills.targets",
   "skills.install",
   "skills.syncAllProjects",
+  "skills.cleanRetired",
   "shell.openPath",
   "shell.openExternal",
   "shell.copyText",
@@ -170,6 +171,7 @@ export const PENDING_HANDLERS: readonly string[] = [
   "mcpServers.upsertJson",
   "mcpServers.remove",
   "mcpServers.test",
+  "skills.cleanRetired",
 ];
 
 export type ApiInvokeMethod = (typeof API_INVOKE_METHODS)[number];

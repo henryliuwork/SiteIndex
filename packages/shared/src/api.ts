@@ -1055,6 +1055,23 @@ export interface SkillTargetStatus {
   local_newer?: boolean;
 }
 
+export interface SkillRetiredCleanupSkipped {
+  name: string;
+  target_id: string;
+  target_name: string;
+  dir: string;
+  reason: string;
+}
+
+export interface SkillRetiredCleanupResult {
+  /** 本次跨已登记项目与平台目录实际移除的退役旧版目录数量。 */
+  removed_count: number;
+  /** 至少移除了 1 份旧副本的退役 Skill 名称列表。 */
+  removed_skills: string[];
+  /** 因云盘只读保护、非普通目录或权限限制跳过的目标项。 */
+  skipped: SkillRetiredCleanupSkipped[];
+}
+
 export interface UpdateStatus {
   state: "idle" | "checking" | "available" | "downloading" | "ready" | "error" | "unsupported";
   current: string;
@@ -1376,6 +1393,8 @@ export interface SiteIndexApi {
     targets(name: string): Promise<SkillTargetStatus[]>;
     install(name: string, targetId: string): Promise<SkillTargetStatus>;
     syncAllProjects(): Promise<void>;
+    /** 仅按内置白名单安全移除各项目与平台目录中的已退役旧版 Skill 副本并修剪 manifest.json；旧 bridge 可不提供。 */
+    cleanRetired?(): Promise<SkillRetiredCleanupResult>;
   };
   shell: {
     openPath(path: string): Promise<void>;
