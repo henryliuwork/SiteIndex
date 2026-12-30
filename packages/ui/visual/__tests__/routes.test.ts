@@ -4,7 +4,6 @@ import { isDataTableRoute } from "../routes";
 describe("DataTable v2 route coverage", () => {
   it.each([
     "/",
-    "/schedules",
     "/p/demo/seo",
     "/p/demo/products",
     "/p/demo/inventory",

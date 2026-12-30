@@ -200,7 +200,7 @@ export function NewProjectWizardPage() {
           steps: run.steps, errors: run.errors, counts: run.counts };
         setFinished(result); setStepStates((current) => applyInitResult(current, result)); setProgressPct(finalInitProgressPercent(result));
       }
-    }).catch((cause: unknown) => { if (!cancelled) setError(apiErrorMessage(cause, "初始化记录读取失败，请查看项目任务。")); });
+    }).catch((cause: unknown) => { if (!cancelled) setError(apiErrorMessage(cause, "初始化记录读取失败，请查看“项目中心”的“定时调度”。")); });
     return () => { cancelled = true; };
   }, [activeStepKey, createdRunId, draft.created?.id]);
 

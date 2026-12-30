@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { HashRouter, Route, Routes, type RouteObject } from "react-router-dom";
+import { HashRouter, Navigate, Route, Routes, type RouteObject } from "react-router-dom";
 import { api } from "./api";
 import { projectQueryKeys, subscribeToProjectChanges, subscribeToProjectJobCompletion } from "./project-queries";
 import { SideNav, ToastProvider, WindowChrome } from "./components";
@@ -25,7 +25,10 @@ function AppShell() {
         <SideNav projects={navProjects} deviceName={settings.data?.device_name} runnerProject={runnerProject?.name} />
         <main className="si-content">
           <WizardDraftProvider>
-          <Routes>{pageRoutes.map((pageRoute, index) => <Route key={pageRoute.path ?? `page-${index}`} path={pageRoute.path} element={pageRoute.element} />)}</Routes>
+          <Routes>
+            <Route path="/schedules" element={<Navigate to="/?view=schedules" replace />} />
+            {pageRoutes.map((pageRoute, index) => <Route key={pageRoute.path ?? `page-${index}`} path={pageRoute.path} element={pageRoute.element} />)}
+          </Routes>
           </WizardDraftProvider>
         </main>
       </div>

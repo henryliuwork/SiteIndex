@@ -217,15 +217,24 @@ export async function inspectDrawersForRoute(page: Page, routeName: string): Pro
   if (routeName === "skills") {
     await inspectListDrawer("skills-io", /^数据读写/, "读取路径列表");
     await inspectListDrawer("skills-targets", /^安装位置/, "目标目录列表");
-  } else if (routeName === "schedules" && await page.getByRole("button", { name: "查看明细", exact: true }).isVisible()) {
-    await inspectListDrawer("schedules-orphans", /^查看明细$/, "待清理任务");
   } else if (routeName === "project-center") {
-    await checkOpenedDrawer("center-run-detail", async () => {
-      const row = page.locator("table").last().locator("tbody tr").first();
-      if (!await row.count()) return false;
-      await row.click();
+    if (await page.getByRole("button", { name: "查看明细", exact: true }).isVisible()) {
+      await inspectListDrawer("center-orphans", /^查看明细$/, "待清理任务");
+    }
+    const views = page.getByRole("group", { name: "项目中心视图" });
+    if (!await views.isVisible()) return { failures, warnings, checkedCount };
+    await views.getByRole("button", { name: "定时调度", exact: true }).click();
+    await checkOpenedDrawer("center-schedule-config", async () => {
+      await page.getByRole("button", { name: "配置计划", exact: true }).first().click({ timeout: 5000 });
       return true;
     });
+    await views.getByRole("button", { name: "最近运行", exact: true }).click();
+    await checkOpenedDrawer("center-run-detail", async () => {
+      const row = page.locator('[aria-label="project-center.runs 数据表"] tbody tr[data-row-id]').first();
+      await row.click({ timeout: 5000 });
+      return true;
+    });
+    await views.getByRole("button", { name: "项目列表", exact: true }).click();
     await checkOpenedDrawer("center-attention", async () => {
       const btn = page.getByRole("button", { name: /待处理提醒/ });
       if (!await btn.count()) return false;

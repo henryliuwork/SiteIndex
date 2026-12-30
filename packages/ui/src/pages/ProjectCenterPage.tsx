@@ -4,11 +4,13 @@ import type { ColumnDef } from "@tanstack/react-table";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { FolderOpen, MoreHorizontal, Plus } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { CreateWorkspaceOnlyInput, Kpi, ListQuery, ProjectSummary, RunLog, SeoIssue, WorkspaceCreateInput } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerFooter, DrawerKeyValueList, DrawerList, DrawerSection, DrawerState, EmptyState, formatDateTime, InfoTooltip, Input, InputWithAction, KpiCard, Notice, PageFrame, PageHeader, Segmented, useToast } from "../components";
+import { ApiErrorNotice, Button, Chip, ConfirmDialog, DataTable, Drawer, DrawerFooter, DrawerKeyValueList, DrawerList, DrawerSection, DrawerState, EmptyState, formatDateTime, InfoTooltip, Input, InputWithAction, KpiCard, Notice, PageFrame, PageHeader, SearchInput, Segmented, Select, TableToolbar, useToast } from "../components";
+import { sortRows } from "../components/utils";
+import { RunMenu, ScheduleTable, useScheduler } from "./project-center/schedules";
 import { feedConfigurationStatus, projectWarningAction } from "./project-center/feed-action";
 import { WorkspaceImportCheckDialog } from "./project-center/workspace-import-dialog";
 import { WorkspaceUpdateDialog } from "../components/workspace-update-dialog";
@@ -235,6 +237,7 @@ function ProjectRow({
           <span>执行设备 {project.runner_device ?? "—"}</span>
         </div>
         <div className="si-project-card-actions">
+          {!knownCloudSync && <RunMenu project={project} />}
           <Button size="small" icon={<FolderOpen size={14} />} onClick={() => onOpenFolder(project.path)}>打开文件夹</Button>
           {(typeof api.projects.remove === "function" || canImportCheckForProject || canUpdateDirectoryForProject) && <ProjectActionsMenu
             project={project}
@@ -570,32 +573,29 @@ export function ProjectCenterPage() {
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: () => api.settings.get() });
   const registered = projectsQuery.data ?? [];
   const projects = registered.filter((project) => !project.load_error);
-  const [view, setView] = useState<"projects" | "runs">("projects");
+  const [params, setParams] = useSearchParams();
+  const requested = params.get("view");
+  const view = requested === "schedules" || requested === "runs" ? requested : "projects";
+  const setView = (next: "projects" | "schedules" | "runs") => {
+    if (next === view) return;
+    const updated = new URLSearchParams(params);
+    updated.set("view", next);
+    setParams(updated);
+  };
+  const scheduler = useScheduler();
   const schedules = useQueries({ queries: projects.map(({ id }) => ({
-    queryKey: ["schedule", id], queryFn: () => api.schedule.get(id),
+    queryKey: ["schedule", id], queryFn: () => api.schedule.get(id), retry: false,
   })) });
   const failedSchedule = schedules.find((schedule) => schedule.isError);
-  const projectIdsKey = projects.map((project) => project.id).join(",");
-  const runsQuery = useQuery<ProjectRunLog[]>({
-    queryKey: ["runs", "center-recent", projectIdsKey],
-    queryFn: async () => {
-      const lists = await Promise.all(
-        projects.map(async (project) => {
-          const items = await api.jobs.history(project.id, 3);
-          return items.map((run) => ({
-            ...run,
-            project_id: project.id,
-            project_name: project.name,
-          }));
-        }),
-      );
-      return lists
-        .flat()
-        .sort((a, b) => b.started_at.localeCompare(a.started_at))
-        .slice(0, 6);
-    },
-    enabled: view === "runs" && projects.length > 0,
-  });
+  const histories = useQueries({ queries: projects.map(({ id }) => ({
+    queryKey: ["runs", id, "center", 20],
+    queryFn: () => api.jobs.history(id, 20),
+    enabled: view !== "projects",
+    retry: false,
+  })) });
+  const [runSearch, setRunSearch] = useState("");
+  const [runProject, setRunProject] = useState("");
+  const [runStatus, setRunStatus] = useState("");
   const [addExistingOpen, setAddExistingOpen] = useState(false);
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
   const dialogReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -618,14 +618,22 @@ export function ProjectCenterPage() {
     { id: "summary", accessorFn: runSummary, header: "执行摘要", enableSorting: false, meta: { width: 280, grow: 1, minWidth: 200, text: "single" }, cell: ({ row }) => <span className="si-run-summary">{runSummary(row.original)}</span> },
     { id: "status", accessorKey: "status", header: "状态", enableSorting: false, meta: { width: 96, grow: 0, minWidth: 88, text: "single" }, cell: ({ row }) => <CenterStatus status={row.original.status} /> },
   ], []);
-  const runs = useMemo(() => {
-    const source = [...(runsQuery.data ?? [])];
-    if (runQuery.sort) {
-      const { field, dir } = runQuery.sort;
-      source.sort((a, b) => String((a as unknown as Record<string, unknown>)[field] ?? "").localeCompare(String((b as unknown as Record<string, unknown>)[field] ?? "")) * (dir === "asc" ? 1 : -1));
-    }
-    return source.slice((runQuery.page - 1) * runQuery.pageSize, runQuery.page * runQuery.pageSize);
-  }, [runsQuery.data, runQuery]);
+  const runRows = projects.flatMap((project, index) => (histories[index]?.data ?? []).map((run) => ({
+    ...run, project_id: project.id, project_name: project.name,
+  }))).filter((run) => (!runProject || run.project_id === runProject)
+    && (!runStatus || run.status === runStatus)
+    && (!runSearch || [run.project_name, jobNames[run.job], run.run_id, runSummary(run)].join(" ").toLowerCase().includes(runSearch.toLowerCase())));
+  const sortedRuns = sortRows(runRows, runQuery.sort ?? { field: "started_at", dir: "desc" }, (row, field) => {
+    if (field === "started_at") return Date.parse(row.started_at);
+    if (field === "job") return jobNames[row.job] ?? row.job;
+    return row.project_name;
+  });
+  const runs = runQuery.pageSize === 0 ? sortedRuns : sortedRuns.slice((runQuery.page - 1) * runQuery.pageSize, runQuery.page * runQuery.pageSize);
+  const filterRuns = (update: (value: string) => void) => (value: string) => {
+    update(value);
+    setRunQuery((current) => ({ ...current, page: 1 }));
+  };
+  const failedHistory = histories.find((history) => history.isError);
 
   const totalAttention = projects.reduce((sum, project) => sum + project.attention, 0);
   const newOutOfStock = projects.reduce((sum, project) => sum + project.today.oos, 0);
@@ -664,6 +672,7 @@ export function ProjectCenterPage() {
     catch (cause) { toast.error(apiErrorMessage(cause, "打开文件夹失败。")); }
   };
   const handleAdded = async (project: ProjectSummary) => {
+    setView("projects");
     const verify = api.schedule.verify;
     if (verify) {
       setScheduleVerifications((current) => ({ ...current, [project.id]: { state: "pending" } }));
@@ -727,21 +736,26 @@ export function ProjectCenterPage() {
     <div className="si-page si-project-center">
       {workspaceCapabilities.explainEmptyWorkspaceUnavailable && <Notice tone="info" title="Agent 工作区暂不可用">桌面端尚未接入空工作区创建和目录检查操作；现有项目添加与普通新建流程仍可使用。</Notice>}
       {settingsQuery.isError && <ApiErrorNotice className="si-center-query-error" label="项目根目录读取失败。" error={settingsQuery.error} onRetry={() => void settingsQuery.refetch()} />}
-      {projectsQuery.isLoading ? <div className="si-page-loading" role="status">正在加载项目…</div> : projectsQuery.isError ? <ApiErrorNotice page label="项目列表加载失败。" error={projectsQuery.error} onRetry={() => void projectsQuery.refetch()} /> : <>
+      {projectsQuery.isSuccess && (
         <div className="si-center-kpis">
           {metrics.slice(0, 3).map((metric) => metric.key === "attention"
             ? <KpiCard key={metric.key} metric={metric} onClick={() => setAttentionExpanded((expanded) => !expanded)} ariaExpanded={attentionExpanded} ariaControls="si-center-attention-panel" />
             : <KpiCard key={metric.key} metric={metric} />)}
           <div className="si-center-kpi-with-retry">
-            <KpiCard metric={metrics[3]!} />
+            <KpiCard metric={metrics[3]!} onClick={() => setView("schedules")} />
             {failedSchedule && <ApiErrorNotice className="si-center-query-error" label="部分定时计划读取失败。" error={failedSchedule.error} onRetry={() => schedules.forEach((schedule) => { if (schedule.isError) void schedule.refetch(); })} />}
           </div>
         </div>
-        <Segmented<"projects" | "runs"> ariaLabel="项目中心视图" value={view} onChange={setView}
-          options={[{ value: "projects", label: "项目列表" }, { value: "runs", label: "最近运行" }]} />
+      )}
+      <div className="si-center-views">
+        <Segmented<"projects" | "schedules" | "runs"> ariaLabel="项目中心视图" value={view} onChange={setView}
+          options={[{ value: "projects", label: "项目列表" }, { value: "schedules", label: "定时调度" }, { value: "runs", label: "最近运行" }]} />
+        <div className="si-center-governance">{scheduler.controls}</div>
+      </div>
+      {projectsQuery.isLoading ? <div className="si-page-loading" role="status">正在加载项目…</div> : projectsQuery.isError ? <ApiErrorNotice page label="项目列表加载失败。" error={projectsQuery.error} onRetry={() => void projectsQuery.refetch()} /> : <>
         {view === "projects" ? <section className="si-project-list" aria-label="项目列表">
           {registered.length === 0 ? <div className="si-project-empty"><EmptyState icon={<FolderOpen size={22} />} title="还没有项目">新建项目，或添加本机存储中已有的 SiteIndex 项目文件夹。</EmptyState></div> : (
-            <DataTable<ProjectCardRow> tableId="project-center.projects" columns={projectColumns} total={registered.length}
+            <DataTable<ProjectCardRow> height="fill" tableId="project-center.projects" columns={projectColumns} total={registered.length}
               query={projectQuery} onQueryChange={setProjectQuery} getRowId={(project) => project.id}
               showHeader={false} showColumnSettings={false} showPagination={false} rowHeight={80}
               rows={registered.map((project) => ({
@@ -755,33 +769,31 @@ export function ProjectCenterPage() {
                       scheduleVerification={scheduleVerifications[project.id]} />,
               }))} />
           )}
-        </section> : <section className="si-recent-runs" aria-label="最近运行">
-          {runsQuery.isLoading ? <>
-            <div className="si-recent-heading"><h2>最近运行</h2><span className="si-muted" role="status">正在读取…</span></div>
-            <p className="si-recent-state" role="status">正在加载运行记录…</p>
-          </> : runsQuery.isError ? <>
-            <div className="si-recent-heading"><h2>最近运行</h2></div>
-            <ApiErrorNotice className="si-recent-state" label="运行记录加载失败。" error={runsQuery.error} onRetry={() => void runsQuery.refetch()} />
-          </> : runs.length === 0 ? <>
-            <div className="si-recent-heading"><h2>最近运行</h2></div>
-            <p className="si-recent-state" role="status">暂无运行记录。项目执行同步或校验后，最近运行会显示在这里。</p>
-          </> : <DataTable
+        </section> : view === "schedules" ? (
+          <ScheduleTable projects={projects} schedules={schedules} histories={histories} scheduler={scheduler} />
+        ) : <section className="si-recent-runs" aria-label="最近运行">
+          {failedHistory && <ApiErrorNotice label="运行记录加载失败。" error={failedHistory.error}
+            onRetry={() => histories.forEach((history) => { if (history.isError) void history.refetch(); })} />}
+          <DataTable
             tableId="project-center.runs"
             rows={runs}
-            total={runsQuery.data?.length ?? 0}
+            total={sortedRuns.length}
             columns={runColumns}
             query={runQuery}
             onQueryChange={setRunQuery}
             onRowClick={setSelectedRun}
             getRowId={(run) => `${run.project_id}:${run.run_id}`}
             height="fill"
-            rowHeight={40}
-            showHeader={true}
-            showPagination={false}
-            toolbar={<div className="si-recent-heading">
-              <h2>最近运行</h2>
-            </div>}
-          />}
+            rowHeight={46}
+            emptyTitle={histories.some((history) => history.isLoading) ? "正在加载运行记录…" : failedHistory ? "运行记录未完整加载" : "暂无运行记录"}
+            toolbar={<TableToolbar left={<>
+              <SearchInput label="搜索运行记录" placeholder="搜索项目、任务或摘要…" value={runSearch} onSearch={filterRuns(setRunSearch)} />
+              <Select ariaLabel="按项目筛选" value={runProject} onValueChange={filterRuns(setRunProject)}
+                options={[{ value: "", label: "全部项目" }, ...projects.map(({ id, name }) => ({ value: id, label: name }))]} />
+              <Select ariaLabel="按运行状态筛选" value={runStatus} onValueChange={filterRuns(setRunStatus)}
+                options={[{ value: "", label: "全部状态" }, { value: "ok", label: "成功" }, { value: "failed", label: "失败" }, { value: "skipped", label: "已跳过" }]} />
+            </>} right={<span className="si-table-result-count">共 {sortedRuns.length} 条</span>} />}
+          />
         </section>}
       </>}
       <Drawer open={attentionExpanded} onOpenChange={setAttentionExpanded} title="待处理提醒">

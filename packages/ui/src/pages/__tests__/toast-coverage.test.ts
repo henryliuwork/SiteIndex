@@ -9,7 +9,8 @@ const auditedPages = [
   "SkillsPage.tsx",
   "AppSettingsPage.tsx",
   "ReadmePage.tsx",
-  "SchedulesPage.tsx",
+  "project-center/schedules.tsx",
+  "project-center/schedule-drawer.tsx",
 ] as const;
 
 function isAsync(node: ts.Node): node is ts.FunctionLikeDeclaration {

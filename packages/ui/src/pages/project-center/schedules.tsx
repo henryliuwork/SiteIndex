@@ -1,13 +1,11 @@
-import { useState } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router-dom";
+import { useLayoutEffect, useRef, useState } from "react";
+import { type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
+import { jobLabels, ScheduleDrawer } from "./schedule-drawer";
 import type { ListQuery, ProjectSummary, RunLog, ScheduleState, ScheduleVerification, ScheduleRuntimeStatus } from "@siteindex/shared";
-import { api, apiErrorMessage } from "../api";
-import { projectQueryKeys } from "../project-queries";
-import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerFooter, DrawerList, DrawerSection, DrawerState, EmptyState, formatDateTime, Notice, PageFrame, PageHeader, Popover, Select, TableSection, useToast } from "../components";
-import { sortRows } from "../components/utils";
+import { api, apiErrorMessage } from "../../api";
+import { ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerFooter, DrawerList, DrawerSection, DrawerState, formatDateTime, Popover, SearchInput, Select, TableToolbar, useToast } from "../../components";
+import { sortRows } from "../../components/utils";
 import type { ColumnDef } from "@tanstack/react-table";
-import "./schedules/page.css";
 
 type ScheduleProjectRow = {
   project: ProjectSummary;
@@ -19,23 +17,10 @@ type ScheduleProjectRow = {
   historyLoading: boolean;
 };
 
-const jobLabels: Record<string, string> = {
-  daily: "每日同步",
-  validate: "数据校验",
-  weekly: "每周抓取",
-  readme: "刷新 README",
-  monthly: "每月归档",
-  "index-check": "检查收录",
-  views: "更新视图",
-  init: "项目初始化",
-  design: "提取设计规范",
-  media: "图片 URL 处理",
-};
-
 function nextRun(schedule: ScheduleState): { job: string; at: string } | null {
   const next = schedule.next_runs
     .filter((run): run is typeof run & { at: string } => Boolean(run.at))
-    .sort((left, right) => left.at.localeCompare(right.at))[0];
+    .sort((left, right) => Date.parse(left.at) - Date.parse(right.at))[0];
   return next ? { job: jobLabels[next.job] ?? next.job, at: next.at } : null;
 }
 
@@ -53,7 +38,7 @@ function weeklyTime({ days, time }: ScheduleState["config"]["weekly"]) {
 }
 
 function ScheduleCadence({ enabled, time }: { enabled: boolean; time: string }) {
-  return <div className="si-schedule-cadence">
+  return <div className="si-center-schedule-cadence">
     <Chip tone={enabled ? "ok" : "neutral"}>{enabled ? "已启用" : "已停用"}</Chip>
     <time>{time}</time>
   </div>;
@@ -75,7 +60,7 @@ function ScheduleStatusCell({ project, registered, runtimeMode, verification }: 
   const error = verification?.error;
   if (project.is_runner === false && !error && result?.state !== "error") {
     const label = project.runner_device ? `${project.runner_device} 执行` : "未指定本机";
-    return <Chip tone="neutral"><span className="si-schedule-device" title={label}>{label}</span></Chip>;
+    return <Chip tone="neutral"><span className="si-center-schedule-device" title={label}>{label}</span></Chip>;
   }
   const state = error ? "error" : result?.state ?? (registered ? "ok" : "unregistered");
   // 旧桥接的校验结果可能缺少 mode，不能据此认定系统任务已注册。
@@ -86,15 +71,15 @@ function ScheduleStatusCell({ project, registered, runtimeMode, verification }: 
         : state === "orphaned" ? { label: "路径不存在", tone: "warn" as const }
           : { label: "校验失败", tone: "danger" as const };
 
-  return <div className="si-schedule-status-cell">
+  return <div className="si-center-schedule-status-cell">
     <Chip tone={status.tone}>{status.label}</Chip>
-    {(result?.message || error) && <small title={error || result?.message} className={error || result?.state === "error" ? "si-schedule-status-error" : "si-schedule-status-message"} role={error || result?.state === "error" ? "alert" : "status"}>{error || result?.message}</small>}
+    {(result?.message || error) && <small title={error || result?.message} className={error || result?.state === "error" ? "si-center-schedule-status-error" : "si-center-schedule-status-message"} role={error || result?.state === "error" ? "alert" : "status"}>{error || result?.message}</small>}
   </div>;
 }
 
 const quickJobs = ["daily", "weekly", "validate", "readme"] as const;
 
-function RunMenu({ project }: { project: ProjectSummary }) {
+export function RunMenu({ project }: { project: ProjectSummary }) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -112,7 +97,7 @@ function RunMenu({ project }: { project: ProjectSummary }) {
   };
   return <Popover open={open} onOpenChange={setOpen}
     trigger={<Button size="small" disabled={starting}>立即运行</Button>}>
-    <div className="si-schedule-run-menu">
+    <div className="si-center-schedule-run-menu">
       {quickJobs.map((job) => <Button key={job} size="small" variant="quiet" onClick={() => void run(job)}>{jobLabels[job]}</Button>)}
     </div>
   </Popover>;
@@ -142,23 +127,17 @@ function OrphanScheduleTasks() {
       setCleaningTask(null);
     }
   };
-  if (orphansQuery.isError && !orphanDrawerOpen) {
-    return <ApiErrorNotice label="残留计划任务加载失败。" error={orphansQuery.error} onRetry={() => void orphansQuery.refetch()} />;
-  }
-  if (!orphans.length) return null;
+  if (orphansQuery.isError || !orphans.length) return null;
 
   const cleanAll = (small: boolean) => api.schedule.removeOrphan && (
     <Button variant="primary" size={small ? "small" : undefined} disabled={cleaningTask !== null || orphansQuery.isError}
       onClick={() => void cleanTasks(orphans.map((item) => item.taskName))}>一键全部清理</Button>
   );
   return <>
-    <Notice tone="warn" title={`检测到 ${orphans.length} 个已移除项目的残留系统计划任务`}
-      action={<div className="si-schedule-actions">{cleanAll(true)}
-        <Button size="small" onClick={() => setOrphanDrawerOpen(true)}>查看明细</Button>
-      </div>}>
-      这些任务指向已移除或迁移的旧项目目录，仍在系统中定时触发。
-    </Notice>
-    <Drawer open={orphanDrawerOpen} onOpenChange={setOrphanDrawerOpen} width="standard" title="残留系统计划任务"
+    <Chip tone="warn">残留计划任务 {orphans.length}</Chip>
+    {cleanAll(true)}
+    <Button size="small" onClick={() => setOrphanDrawerOpen(true)}>查看明细</Button>
+    <Drawer open={orphanDrawerOpen} onOpenChange={setOrphanDrawerOpen} width="standard" title="待清理任务" description=""
       footer={<DrawerFooter><Button onClick={() => setOrphanDrawerOpen(false)}>关闭</Button>{cleanAll(false)}</DrawerFooter>}>
       <DrawerState error={orphansQuery.error} errorLabel="残留计划任务加载失败。" onRetry={() => void orphansQuery.refetch()}>
         <DrawerSection title={`待清理任务（${orphans.length}）`}>
@@ -176,28 +155,13 @@ function OrphanScheduleTasks() {
   </>;
 }
 
-export function SchedulesPage() {
-  const navigate = useNavigate();
+export function useScheduler() {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [selectedProject, setSelectedProject] = useState("all");
-  const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 50 });
   const [verificationByProject, setVerificationByProject] = useState<Record<string, ScheduleVerificationUiState>>({});
   const [authorizing, setAuthorizing] = useState(false);
-  const projectsQuery = useQuery({ queryKey: projectQueryKeys.list, queryFn: () => api.projects.list() });
-  const projects = projectsQuery.data ?? [];
-  const scheduleQueries = useQueries({ queries: projects.map((project) => ({
-    queryKey: ["schedule", project.id],
-    queryFn: () => api.schedule.get(project.id),
-    retry: false,
-  })) });
-  const historyQueries = useQueries({ queries: projects.map((project) => ({
-    queryKey: ["runs", project.id, "recent"],
-    queryFn: () => api.jobs.history(project.id, 1),
-    retry: false,
-  })) });
   const runtimeStatusQuery = useQuery({
-    queryKey: ["schedule", "runtime-status"],
+    queryKey: ["schedule-runtime"],
     queryFn: () => api.schedule.status ? api.schedule.status() : Promise.resolve(null),
     enabled: Boolean(api.schedule.status),
     retry: false,
@@ -208,8 +172,12 @@ export function SchedulesPage() {
     try {
       const status = await api.schedule.reauthorize();
       setVerificationByProject({});
-      await queryClient.invalidateQueries({ queryKey: ["schedule"] });
-      !status.authorization_required ? toast.success("系统计划任务已重新注册。") : toast.info("授权未完成，仍使用软件驻留调度。");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["schedule"] }),
+        queryClient.invalidateQueries({ queryKey: ["schedule-runtime"] }),
+      ]);
+      if (status.authorization_required) toast.error("授权未完成，仍使用软件常驻调度。");
+      else toast.success("系统计划任务已重新注册。");
     } catch (cause) {
       toast.error(apiErrorMessage(cause, "重新授权注册失败。"));
     } finally {
@@ -234,7 +202,7 @@ export function SchedulesPage() {
         await queryClient.invalidateQueries({ queryKey: ["schedule"] });
       }
       if (result.state === "ok") toast.success(repair ? "系统计划任务已修复。" : "计划任务校验通过。");
-      else toast.info(result.message ?? (repair ? "计划任务修复未完成。" : "计划任务校验发现路径或注册状态不一致。"));
+      else toast.error(result.message ?? (repair ? "计划任务修复未完成。" : "计划任务校验发现路径或注册状态不一致。"));
     } catch (cause) {
       const message = apiErrorMessage(cause, "计划任务校验失败。");
       setVerificationByProject((current) => ({
@@ -248,11 +216,41 @@ export function SchedulesPage() {
       toast.error(message);
     }
   };
-  const visibleProjects = selectedProject === "all" ? projects : projects.filter((project) => project.id === selectedProject);
-  const rows: ScheduleProjectRow[] = visibleProjects.map((project) => {
-    const projectIndex = projects.findIndex((candidate) => candidate.id === project.id);
-    const scheduleQuery = scheduleQueries[projectIndex];
-    const historyQuery = historyQueries[projectIndex];
+  const runtimeStatus = runtimeStatusQuery.data;
+  const controls = <>
+    {runtimeStatusQuery.isError && <Chip tone="warn">调度模式读取失败</Chip>}
+    {(runtimeStatus?.mode === "resident" || runtimeStatus?.authorization_required) && (
+      <Chip tone={runtimeStatus.authorization_required ? "warn" : "neutral"}>软件常驻调度</Chip>
+    )}
+    {runtimeStatus?.authorization_required && api.schedule.reauthorize && (
+      <Button size="small" variant="primary" disabled={authorizing} onClick={() => void reauthorize()}>重新授权注册</Button>
+    )}
+    {api.schedule.listOrphans && <OrphanScheduleTasks />}
+  </>;
+  const resetVerification = (id: string) => setVerificationByProject((current) => {
+    const next = { ...current };
+    delete next[id];
+    return next;
+  });
+  return { controls, runtimeStatus, verificationByProject, runVerification, resetVerification };
+}
+
+export function ScheduleTable({ projects, schedules, histories, scheduler }: {
+  projects: ProjectSummary[];
+  schedules: UseQueryResult<ScheduleState>[];
+  histories: UseQueryResult<RunLog[]>[];
+  scheduler: ReturnType<typeof useScheduler>;
+}) {
+  const { verificationByProject, runVerification, runtimeStatus } = scheduler;
+  const [selectedId, setSelectedId] = useState<string>();
+  const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 50 });
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState("all");
+  const container = useRef<HTMLElement>(null);
+  const [compact, setCompact] = useState(true);
+  const rows = projects.map((project, index): ScheduleProjectRow => {
+    const scheduleQuery = schedules[index];
+    const historyQuery = histories[index];
     return {
       project,
       schedule: scheduleQuery?.data,
@@ -263,111 +261,135 @@ export function SchedulesPage() {
       historyLoading: Boolean(historyQuery?.isLoading),
     };
   });
-  const sortedRows = sortRows(rows, query.sort, (row, field) => {
+  const statusGroup = (row: ScheduleProjectRow) => {
+    if (row.project.is_runner === false) return "remote";
+    const check = verificationByProject[row.project.id];
+    if (row.scheduleError || check?.error) return "repair";
+    if (!row.schedule) return "loading";
+    if (check?.result) return check.result.state === "ok" ? "enabled" : "repair";
+    return row.schedule.registered ? "enabled" : "repair";
+  };
+  const filtered = rows.filter((row) =>
+    (filter === "all" || statusGroup(row) === filter)
+    && `${row.project.name} ${row.project.domain}`.toLowerCase().includes(search.toLowerCase()));
+  const sortedRows = sortRows(filtered, query.sort, (row, field) => {
     switch (field) {
       case "project": return row.project.name;
       case "daily": return row.schedule?.config.daily.time;
       case "weekly": return row.schedule?.config.weekly.time;
-      case "system_status": return (verificationByProject[row.project.id]?.result?.state ?? (row.schedule?.registered ? "ok" : "unregistered")) === "ok" ? 1 : 0;
+      case "monthly": return row.schedule ? (row.schedule.config.monthly.day_of_month ?? 1) * 10000 + Number(row.schedule.config.monthly.time.replace(":", "")) : undefined;
+      case "system_status": return { repair: 0, enabled: 1, remote: 2, loading: 3 }[statusGroup(row)];
       case "last_run": return row.lastRun?.finished_at ?? row.lastRun?.started_at;
       case "next_run": return row.schedule ? nextRun(row.schedule)?.at : undefined;
       default: return undefined;
     }
   });
   const pageRows = query.pageSize === 0 ? sortedRows : sortedRows.slice((query.page - 1) * query.pageSize, query.page * query.pageSize);
-  const mode = runtimeStatusQuery.data?.mode === "system" ? "系统计划任务" : runtimeStatusQuery.data?.mode === "resident" ? "软件常驻（关闭软件后不执行）" : undefined;
+  const selected = rows.find((row) => row.project.id === selectedId);
 
   const columns: ColumnDef<ScheduleProjectRow, unknown>[] = [
     {
-      id: "project", accessorFn: (row) => `${row.project.name} ${row.project.domain}`, header: "项目",
-      meta: { width: 116, grow: 2, minWidth: 108, text: "clamp2" },
-      cell: ({ row: { original: { project } } }) => <div className="si-schedule-project"><strong>{project.name}</strong><small>{project.domain}</small></div>,
+      id: "project", accessorFn: (row) => `${row.project.name} ${row.project.domain}`, header: "项目", enableHiding: false,
+      meta: { width: 156, grow: 2, minWidth: 128, text: "clamp2" },
+      cell: ({ row: { original: { project } } }) => <div className="si-center-schedule-project"><strong>{project.name}</strong><small>{project.domain}</small></div>,
     },
     {
       id: "daily", accessorFn: (row) => row.schedule?.config.daily.time ?? "", header: "每日同步",
-      meta: { width: 100, grow: 1, minWidth: 100 },
+      meta: { width: 104, grow: 1, minWidth: 100 },
       cell: ({ row: { original } }) => original.schedule
         ? <ScheduleCadence {...original.schedule.config.daily} />
         : original.scheduleError ? <ApiErrorNotice label="计划读取失败。" error={original.scheduleError} onRetry={original.refetchSchedule} /> : <span className="si-muted">正在读取…</span>,
     },
     {
       id: "weekly", accessorFn: (row) => row.schedule ? weeklyTime(row.schedule.config.weekly) : "", header: "每周抓取",
-      meta: { width: 116, grow: 1, minWidth: 116 },
+      meta: { width: 120, grow: 1, minWidth: 112 },
       cell: ({ row: { original } }) => original.schedule
         ? <ScheduleCadence enabled={original.schedule.config.weekly.enabled} time={weeklyTime(original.schedule.config.weekly)} />
         : <span className="si-muted">{original.scheduleError ? "—" : "正在读取…"}</span>,
     },
     {
+      id: "monthly", accessorFn: (row) => row.schedule?.config.monthly.time, header: "每月归档",
+      meta: { width: 116, grow: 1, minWidth: 108, defaultHidden: true },
+      cell: ({ row: { original: { schedule } } }) => schedule
+        ? <ScheduleCadence enabled={schedule.config.monthly.enabled} time={`${schedule.config.monthly.day_of_month ?? 1} 日 ${schedule.config.monthly.time}`} />
+        : "—",
+    },
+    {
       id: "system_status", accessorFn: (row) => row.project.is_runner === false ? row.project.runner_device ?? "未指定本机" : row.schedule?.registered ? "已注册" : "未注册",
-      header: "调度状态", meta: { width: 144, grow: 1, minWidth: 144, text: "single" },
+      header: "调度状态", meta: { width: 148, grow: 1, minWidth: 140, text: "single" },
       cell: ({ row: { original } }) => original.scheduleError ? <span className="si-muted">读取失败</span> : original.schedule
-        ? <ScheduleStatusCell project={original.project} registered={original.schedule.registered} runtimeMode={runtimeStatusQuery.data?.mode} verification={verificationByProject[original.project.id]} />
+        ? <ScheduleStatusCell project={original.project} registered={original.schedule.registered} runtimeMode={runtimeStatus?.mode} verification={verificationByProject[original.project.id]} />
         : <span className="si-muted">正在读取…</span>,
     },
     {
-      id: "last_run", accessorFn: (row) => row.lastRun?.finished_at ?? row.lastRun?.started_at ?? "", header: "最近一次运行",
-      meta: { width: 148, grow: 2, minWidth: 144 },
+      id: "last_run", accessorFn: (row) => row.lastRun?.finished_at ?? row.lastRun?.started_at ?? "", header: "最近运行",
+      meta: { width: 148, grow: 1, minWidth: 140 },
       cell: ({ row: { original: { historyError, historyLoading, lastRun } } }) => {
         if (historyError) return <ApiErrorNotice label="运行记录读取失败。" error={historyError} />;
         if (!lastRun) return <span className="si-muted">{historyLoading ? "正在读取…" : "暂无运行记录"}</span>;
         const status = runStatus(lastRun);
-        return <div className="si-schedule-last-run">
+        return <div className="si-center-schedule-last-run">
           <div><Chip tone={status.tone}>{status.label}</Chip>{jobLabels[lastRun.job]}</div>
           <time>{formatDateTime(lastRun.finished_at ?? lastRun.started_at)}</time>
         </div>;
       },
     },
     {
-      id: "next_run", accessorFn: (row) => row.schedule ? nextRun(row.schedule)?.at ?? "" : "", header: "下一次运行",
-      meta: { width: 130, grow: 1, minWidth: 126 },
+      id: "next_run", accessorFn: (row) => row.schedule ? nextRun(row.schedule)?.at ?? "" : "", header: "下次运行",
+      meta: { width: 132, grow: 1, minWidth: 124 },
       cell: ({ row: { original } }) => {
         if (!original.schedule) return <span className="si-muted">{original.scheduleError ? "—" : "正在读取…"}</span>;
         const next = nextRun(original.schedule);
-        return next ? <div className="si-schedule-next-run">{next.job}<time>{formatDateTime(next.at)}</time></div> : <span className="si-muted">暂无计划</span>;
+        return next ? <div className="si-center-schedule-next-run">{next.job}<time>{formatDateTime(next.at)}</time></div> : <span className="si-muted">暂无计划</span>;
       },
     },
-    { id: "actions", accessorFn: (row) => row.project.id, header: "操作", enableSorting: false, meta: { width: 224, grow: 1, minWidth: 224, sticky: "right", align: "end" }, cell: ({ row }) => {
+    { id: "actions", accessorFn: (row) => row.project.id, header: "操作", enableSorting: false, meta: { width: 224, minWidth: 216, sticky: "right", align: "end" }, cell: ({ row }) => {
       const project = row.original.project;
       const verification = verificationByProject[project.id];
       const checking = verification?.checking ?? false;
+      const local = project.storage_location !== "known_cloud_sync";
+      const canRepair = local && !row.original.scheduleError && statusGroup(row.original) === "repair"
+        && verification?.result?.repairable !== false;
       const canVerify = typeof api.schedule.verify === "function";
-      return <div className="si-schedule-actions">
-        <RunMenu project={project} />
+      return <div className="si-center-schedule-actions">
+        {local && <RunMenu project={project} />}
         {canVerify && <Button size="small" disabled={checking} onClick={(event) => { event.stopPropagation(); void runVerification(project.id); }}>{checking ? "校验中…" : "校验"}</Button>}
-        {canVerify && verification?.result?.repairable === true && <Button size="small" variant="primary" disabled={checking} onClick={(event) => { event.stopPropagation(); void runVerification(project.id, true); }}>{checking ? "修复中…" : "修复"}</Button>}
-        <Link className="si-button si-button-small" to={`/p/${project.id}/runs`}>去配置</Link>
+        {canVerify && canRepair && <Button size="small" variant="primary" disabled={checking} onClick={(event) => { event.stopPropagation(); void runVerification(project.id, true); }}>{checking ? "修复中…" : "修复"}</Button>}
+        <Button size="small" onClick={() => setSelectedId(project.id)}>配置计划</Button>
       </div>;
     } },
   ];
 
-  const openProjectRuns = (row: ScheduleProjectRow) => navigate(`/p/${row.project.id}/runs`);
-  return <PageFrame kind="global" scroll="table" header={<PageHeader title="项目任务" meta={mode ? `当前模式：${mode}` : undefined} />}>
-    <div className="si-page si-schedules-page">
-    {runtimeStatusQuery.isError && <Notice tone="error" title="计划任务运行模式读取失败。">{apiErrorMessage(runtimeStatusQuery.error, "请稍后重试。")}</Notice>}
-    {runtimeStatusQuery.data?.authorization_required && typeof api.schedule.reauthorize === "function" && (
-      <Notice tone="warn" action={<Button size="small" variant="primary" disabled={authorizing} onClick={() => void reauthorize()}>重新授权注册</Button>}>
-        注册系统计划任务需要重新授权。
-      </Notice>
-    )}
-    {typeof api.schedule.listOrphans === "function" && <OrphanScheduleTasks />}
-    {projectsQuery.isLoading ? <EmptyState title="正在加载项目计划…">正在读取项目及其计划配置。</EmptyState>
-      : projectsQuery.isError ? <ApiErrorNotice page label="项目列表加载失败。" error={projectsQuery.error} onRetry={() => void projectsQuery.refetch()} />
-        : projects.length === 0 ? <EmptyState title="还没有项目">添加项目后会在这里汇总计划任务。</EmptyState>
-          : <TableSection><DataTable
-            tableId="schedules.projects"
-            rows={pageRows}
-            total={rows.length}
-            columns={columns}
-            query={query}
-            onQueryChange={(next) => setQuery(next)}
-            getRowId={(row) => row.project.id}
-            onRowClick={openProjectRuns}
-            height="fill"
-            rowHeight={76}
-            toolbar={<div className="si-schedule-filter"><span>按项目筛选</span><Select ariaLabel="按项目筛选" value={selectedProject} options={[{ value: "all", label: "全部项目" }, ...projects.map((project) => ({ value: project.id, label: project.name }))]} onValueChange={(value) => { setSelectedProject(value); setQuery((current) => ({ ...current, page: 1 })); }} /></div>}
-            emptyTitle="没有找到所选项目"
-            emptyDescription="请选择其他项目，或改为查看全部项目。"
-          /></TableSection>}
-    </div>
-  </PageFrame>;
+  // DataTable 仅会放大列宽。窄窗口先使用契约最小宽度，再由 grow 分配剩余空间。
+  const baseWidth = columns.reduce((sum, column) => sum + (column.meta?.defaultHidden ? 0 : column.meta?.width ?? 0), 0);
+  useLayoutEffect(() => {
+    const scroll = container.current?.querySelector(".si-table-scroll");
+    if (!scroll || typeof ResizeObserver === "undefined") return;
+    const measure = () => setCompact(scroll.clientWidth < baseWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroll);
+    return () => observer.disconnect();
+  }, [baseWidth]);
+  const displayColumns = compact ? columns.map((column) => ({
+    ...column, meta: { ...column.meta, width: column.meta?.minWidth },
+  })) : columns;
+
+  return <section className="si-center-schedules" aria-label="定时调度" ref={container}>
+    <DataTable tableId="project-center.schedules" height="fill" rowHeight={76}
+      rows={pageRows} total={filtered.length} columns={displayColumns} query={query} onQueryChange={setQuery}
+      getRowId={(row) => row.project.id} onRowClick={(row) => setSelectedId(row.project.id)}
+      toolbar={<TableToolbar left={<>
+        <SearchInput label="搜索项目" placeholder="搜索项目名称或域名…" value={search}
+          onSearch={(value) => { setSearch(value); setQuery((current) => ({ ...current, page: 1 })); }} />
+        <Select ariaLabel="按调度状态筛选" value={filter}
+          options={[{ value: "all", label: "全部状态" }, { value: "enabled", label: "已启用" },
+            { value: "repair", label: "未注册或待修复" }, { value: "remote", label: "非本机执行" }]}
+          onValueChange={(value) => { setFilter(value); setQuery((current) => ({ ...current, page: 1 })); }} />
+      </>} right={<span className="si-table-result-count">共 {filtered.length} 个项目</span>} />}
+      emptyTitle="未找到项目" />
+    {selected && <ScheduleDrawer key={selected.project.id} project={selected.project}
+      schedule={selected.schedule} error={selected.scheduleError} onRetry={selected.refetchSchedule}
+      onChanged={() => scheduler.resetVerification(selected.project.id)} onClose={() => setSelectedId(undefined)} />}
+  </section>;
 }
