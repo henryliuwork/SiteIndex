@@ -60,7 +60,8 @@ interface IssueActionHandlers {
 
 function IssueActionMenu({ issue, handlers }: { issue: SeoIssue; handlers: IssueActionHandlers }) {
   const label = issueLabels[issue.rule] ?? issue.rule;
-  const [open, setOpen] = useState(false);
+  // 首次展开后保留触发器，关闭时 Radix 可以恢复键盘焦点。
+  const [open, setOpen] = useState<boolean | null>(null);
   const menuItems = (issue.status === "open" ? [
     handlers.markFixed && { label: "标记已处理", action: handlers.markFixed },
     handlers.ignoreIssue && { label: "忽略此页面此问题", action: handlers.ignoreIssue },
@@ -69,12 +70,14 @@ function IssueActionMenu({ issue, handlers }: { issue: SeoIssue; handlers: Issue
     .filter((item): item is { label: string; action: (issue: SeoIssue) => void } => Boolean(item));
   if (!menuItems.length) return null;
 
+  const trigger = <Button variant="ghost" size="small" className="si-seo-row-action" aria-label={`问题操作：${label}`} title="问题操作"
+    aria-haspopup="dialog" aria-expanded={open ?? false}
+    onClick={(event) => { event.stopPropagation(); if (open === null) setOpen(true); }}>
+    <MoreHorizontal size={16} aria-hidden="true" />
+  </Button>;
+  if (open === null) return trigger;
   return <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
-    <PopoverPrimitive.Trigger asChild>
-      <Button variant="ghost" size="small" className="si-seo-row-action" aria-label={`问题操作：${label}`} title="问题操作" onClick={(event) => event.stopPropagation()}>
-        <MoreHorizontal size={16} aria-hidden="true" />
-      </Button>
-    </PopoverPrimitive.Trigger>
+    <PopoverPrimitive.Trigger asChild>{trigger}</PopoverPrimitive.Trigger>
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content className="si-seo-issue-menu" role="menu" aria-label={`问题操作：${label}`} align="end" sideOffset={4} onClick={(event) => event.stopPropagation()}>
         {menuItems.map(({ label: itemLabel, action }) => <button key={itemLabel} type="button" role="menuitem" onClick={() => { setOpen(false); action(issue); }}>{itemLabel}</button>)}
@@ -170,8 +173,9 @@ export function SeoPage() {
   const [scenarioTab, setScenarioTab] = useState<ScenarioTab>("index");
   const [tableQuery, setTableQuery] = useState(() => queryFromUrl(searchParams));
   useEffect(() => { setTableQuery((current) => ({ ...current, ...queryFromUrl(searchParams) })); }, [searchParams]);
-  const allPageRowsQuery = useQuery({ queryKey: ["seo", "pageRows", id, tableQuery, "all", orphanOnly],
-    queryFn: () => listSeoRows(id, { ...tableQuery, page: 1, pageSize: 0, scope: "filtered" }, orphanOnly), enabled: Boolean(api.seo.listPageRows) });
+  const criteria = { search: tableQuery.search, filters: tableQuery.filters };
+  const allPageRowsQuery = useQuery({ queryKey: ["seo", "pageRows", id, criteria, "all", orphanOnly],
+    queryFn: () => listSeoRows(id, { ...criteria, page: 1, pageSize: 0, scope: "filtered" }, orphanOnly), enabled: Boolean(api.seo.listPageRows) });
   const initialRouteFilters = seoRouteFiltersFromSearchParams(searchParams);
   const queryClient = useQueryClient();
   const toast = useToast();

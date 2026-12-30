@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useSearchParams } from "react-router-dom";
@@ -113,23 +113,23 @@ export function SeoPageTable({ id, summary, onOpen, baseUrl, query, setQuery }: 
   }, [selectedPageUrls, visibleRows]);
   const defs = useMemo(() => [...(selectionColumn ? [selectionColumn] : []), ...seoPageTableColumns(visibleRows, baseUrl)], [selectionColumn, visibleRows, baseUrl]);
   const filters = query.filters ?? {};
-  const write = (patch: Record<string, string | string[] | null>) =>
-    setSearchParams((current) => updateSeoSearchParams(current, patch), { replace: true });
-  const setFilter = (key: keyof SeoPageTableFilters, value: string | string[] | undefined, urlKey: string = key) => {
+  const write = useCallback((patch: Record<string, string | string[] | null>) =>
+    setSearchParams((current) => updateSeoSearchParams(current, patch), { replace: true }), [setSearchParams]);
+  const setFilter = useCallback((key: keyof SeoPageTableFilters, value: string | string[] | undefined, urlKey: string = key) => {
     setQuery((current) => ({ ...current, page: 1, filters: { ...current.filters, [key]: value } }));
     write({ [urlKey]: value == null ? null : value });
-  };
+  }, [setQuery, write]);
   const selectedRules = filters.rules ?? [];
   const targets = (targetQuery.data?.rows ?? []).filter((page) => selectedPageUrls.has(page.url)).flatMap((page) => page.open_issue_targets);
   const selectedTargetCount = selectedPages.flatMap((page) => page.open_issue_targets).length;
   const pageSummary = pageRows.data?.summary;
-  const summaryItems = pageSummary ? ([
+  const summaryItems = useMemo(() => pageSummary ? ([
     { id: "open", label: "待处理问题页", value: pageSummary.open_pages },
     { id: "new", label: "本次新增", value: pageSummary.new_pages },
     { id: "unindexed", label: "未收录", value: pageSummary.unindexed_pages },
     { id: "fixed", label: "已修复", value: pageSummary.fixed_pages },
   ] as const).map((item) => ({ ...item, active: filters.summary === item.id,
-    onToggle: () => setFilter("summary", filters.summary === item.id ? undefined : item.id) })) : [];
+    onToggle: () => setFilter("summary", filters.summary === item.id ? undefined : item.id) })) : [], [pageSummary, filters.summary, setFilter]);
   const compactSummaryOptions = pageSummary ? [
     { value: "all", label: "全部" },
     ...summaryItems.map(({ id: value, label, value: count }) => ({ value, label, count })),

@@ -1,6 +1,7 @@
+import { memo } from "react";
 import { CopyableCell } from "../../components";
 
-export function SeoUrlCell({ url, baseUrl, children }: { url: string; baseUrl?: string; children: React.ReactNode }) {
+export const SeoUrlCell = memo(function SeoUrlCell({ url, baseUrl, children }: { url: string; baseUrl?: string; children: React.ReactNode }) {
   let absoluteUrl = url;
   try {
     if (!/^https?:\/\//i.test(url)) absoluteUrl = new URL(url, baseUrl).toString();
@@ -9,4 +10,4 @@ export function SeoUrlCell({ url, baseUrl, children }: { url: string; baseUrl?: 
     return <>{children}</>;
   }
   return <CopyableCell value={absoluteUrl} label="复制 URL" toastMessage="已复制 URL">{children}</CopyableCell>;
-}
+});

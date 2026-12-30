@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { keepPreviousData, useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ExternalLink, Image as ImageIcon } from "lucide-react";
+import { ChevronDown, ExternalLink, Image as ImageIcon } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { EdmCommandInput, EdmSkuIndexExportResult, JobResult, ListQuery, MediaPrepareSkuResult, RunLog, SkuImageFilters, SkuImageRow, StockStatus } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
@@ -252,50 +252,49 @@ type EdmExportFeedback =
   | { projectId: string; error: { tone: "warn" | "error"; message: string } }
   | { projectId: string; localWarning: string };
 
-function ImageThumbnail({ src, label }: { src: string | null; label: string }) {
+const ImageThumbnail = memo(function ImageThumbnail({ src, label }: { src: string | null; label: string }) {
   const [failed, setFailed] = useState(false);
   const canLoad = Boolean(src) && (!isMockApi || src?.startsWith("data:image/"));
   useEffect(() => setFailed(false), [src]);
   return canLoad && src && !failed
-    ? <img className="si-edm-thumbnail" src={src} alt={label} loading="lazy" onError={() => setFailed(true)} />
+    ? <img className="si-edm-thumbnail" src={src} alt={label} width={42} height={36} decoding="async" loading="lazy" onError={() => setFailed(true)} />
     : <span className="si-edm-thumbnail-empty" role="img" aria-label={label}><ImageIcon size={16} /><small>{src ? "图片" : "无图片"}</small></span>;
-}
+});
 
 type ManualImageDraftMap = Record<string, string>;
 function manualImageDraftKey(projectId: string, sku: string): string { return `${projectId}\0${sku}`; }
 
-function ManualImageCell({ projectId, row, draftsRef, onSaved, onDirty }: {
-  projectId: string; row: SkuImageRow; draftsRef: { current: ManualImageDraftMap };
+type SaveManualImage = (sku: string, url: string, onSaved?: (updated: SkuImageRow) => void) => Promise<SkuImageRow | undefined>;
+type SaveImageSource = (sku: string, source: "feed" | "manual", onSaved?: (updated: SkuImageRow) => void) => Promise<void>;
+// 保存状态独立于列定义，避免保存一行时重挂其他行的输入框。
+const PendingImageSaves = createContext<ReadonlySet<string>>(new Set());
+
+const ManualImageCell = memo(function ManualImageCell({ projectId, row, draftsRef, onSave, onSaved, onDirty }: {
+  projectId: string; row: SkuImageRow; draftsRef: { current: ManualImageDraftMap }; onSave: SaveManualImage;
   onSaved?: (updated: SkuImageRow) => void; onDirty?: (value: boolean) => void;
 }) {
-  const queryClient = useQueryClient();
-  const toast = useToast();
   const key = manualImageDraftKey(projectId, row.sku);
+  const pending = useContext(PendingImageSaves).has("manual:" + key);
   const [url, setUrl] = useState(() => draftsRef.current[key] ?? row.manual_image_url ?? "");
-  useEffect(() => { setUrl(draftsRef.current[key] ?? row.manual_image_url ?? ""); }, [key, row.manual_image_url]);
-  const mutation = useMutation({
-    mutationFn: () => api.edm.setManualImage(projectId, row.sku, url.trim() || null),
-    onSuccess: async (updated) => {
-      onSaved?.(updated);
-      const refreshed = await refreshEdmImageQueries(queryClient, projectId);
-      if (refreshed) {
-        delete draftsRef.current[key];
-        setUrl(updated.manual_image_url ?? "");
-        toast.success("手动首图已保存。");
-      } else toast.error("手动首图已保存，但关联数据刷新失败，请重新加载相关列表或检查结果。");
-    },
-    onError: (cause) => toast.error(apiErrorMessage(cause, "手动首图保存失败。")),
-  });
+  useEffect(() => { setUrl(draftsRef.current[key] ?? row.manual_image_url ?? ""); }, [key, row.manual_image_url, draftsRef]);
+  const save = async () => {
+    const updated = await onSave(row.sku, url, onSaved);
+    if (updated) {
+      delete draftsRef.current[key];
+      setUrl(updated.manual_image_url ?? "");
+    }
+  };
   const dirty = url.trim() !== (row.manual_image_url ?? "").trim();
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
-  return <InputWithAction className="si-edm-manual-cell" action={<Button disabled={!dirty || mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? "保存中" : "保存"}</Button>}>
-    <Input type="url" aria-label={row.sku + " 手动首图地址"} value={url} disabled={mutation.isPending} placeholder="粘贴 Mailchimp 等图片地址" onChange={(event) => { setUrl(event.target.value); draftsRef.current[key] = event.target.value; }} />
+  return <InputWithAction className="si-edm-manual-cell" action={<Button disabled={!dirty || pending} onClick={() => void save()}>{pending ? "保存中" : "保存"}</Button>}>
+    <Input type="url" aria-label={row.sku + " 手动首图地址"} value={url} disabled={pending} placeholder="粘贴 Mailchimp 等图片地址" onChange={(event) => { setUrl(event.target.value); draftsRef.current[key] = event.target.value; }} />
   </InputWithAction>;
-}
+});
 
-function ImageSourceCell({ projectId, row, onSaved }: { projectId: string; row: SkuImageRow; onSaved?: (updated: SkuImageRow) => void }) {
-  const queryClient = useQueryClient();
-  const toast = useToast();
+const ImageSourceCell = memo(function ImageSourceCell({ projectId, row, onSave, onSaved }: {
+  projectId: string; row: SkuImageRow; onSave: SaveImageSource; onSaved?: (updated: SkuImageRow) => void;
+}) {
+  const pending = useContext(PendingImageSaves).has("source:" + manualImageDraftKey(projectId, row.sku));
   const sourceApi = api.edm;
   const preferred = preferredImageSource(row);
   const availableOptions = [
@@ -310,19 +309,6 @@ function ImageSourceCell({ projectId, row, onSaved }: { projectId: string; row: 
   const options = preferred && availableOptions.length > 0 && !availableOptions.some((option) => option.value === preferred)
     ? [{ value: preferred, label: `${preferred === "feed" ? "抓取首图" : "手动首图"}（当前缺图）`, disabled: true }, ...availableOptions]
     : availableOptions;
-  const mutation = useMutation({
-    mutationFn: (source: "feed" | "manual") => {
-      if (typeof sourceApi.setImageSource !== "function") throw new Error("当前桌面版暂不支持切换 Agent 使用的图片来源。");
-      return sourceApi.setImageSource(projectId, row.sku, source);
-    },
-    onSuccess: async (updated, source) => {
-      onSaved?.(updated);
-      const refreshed = await refreshEdmImageQueries(queryClient, projectId);
-      if (refreshed) toast.success(`Agent 使用来源已切换为${source === "feed" ? "抓取首图" : "手动首图"}。`);
-      else toast.error("图片来源已保存，但相关数据刷新失败，请重新加载。");
-    },
-    onError: (cause) => toast.error(apiErrorMessage(cause, "图片来源切换失败。")),
-  });
   if (availableOptions.length === 0) return <Chip tone="danger">缺图</Chip>;
   if (typeof sourceApi.setImageSource !== "function") {
     if (row.used === "none") return rowNeedsConversion(row) ? <Chip tone="warn">待转换</Chip> : <Chip tone="danger">缺图</Chip>;
@@ -339,16 +325,22 @@ function ImageSourceCell({ projectId, row, onSaved }: { projectId: string; row: 
     ? (row.preferred_source ?? "manual")
     : (preferred ?? (enabledOptions[0]?.value ?? options[0]!.value) as "feed" | "manual");
   const hasAlternativeSource = options.some((option) => option.value !== value && !option.disabled);
+  const ariaLabel = `${row.sku} Agent 使用图片来源`;
+  if (!hasAlternativeSource) return <button type="button" role="combobox" aria-label={ariaLabel}
+    aria-expanded={false} aria-haspopup="listbox" disabled className="si-select-trigger">
+    <span>{options.find((option) => option.value === value)?.label ?? "请选择"}</span>
+    <ChevronDown size={14} aria-hidden="true" />
+  </button>;
   return <Select
-    ariaLabel={`${row.sku} Agent 使用图片来源`}
+    ariaLabel={ariaLabel}
     value={value}
     options={options}
-    disabled={mutation.isPending || !hasAlternativeSource}
+    disabled={pending}
     onValueChange={(next) => {
-      if ((next === "feed" || next === "manual") && next !== value) mutation.mutate(next);
+      if ((next === "feed" || next === "manual") && next !== value) void onSave(row.sku, next, onSaved);
     }}
   />;
-}
+});
 
 function feedImageLabel(url: string | null): string {
   if (!url) return "未抓取到首图";
@@ -361,7 +353,7 @@ function visibleVariantTitle(value: string | null | undefined): string | null {
   return trimmed;
 }
 
-function imageColumns(projectId: string, manualDraftsRef: { current: ManualImageDraftMap }): ColumnDef<SkuImageRow, unknown>[] {
+function imageColumns(projectId: string, manualDraftsRef: { current: ManualImageDraftMap }, saveManualImage: SaveManualImage, saveImageSource: SaveImageSource): ColumnDef<SkuImageRow, unknown>[] {
   return [
     { id: "sku", accessorKey: "sku", header: "SKU", meta: { width: 176, grow: 0, minWidth: 148, sticky: "left", text: "single" }, enableHiding: false, cell: ({ row }) => <CopyableCell value={row.original.sku} label="复制 SKU" toastMessage="已复制 SKU"><span className="si-edm-sku">{row.original.sku}</span></CopyableCell>, enableSorting: true },
     { id: "product", accessorKey: "title", header: "产品 / 变体", meta: { width: 264, grow: 2, minWidth: 200, text: "clamp2" }, enableHiding: false, cell: ({ row }) => {
@@ -370,8 +362,8 @@ function imageColumns(projectId: string, manualDraftsRef: { current: ManualImage
     }, enableSorting: true },
     { id: "stock_status", accessorKey: "stock_status", header: "库存状态", meta: { cellTitle: false, width: 104, grow: 0, minWidth: 96, text: "single" }, cell: ({ row }) => <Chip tone={stockTone[row.original.stock_status]}>{stockLabels[row.original.stock_status]}</Chip>, enableSorting: true },
     { id: "feed_image_url", accessorKey: "feed_image_url", header: "抓取到的首图 URL", meta: { width: 300, grow: 2, minWidth: 210, text: "single", defaultHidden: true }, cell: ({ row }) => <code className="si-edm-feed-url" title={row.original.feed_image_url ?? undefined}>{feedImageLabel(row.original.feed_image_url)}</code> },
-    { id: "manual_image_url", accessorKey: "manual_image_url", header: "手动输入的首图 URL", meta: { cellTitle: false, width: 300, grow: 2, minWidth: 260, text: "single" }, cell: ({ row }) => <ManualImageCell key={`${projectId}:${row.original.sku}`} projectId={projectId} row={row.original} draftsRef={manualDraftsRef} /> },
-    { id: "used", accessorKey: "used", header: "Agent 使用", meta: { cellTitle: false, width: 140, grow: 0, minWidth: 124, text: "single" }, cell: ({ row }) => <ImageSourceCell projectId={projectId} row={row.original} />, enableSorting: true },
+    { id: "manual_image_url", accessorKey: "manual_image_url", header: "手动输入的首图 URL", meta: { cellTitle: false, width: 300, grow: 2, minWidth: 260, text: "single" }, cell: ({ row }) => <ManualImageCell key={`${projectId}:${row.original.sku}`} projectId={projectId} row={row.original} draftsRef={manualDraftsRef} onSave={saveManualImage} /> },
+    { id: "used", accessorKey: "used", header: "Agent 使用", meta: { cellTitle: false, width: 140, grow: 0, minWidth: 124, text: "single" }, cell: ({ row }) => <ImageSourceCell projectId={projectId} row={row.original} onSave={saveImageSource} />, enableSorting: true },
   ];
 }
 
@@ -451,11 +443,54 @@ function EdmPageContent({
   const [drawerDirty, setDrawerDirty] = useState(false);
   const drawerDrafts = useRef<ManualImageDraftMap>({});
   const closeImage = () => { drawerDrafts.current = {}; setDrawerDirty(false); setSelected(null); };
-  const updateSelectedImage = (updated: SkuImageRow) => {
+  const updateSelectedImage = useCallback((updated: SkuImageRow) => {
     if (currentProjectIdRef.current !== id) return;
     setSelected(current => current?.sku === updated.sku
       ? { ...current, ...updated, gallery_urls: updated.gallery_urls ?? current.gallery_urls } : current);
-  };
+  }, [id]);
+  const [pendingImageSaves, setPendingImageSaves] = useState<ReadonlySet<string>>(() => new Set());
+  const setImagePending = useCallback((key: string, pending: boolean) => {
+    setPendingImageSaves((current) => {
+      const next = new Set(current);
+      if (pending) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+  const saveManualImage = useCallback<SaveManualImage>(async (sku, url, onSaved) => {
+    const key = "manual:" + manualImageDraftKey(id, sku);
+    setImagePending(key, true);
+    try {
+      const updated = await api.edm.setManualImage(id, sku, url.trim() || null);
+      onSaved?.(updated);
+      const refreshed = await refreshEdmImageQueries(queryClient, id);
+      if (refreshed) {
+        toast.success("手动首图已保存。");
+        return updated;
+      }
+      toast.error("手动首图已保存，但关联数据刷新失败，请重新加载相关列表或检查结果。");
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause, "手动首图保存失败。"));
+    } finally {
+      setImagePending(key, false);
+    }
+  }, [id, queryClient, setImagePending, toast]);
+  const saveImageSource = useCallback<SaveImageSource>(async (sku, source, onSaved) => {
+    const key = "source:" + manualImageDraftKey(id, sku);
+    setImagePending(key, true);
+    try {
+      if (typeof api.edm.setImageSource !== "function") throw new Error("当前桌面版暂不支持切换 Agent 使用的图片来源。");
+      const updated = await api.edm.setImageSource(id, sku, source);
+      onSaved?.(updated);
+      const refreshed = await refreshEdmImageQueries(queryClient, id);
+      if (refreshed) toast.success(`Agent 使用来源已切换为${source === "feed" ? "抓取首图" : "手动首图"}。`);
+      else toast.error("图片来源已保存，但相关数据刷新失败，请重新加载。");
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause, "图片来源切换失败。"));
+    } finally {
+      setImagePending(key, false);
+    }
+  }, [id, queryClient, setImagePending, toast]);
   const [dismissedMediaErrorKey, setDismissedMediaErrorKey] = useState("");
   const galleryImageMutation = useMutation({
     mutationFn: ({ projectId, sku, url }: { projectId: string; sku: string; url: string }) => api.edm.setManualImage(projectId, sku, url),
@@ -652,7 +687,7 @@ function EdmPageContent({
     || (historyHasStartupFailure && showFailedMediaStartError)
     || (isMockApi ? mediaDemoOpen : canUploadToWordPress && (mediaRunBusy || Boolean(visibleMediaRunMessage)));
   const summary = summaryQuery.data;
-  const columns = useMemo(() => imageColumns(id, manualImageDraftsRef), [id]);
+  const columns = useMemo(() => imageColumns(id, manualImageDraftsRef, saveManualImage, saveImageSource), [id, saveManualImage, saveImageSource]);
   const currentView: ImageView = query.filters?.view ?? "all";
   const missingImageCount = currentView === "none" ? listQuery.data?.total : summary?.none;
   const imageQueriesFetching = useIsFetching({ queryKey: ["edm", "images", id] });
@@ -1001,6 +1036,7 @@ function EdmPageContent({
       </Notice>
     </div> : null}
     </div>}
+    <PendingImageSaves.Provider value={pendingImageSaves}>
     {listQuery.isLoading && !listQuery.data ? <div className="si-query-loading" role="status">正在加载 SKU 图片…</div> : listQuery.isError && !listQuery.data ? <ApiErrorNotice label="SKU 图片列表加载失败。" error={listQuery.error} onRetry={() => void listQuery.refetch()} /> : <>
     {listQuery.isError && <ApiErrorNotice label="SKU 图片列表更新失败，仍显示上次结果。" error={listQuery.error} onRetry={() => void listQuery.refetch()} />}
     <DataTable
@@ -1048,10 +1084,10 @@ function EdmPageContent({
           <ImageThumbnail src={previewImageUrl(selected)} label={selected.sku + " 当前使用图片"} />
         </DrawerSection>
         <DrawerSection title="手动首图">
-          <ManualImageCell projectId={id} row={selected} draftsRef={drawerDrafts} onSaved={updateSelectedImage} onDirty={setDrawerDirty} />
+          <ManualImageCell projectId={id} row={selected} draftsRef={drawerDrafts} onSave={saveManualImage} onSaved={updateSelectedImage} onDirty={setDrawerDirty} />
         </DrawerSection>
         <DrawerSection title="图片来源偏好">
-          <ImageSourceCell projectId={id} row={selected} onSaved={updateSelectedImage} />
+          <ImageSourceCell projectId={id} row={selected} onSave={saveImageSource} onSaved={updateSelectedImage} />
         </DrawerSection>
         {selected.gallery_urls?.length ? <DrawerSection title="已抓取图集" className="si-edm-gallery">
           <div role="region" aria-label="已抓取图片">
@@ -1074,6 +1110,7 @@ function EdmPageContent({
         ]} /></DrawerSection>
       </>}
     </Drawer>
+    </PendingImageSaves.Provider>
     <SkuGroupingRuleDrawer
       open={groupingDrawerOpen}
       onOpenChange={setGroupingDrawerOpen}
