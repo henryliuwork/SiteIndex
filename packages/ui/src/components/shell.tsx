@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Activity, Boxes, PanelLeftClose, PanelLeftOpen, Settings, Sparkles, TriangleAlert } from "lucide-react";
+import { Boxes, PanelLeftClose, PanelLeftOpen, Settings, Sparkles, TriangleAlert } from "lucide-react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { UpdateReminder } from "./update-reminder";
 import { formatDateTime, formatPlatformLabel } from "./utils";
@@ -113,19 +113,45 @@ export function SideNav({ projects = [] }: SideNavProps) {
     <aside className={"si-side-nav" + (collapsed ? " is-collapsed" : "")} aria-label="主导航">
       <Link to="/" className="si-brand" title="SiteIndex">
         <span className="si-brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="28" height="28" focusable="false">
-            <rect width="32" height="32" rx="7" fill="currentColor" />
-            <path d="M8 9h7l2 2h7v13H8z" fill="none" stroke="#fff" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
-            <path d="M11 15h10M11 19h7" stroke="#fff" strokeLinecap="round" strokeWidth="2" />
+          <svg viewBox="0 0 256 256" width="28" height="28" focusable="false" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="si-brand-bg" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#247D5F" />
+                <stop offset="55%" stopColor="#1A5F48" />
+                <stop offset="100%" stopColor="#114231" />
+              </linearGradient>
+              <linearGradient id="si-brand-rim" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.26" />
+                <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.04" />
+              </linearGradient>
+              <linearGradient id="si-brand-loupe" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#A7F3D0" />
+                <stop offset="100%" stopColor="#5EEAD4" />
+              </linearGradient>
+              <mask id="si-brand-cutout">
+                <rect width="256" height="256" fill="#FFFFFF" />
+                <circle cx="174" cy="170" r="46" fill="#000000" />
+                <line x1="198" y1="194" x2="220" y2="216" stroke="#000000" strokeWidth="32" strokeLinecap="round" />
+              </mask>
+            </defs>
+            <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#si-brand-bg)" />
+            <rect x="10" y="10" width="236" height="236" rx="52" fill="none" stroke="url(#si-brand-rim)" strokeWidth="4" />
+            <g mask="url(#si-brand-cutout)">
+              <ellipse cx="116" cy="72" rx="64" ry="23" fill="#FFFFFF" />
+              <path d="M52 93 C52 106, 180 106, 180 93 L180 124 C180 138, 52 138, 52 124 Z" fill="#FFFFFF" fillOpacity="0.95" />
+              <path d="M52 143 C52 156, 180 156, 180 143 L180 175 C180 189, 52 189, 52 175 Z" fill="#FFFFFF" fillOpacity="0.86" />
+              <circle cx="76" cy="113" r="5.5" fill="#185B44" />
+              <circle cx="76" cy="163" r="5.5" fill="#185B44" />
+            </g>
+            <circle cx="174" cy="170" r="27" fill="#134836" stroke="url(#si-brand-loupe)" strokeWidth="15" />
+            <line x1="194" y1="190" x2="214" y2="210" stroke="url(#si-brand-loupe)" strokeWidth="16" strokeLinecap="round" />
+            <circle cx="174" cy="170" r="8" fill="#FFFFFF" />
           </svg>
         </span>
         <span className="si-brand-name">SiteIndex</span>
       </Link>
       <NavLink to="/" end className={navClass} title="项目中心">
         <Boxes size={17} aria-hidden="true" /><span className="si-nav-label">项目中心</span>
-      </NavLink>
-      <NavLink to="/schedules" className={navClass} title="项目任务">
-        <Activity size={17} aria-hidden="true" /><span className="si-nav-label">项目任务</span>
       </NavLink>
       <NavLink to="/skills" className={navClass} title="Skill 中心">
         <Sparkles size={17} aria-hidden="true" /><span className="si-nav-label">Skill 中心</span>

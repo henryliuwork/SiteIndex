@@ -1,6 +1,13 @@
 .si-page-frame .si-project-center { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--gap-group); }
-.si-project-center > .si-segmented { align-self: flex-start; }
-.si-project-center :is(.si-project-list, .si-recent-runs) { flex: 1; min-height: 0; }
+.si-center-views, .si-center-governance {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-inline);
+  white-space: nowrap;
+}
+.si-center-views { flex: none; height: var(--control-height); justify-content: space-between; }
+.si-center-kpi-with-retry > .si-kpi-card { width: 100%; }
+.si-project-center :is(.si-project-list, .si-recent-runs, .si-center-schedules) { flex: 1; min-height: 0; }
 .si-project-center .si-data-table.is-fill, .si-project-center .si-data-table.is-fill > .si-table-scroll { min-height: 0; }
 .si-project-center .si-project-list .si-data-table { background: transparent; border: 0; border-radius: 0; }
 .si-project-list .si-table td .si-project-row, .si-project-list .si-table td .si-notice { white-space: normal; }
@@ -250,7 +257,7 @@ display: inline-flex; align-items: center;
 }
 
 .si-recent-runs {
-min-width: 0; overflow: hidden; border: 1px solid var(--color-line); border-radius: 10px; background: var(--color-surface);
+display: flex; flex-direction: column; min-width: 0; overflow: hidden; border: 1px solid var(--color-line); border-radius: 10px; background: var(--color-surface);
 }
 
 .si-recent-runs .si-data-table {
@@ -262,20 +269,6 @@ height: 46px;
 }
 .si-recent-runs .si-table td:first-child { padding-left: var(--pad-card); }
 .si-recent-runs .si-table td:last-child { padding-right: var(--pad-card); }
-
-.si-recent-heading {
-display: flex; min-height: 52px; align-items: center; gap:var(--space-3);
-}
-.si-recent-runs > .si-recent-heading { padding: var(--space-3) var(--pad-card); }
-.si-recent-runs .si-data-table .si-recent-heading { min-height: var(--control-height-compact); }
-
-.si-recent-heading h2 {
-margin:0; color: var(--color-ink); font-size: var(--fs-sub-title);
-}
-
-.si-recent-state {
-display: grid; min-height: 88px; place-content: center; margin:0; padding:var(--pad-card); color: var(--color-muted); font-size: var(--fs-sub-title); text-align: center;
-}
 
 .si-run-summary {
 display: block; max-width: 520px; overflow: hidden; text-overflow: ellipsis;
@@ -444,3 +437,32 @@ grid-template-columns: minmax(0, 1fr);
 align-items: flex-start; flex-direction: column; gap:var(--space-1);
 }
 }
+
+.si-center-schedule-project { display: grid; min-width: 0; gap: var(--gap-label-control); }
+.si-center-schedule-project strong { overflow: hidden; color: var(--color-ink); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.si-center-schedule-project small { overflow: hidden; color: var(--color-muted); font-size: var(--fs-caption); line-height: var(--lh-caption); text-overflow: ellipsis; white-space: nowrap; }
+.si-center-schedule-cadence, .si-center-schedule-last-run, .si-center-schedule-next-run { display: grid; justify-items: start; gap: var(--gap-label-control); }
+.si-center-schedule-last-run > div { display: flex; align-items: center; gap: var(--gap-inline); }
+.si-center-schedules .si-table .si-chip { max-width: 100%; font-size: var(--fs-caption); }
+.si-center-schedule-device, .si-center-schedule-cadence time { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.si-center-schedules .si-table time { color: var(--color-ink-2); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+.si-center-schedule-run-menu { display: grid; gap: var(--gap-inline); }
+.si-center-schedule-run-menu .si-button { justify-content: flex-start; }
+.si-center-schedule-status-cell { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-inline); }
+.si-center-schedules .si-table td.is-sticky-right { padding-inline: var(--gap-inline); }
+.si-center-schedule-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--gap-inline); white-space: nowrap; }
+.si-center-schedule-actions .si-button { min-width: auto; }
+.si-center-schedule-actions:has(> :nth-child(4)) { display: grid; grid-template-columns: repeat(2, 1fr); }
+.si-center-schedule-status-cell > small { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.si-center-schedule-status-message, .si-center-schedule-status-error { color: var(--color-muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.si-center-schedule-status-error { color: var(--color-danger); }
+
+.si-center-plan-fields, .si-center-plan-control, .si-center-plan-days {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-inline);
+}
+.si-center-plan-fields, .si-center-plan-days { flex-wrap: wrap; gap: var(--gap-group); }
+.si-center-plan-control { white-space: nowrap; }
+.si-center-plan-control .si-text-field { width: auto; }
+.si-center-plan-control input[type="checkbox"] { margin: 0; accent-color: var(--color-brand); }

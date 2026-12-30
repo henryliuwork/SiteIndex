@@ -1,5 +1,5 @@
 export function isDataTableRoute(routePath: string): boolean {
-  return routePath === "/" || routePath === "/schedules"
+  return routePath === "/"
     || /\/p\/[^/]+\/(?:seo|products|inventory|edm|content|todos|settings\/(?:config|categories|files))$/.test(routePath);
 }
 

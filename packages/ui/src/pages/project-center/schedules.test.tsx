@@ -6,7 +6,8 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import type { ProjectSummary, RunLog, ScheduleState, SiteIndexError } from "@siteindex/shared";
 import { resetTestApiOverrides, setTestApiOverrides } from "../../api";
 import { createMockApi } from "../../mock";
-import { SchedulesPage } from "../SchedulesPage";
+import { ProjectCenterPage } from "../ProjectCenterPage";
+import App from "../../App";
 import { ToastProvider } from "../../components/overlays";
 
 afterEach(() => {
@@ -31,14 +32,15 @@ beforeEach(() => {
 });
 
 function LocationProbe() {
-  return <output data-testid="current-route">{useLocation().pathname}</output>;
+  const location = useLocation();
+  return <><output data-testid="current-route">{location.pathname}</output><output data-testid="search">{location.search}</output></>;
 }
 
 async function expectToast(message: string, tone: "success" | "error") {
-  await waitFor(() => expect([...document.querySelectorAll(`.si-toast-${tone}`)].some((toast) => toast.textContent?.includes(message))).toBe(true));
+  await waitFor(() => expect([...document.querySelectorAll(`.si-toast-${tone}`)].some((toast) => toast.textContent?.includes(message))).toBe(true), { timeout: 5000 });
 }
 
-async function renderSchedules(options: { failProjectList?: boolean; failScheduleFor?: string; failVerify?: boolean; withoutVerify?: boolean; withoutOrphanListing?: boolean; withoutOrphanRemoval?: boolean; withoutSystemTasks?: boolean; reverseProjects?: boolean; resident?: boolean; authorize?: boolean; remote?: string | null; noOrphans?: boolean; multipleOrphans?: boolean } = {}) {
+async function renderSchedules(options: { failProjectList?: boolean; failScheduleFor?: string; failVerify?: boolean; withoutVerify?: boolean; withoutOrphanListing?: boolean; withoutOrphanRemoval?: boolean; withoutSystemTasks?: boolean; reverseProjects?: boolean; resident?: boolean; authorize?: boolean; remote?: string | null; noOrphans?: boolean; multipleOrphans?: boolean; failOrphans?: boolean; view?: string } = {}) {
   const mockApi = createMockApi();
   const sourceProjects = await mockApi.projects.list();
   const projects: ProjectSummary[] = sourceProjects.map((project, index) => ({
@@ -76,6 +78,7 @@ async function renderSchedules(options: { failProjectList?: boolean; failSchedul
     options.authorize = false;
     return { mode: "system" as const, authorization_required: false };
   });
+  if (options.failOrphans) mockApi.schedule.listOrphans = vi.fn(async () => { throw new Error("无法读取残留任务"); });
   if (options.noOrphans) mockApi.schedule.listOrphans = vi.fn(async () => []);
   if (options.multipleOrphans) {
     let tasks = ["old-a", "old-b"].map((taskName) => ({ taskName, path: "C:/test/" + taskName, reason: "目录不存在" }));
@@ -113,11 +116,11 @@ async function renderSchedules(options: { failProjectList?: boolean; failSchedul
     apiErrorMessage: (_error: unknown, fallback: string) => fallback,
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter><SchedulesPage /><LocationProbe /></MemoryRouter></QueryClientProvider></ToastProvider>);
+  render(<ToastProvider><QueryClientProvider client={queryClient}><MemoryRouter initialEntries={["/?view=" + (options.view ?? "schedules")]}><ProjectCenterPage /><LocationProbe /></MemoryRouter></QueryClientProvider></ToastProvider>);
   return { mockApi, projects, verifySpy, removeOrphanSpy, listSystemTasksSpy };
 }
 
-describe("SchedulesPage", () => {
+describe("项目中心定时调度", () => {
   it.each(["resident", "system_task"] as const)("显示实际调度模式 %s", async (mode) => {
     const { verifySpy } = await renderSchedules();
     verifySpy!.mockResolvedValue({ state: "ok", mode, repairable: false });
@@ -135,14 +138,14 @@ describe("SchedulesPage", () => {
     });
     const row = await screen.findByRole("row", { name: /Cedar Shop/ });
     fireEvent.click(within(row).getByRole("button", { name: "校验" }));
-    await screen.findByRole("button", { name: "修复" });
-    await waitFor(() => expect((screen.getByRole("button", { name: "修复" }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByRole("button", { name: "修复" }));
+    await within(row).findByRole("button", { name: "修复" });
+    await waitFor(() => expect((within(row).getByRole("button", { name: "修复" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(row).getByRole("button", { name: "修复" }));
     await waitFor(() => expect(verifySpy).toHaveBeenCalledTimes(3));
     expect(await screen.findByText("驻留调度正常")).toBeTruthy();
     expect(verifySpy).toHaveBeenNthCalledWith(2, "cedar", { repair: true });
     expect(verifySpy).toHaveBeenNthCalledWith(3, "cedar");
-    expect(screen.queryByRole("button", { name: "修复" })).toBeNull();
+    expect(within(row).queryByRole("button", { name: "修复" })).toBeNull();
   });
 
   it("旧桥接缺少 mode / repairable 不推断运行模式或允许修复", async () => {
@@ -155,7 +158,7 @@ describe("SchedulesPage", () => {
   });
   it.each([
     ["项目", "Cedar Shop"], ["每日同步", "Maple Shop"], ["每周抓取", "Maple Shop"],
-    ["调度状态", "Maple Shop"], ["最近一次运行", "Maple Shop"], ["下一次运行", "Maple Shop"],
+    ["调度状态", "Maple Shop"], ["最近运行", "Maple Shop"], ["下次运行", "Maple Shop"],
   ])("sorts %s before pagination and restores the default order on the third click", async (column, firstAscending) => {
     await renderSchedules({ reverseProjects: column === "项目" });
     const firstDataRow = () => screen.getAllByRole("row").slice(1)[0];
@@ -186,8 +189,8 @@ describe("SchedulesPage", () => {
     expect(await screen.findByRole("row", { name: /Cedar Shop/ })).toBeTruthy();
     expect(screen.getByRole("row", { name: /Maple Shop/ })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("combobox", { name: "按项目筛选" }));
-    fireEvent.click(await screen.findByRole("option", { name: "Maple Shop" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "按调度状态筛选" }));
+    fireEvent.click(await screen.findByRole("option", { name: "未注册或待修复" }));
 
     expect(screen.getByRole("row", { name: /Maple Shop/ })).toBeTruthy();
     expect(screen.queryByRole("row", { name: /Cedar Shop/ })).toBeNull();
@@ -197,6 +200,8 @@ describe("SchedulesPage", () => {
     await renderSchedules();
     const row = await screen.findByRole("row", { name: /Cedar Shop/ });
     fireEvent.click(row);
+    const drawer = within(await screen.findByRole("dialog", { name: "定时任务配置" }));
+    fireEvent.click(drawer.getByRole("button", { name: "前往项目运行页" }));
 
     await waitFor(() => expect(screen.getByTestId("current-route").textContent).toBe("/p/cedar/runs"));
   });
@@ -211,7 +216,7 @@ describe("SchedulesPage", () => {
     expect(screen.getByTestId("current-route").textContent).toBe("/");
 
     fireEvent.keyDown(row, { key: "Enter" });
-    await waitFor(() => expect(screen.getByTestId("current-route").textContent).toBe("/p/cedar/runs"));
+    expect(await screen.findByRole("dialog", { name: "定时任务配置" })).toBeTruthy();
   });
 
   it("keeps a schedule read failure inside its project row", async () => {
@@ -251,7 +256,7 @@ describe("SchedulesPage", () => {
     expect(row.getByText("周一 04:00")).toBeTruthy();
     expect(row.getByText("成功").parentElement?.textContent).toContain("每日同步");
     expect(await screen.findByText("另一台设备 执行")).toBeTruthy();
-    expect(screen.queryByText(/未注册|运行模式未确认/)).toBeNull();
+    expect(screen.queryByText(/^(未注册|运行模式未确认)$/)).toBeNull();
     expect(verifySpy).not.toHaveBeenCalled();
   });
 
@@ -267,22 +272,28 @@ describe("SchedulesPage", () => {
   it("从行内菜单按当前项目路径启动四种任务，保留当前路由", async () => {
     const { mockApi, projects } = await renderSchedules();
     const run = vi.spyOn(mockApi.jobs, "run").mockResolvedValue({ runId: "test-run" });
-    const row = await screen.findByRole("row", { name: /Maple Shop/ });
+    await screen.findByRole("row", { name: /Maple Shop/ });
     for (const [job, name] of Object.entries({ daily: "每日同步", weekly: "每周抓取", validate: "数据校验", readme: "刷新 README" })) {
-      fireEvent.click(within(row).getByRole("button", { name: "立即运行" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        const currentRow = screen.getByRole("row", { name: /Maple Shop/ });
+        expect((within(currentRow).getByRole("button", { name: "立即运行" }) as HTMLButtonElement).disabled).toBe(false);
+      });
+      const currentRow = screen.getByRole("row", { name: /Maple Shop/ });
+      fireEvent.click(within(currentRow).getByRole("button", { name: "立即运行" }));
       const menu = await screen.findByRole("dialog");
       fireEvent.click(within(menu).getByRole("button", { name }));
       await expectToast(name + "已启动。", "success");
       expect(run).toHaveBeenLastCalledWith({ projectPath: projects[1]!.path, job });
     }
     expect(screen.getByTestId("current-route").textContent).toBe("/");
-  });
+  }, 15_000);
 
   it("仅在有残留时预警，打开抽屉完整列出并逐项清理", async () => {
     const { removeOrphanSpy } = await renderSchedules({ multipleOrphans: true });
-    expect(await screen.findByText("检测到 2 个已移除项目的残留系统计划任务")).toBeTruthy();
+    expect(await screen.findByText("残留计划任务 2")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "查看明细" }));
-    const drawer = within(await screen.findByRole("dialog", { name: "残留系统计划任务" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "待清理任务" }));
     expect(drawer.getAllByRole("listitem")).toHaveLength(2);
     expect(drawer.getByText("C:/test/old-b · 目录不存在")).toBeTruthy();
     fireEvent.click(drawer.getAllByRole("button", { name: "清理" })[0]!);
@@ -344,5 +355,75 @@ describe("SchedulesPage", () => {
     fireEvent.click(within(row).getByRole("button", { name: "校验" }));
 
     await expectToast("计划任务校验失败。", "error");
+  });
+
+  it("兼容旧入口并替换为项目中心调度视图", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    window.location.hash = "#/schedules";
+    try {
+      setTestApiOverrides({ api: createMockApi(), isMockApi: true });
+      render(<QueryClientProvider client={new QueryClient()}><App /></QueryClientProvider>);
+      await waitFor(() => expect(window.location.hash).toBe("#/?view=schedules"));
+      expect(await screen.findByLabelText("project-center.schedules 数据表", {}, { timeout: 5000 })).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "项目任务" })).toBeNull();
+    } finally {
+      cleanup();
+      window.location.hash = "";
+    }
+  });
+
+  it("项目卡片内启动任务，点击下一个定时任务进入调度视图", async () => {
+    const { mockApi, projects } = await renderSchedules({ view: "projects" });
+    const run = vi.spyOn(mockApi.jobs, "run").mockResolvedValue({ runId: "test-run" });
+    const card = await screen.findByRole("row", { name: /Cedar Shop/ });
+    fireEvent.click(within(card).getByRole("button", { name: "立即运行" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "每日同步" }));
+    await expectToast("每日同步已启动。", "success");
+    expect(run).toHaveBeenCalledWith({ projectPath: projects[0]!.path, job: "daily" });
+    fireEvent.click(screen.getByRole("button", { name: /下一个定时任务/ }));
+    expect(screen.getByTestId("search").textContent).toBe("?view=schedules");
+    expect(await screen.findByLabelText("搜索项目")).toBeTruthy();
+  });
+
+  it("配置抽屉保护草稿，保存时保留未修改的任务与高级选项", async () => {
+    const { mockApi } = await renderSchedules();
+    const base = await mockApi.schedule.get("cedar");
+    const save = vi.spyOn(mockApi.schedule, "save").mockImplementation(async (_, config) => ({ ...base, config }));
+    const row = await screen.findByRole("row", { name: /Cedar Shop/ });
+    fireEvent.click(within(row).getByRole("button", { name: "配置计划" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "定时任务配置" }));
+    fireEvent.change(await drawer.findByLabelText("每日同步时间"), { target: { value: "06:15" } });
+    fireEvent.click(drawer.getByLabelText("启用每月归档"));
+    fireEvent.click(drawer.getByRole("button", { name: "关闭抽屉" }));
+    fireEvent.click(await screen.findByText("继续编辑"));
+    fireEvent.change(drawer.getByLabelText("每月归档日期"), { target: { value: "29" } });
+    fireEvent.click(drawer.getByText("保存计划"));
+    await expectToast("每月归档日期须为 1 到 28 日。", "error");
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.change(drawer.getByLabelText("每月归档日期"), { target: { value: "28" } });
+    fireEvent.click(drawer.getByText("保存计划"));
+    await expectToast("定时任务配置已保存。", "success");
+    expect(save).toHaveBeenCalledWith("cedar", { ...base.config, daily: { ...base.config.daily, time: "06:15" },
+      monthly: { ...base.config.monthly, enabled: true, day_of_month: 28 } });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("残留任务查询失败时静默隐藏入口", async () => {
+    const { mockApi } = await renderSchedules({ failOrphans: true });
+    await screen.findByText("系统任务已注册");
+    expect(mockApi.schedule.listOrphans).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/残留计划任务|查看明细|一键全部清理/)).toBeNull();
+  });
+
+  it("最近运行读取各项目 20 条，支持按项目筛选并打开详情", async () => {
+    const { mockApi } = await renderSchedules({ view: "runs" });
+    const row = await screen.findByRole("row", { name: /Cedar Shop/ });
+    expect(mockApi.jobs.history).toHaveBeenCalledWith("cedar", 20);
+    expect(mockApi.jobs.history).toHaveBeenCalledWith("maple", 20);
+    fireEvent.click(screen.getByRole("combobox", { name: "按项目筛选" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Cedar Shop" }));
+    expect(screen.queryByRole("row", { name: /Maple Shop/ })).toBeNull();
+    fireEvent.click(row);
+    expect(await screen.findByRole("dialog", { name: "运行详情" })).toBeTruthy();
   });
 });

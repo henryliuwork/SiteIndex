@@ -298,8 +298,8 @@ export function AppSettingsPage() {
         <ol className="si-project-migration-steps">
           <li><span aria-hidden="true">①</span><span className="si-sr-only">第 1 步：</span>先在文件管理器里把项目文件夹移到新位置。</li>
           <li><span aria-hidden="true">②</span><span className="si-sr-only">第 2 步：</span>在项目中心移除旧项目（仅取消登记，不删文件）。</li>
-          <li><span aria-hidden="true">③</span><span className="si-sr-only">第 3 步：</span>在项目中心点击“添加已有项目”，选择新位置。添加完成后，到“项目任务”页点“校验”，确认系统计划任务指向新位置；如果提示路径不一致，点“修复”。</li>
-          <li><span aria-hidden="true">④</span><span className="si-sr-only">第 4 步：</span>在“项目任务”页确认计划任务已重新启用。</li>
+          <li><span aria-hidden="true">③</span><span className="si-sr-only">第 3 步：</span>在项目中心点击“添加已有项目”，选择新位置。添加完成后，到“项目中心”的“定时调度”中点“校验”，确认系统计划任务指向新位置；如果提示路径不一致，点“修复”。</li>
+          <li><span aria-hidden="true">④</span><span className="si-sr-only">第 4 步：</span>在“项目中心”的“定时调度”中确认计划任务已重新启用。</li>
         </ol>
       </Card>}
 

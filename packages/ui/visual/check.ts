@@ -897,7 +897,6 @@ async function inspectPage(page: Page): Promise<{
         emptySurface,
         contentSurface,
         errorSurface,
-        scheduleTableMissingStandardScroll: Boolean(document.querySelector(".si-schedules-page table")) && !tables.length,
         tables: tableMetrics,
         clippedCells: clippedCells.slice(0, 12),
         inlineClickTargetCount: clickTargets.length,
@@ -1058,9 +1057,21 @@ async function main(): Promise<void> {
             const findings = await inspectSettingsGroupNavigation(page);
             failures.push(...findings.map((message) => ({ rule: "settings-group-navigation", message })));
           }
-          if (route.path === "/schedules") {
-            const overflow = await page.locator(".si-schedules-page .si-table-scroll").evaluate((el) => el.scrollWidth - el.clientWidth);
-            if (overflow > 0) failures.push({ rule: "schedules-horizontal-scroll", message: `项目任务表格横向溢出 ${overflow}px。` });
+          if (route.name === "project-center" && dataSurfaceState === "table") {
+            const projectTop = await page.locator(".si-project-list").evaluate((el) => el.getBoundingClientRect().top);
+            await page.getByRole("button", { name: "定时调度", exact: true }).click();
+            const table = page.locator('[aria-label="project-center.schedules 数据表"]');
+            await table.locator("tbody tr[data-row-id]").first().waitFor({ state: "visible" });
+            const layout = await table.evaluate(async (el) => {
+              await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+              const scroll = el.querySelector(".si-table-scroll");
+              if (!scroll) throw new Error("调度表格缺少 DataTable 内部滚动区。");
+              return { overflow: scroll.scrollWidth - scroll.clientWidth, top: el.getBoundingClientRect().top };
+            });
+            if (layout.overflow > 0) failures.push({ rule: "schedules-horizontal-scroll", message: `调度表格横向溢出 ${layout.overflow}px。` });
+            if (Math.abs(projectTop - layout.top) > 1) failures.push({ rule: "schedules-table-shift", message: `切换定时调度后表格纵向偏移 ${layout.top - projectTop}px。` });
+            await page.getByRole("button", { name: "项目列表", exact: true }).click();
+            await page.locator(".si-project-list .si-table-scroll").waitFor({ state: "visible" });
           }
           if (route.path === "/skills") {
             await page.locator(".si-skill-choice").filter({ hasText: "stock-report" }).click();
@@ -1175,7 +1186,6 @@ async function main(): Promise<void> {
             emptySurface: boolean;
             contentSurface: boolean;
             errorSurface: boolean;
-            scheduleTableMissingStandardScroll: boolean;
             tables: Array<{ overflowY: string; bottomInViewport: boolean; checkViewport: boolean; expectsPagination: boolean; hasPagination: boolean; paginationBottom: number | null; paginationInViewport: boolean; hasPageSizeControl: boolean }>;
             clippedCells: string[];
             inlineClickMisses: string[];
@@ -1226,7 +1236,6 @@ async function main(): Promise<void> {
           if (values.numericAlignedColumnCount > 0 && values.numericAlignmentFindings.length) {
             failures.push({ rule: "numeric-column-alignment", message: values.numericAlignmentFindings.join("；") });
           }
-          if (values.scheduleTableMissingStandardScroll) failures.push({ rule: "table-scroll", message: "定时任务表格尚未接入 DataTable 的内部滚动区。" });
           if (values.tableCount && values.tables.some((table) => table.overflowY !== "auto" && table.overflowY !== "scroll")) {
             failures.push({ rule: "table-scroll", message: "表格滚动区的 overflow-y 不是 auto/scroll。" });
           }
