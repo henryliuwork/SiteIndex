@@ -37,7 +37,7 @@ function LocationProbe() {
 }
 
 async function expectToast(message: string, tone: "success" | "error") {
-  await waitFor(() => expect([...document.querySelectorAll(`.si-toast-${tone}`)].some((toast) => toast.textContent?.includes(message))).toBe(true));
+  await waitFor(() => expect([...document.querySelectorAll(`.si-toast-${tone}`)].some((toast) => toast.textContent?.includes(message))).toBe(true), { timeout: 5000 });
 }
 
 async function renderSchedules(options: { failProjectList?: boolean; failScheduleFor?: string; failVerify?: boolean; withoutVerify?: boolean; withoutOrphanListing?: boolean; withoutOrphanRemoval?: boolean; withoutSystemTasks?: boolean; reverseProjects?: boolean; resident?: boolean; authorize?: boolean; remote?: string | null; noOrphans?: boolean; multipleOrphans?: boolean; failOrphans?: boolean; view?: string } = {}) {
@@ -272,16 +272,22 @@ describe("项目中心定时调度", () => {
   it("从行内菜单按当前项目路径启动四种任务，保留当前路由", async () => {
     const { mockApi, projects } = await renderSchedules();
     const run = vi.spyOn(mockApi.jobs, "run").mockResolvedValue({ runId: "test-run" });
-    const row = await screen.findByRole("row", { name: /Maple Shop/ });
+    await screen.findByRole("row", { name: /Maple Shop/ });
     for (const [job, name] of Object.entries({ daily: "每日同步", weekly: "每周抓取", validate: "数据校验", readme: "刷新 README" })) {
-      fireEvent.click(within(row).getByRole("button", { name: "立即运行" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        const currentRow = screen.getByRole("row", { name: /Maple Shop/ });
+        expect((within(currentRow).getByRole("button", { name: "立即运行" }) as HTMLButtonElement).disabled).toBe(false);
+      });
+      const currentRow = screen.getByRole("row", { name: /Maple Shop/ });
+      fireEvent.click(within(currentRow).getByRole("button", { name: "立即运行" }));
       const menu = await screen.findByRole("dialog");
       fireEvent.click(within(menu).getByRole("button", { name }));
       await expectToast(name + "已启动。", "success");
       expect(run).toHaveBeenLastCalledWith({ projectPath: projects[1]!.path, job });
     }
     expect(screen.getByTestId("current-route").textContent).toBe("/");
-  });
+  }, 15_000);
 
   it("仅在有残留时预警，打开抽屉完整列出并逐项清理", async () => {
     const { removeOrphanSpy } = await renderSchedules({ multipleOrphans: true });

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
 import { jobLabels, ScheduleDrawer } from "./schedule-drawer";
 import type { ListQuery, ProjectSummary, RunLog, ScheduleState, ScheduleVerification, ScheduleRuntimeStatus } from "@siteindex/shared";
@@ -184,9 +184,11 @@ export function useScheduler() {
       setAuthorizing(false);
     }
   };
-  const runVerification = async (projectId: string, repair = false) => {
+  const checkingIdsRef = useRef(new Set<string>());
+  const runVerification = useCallback(async (projectId: string, repair = false) => {
     const verify = api.schedule.verify;
-    if (!verify || verificationByProject[projectId]?.checking) return;
+    if (!verify || checkingIdsRef.current.has(projectId)) return;
+    checkingIdsRef.current.add(projectId);
     setVerificationByProject((current) => ({
       ...current,
       [projectId]: { ...current[projectId], result: current[projectId]?.result ?? null, checking: true, error: "" },
@@ -214,8 +216,10 @@ export function useScheduler() {
         },
       }));
       toast.error(message);
+    } finally {
+      checkingIdsRef.current.delete(projectId);
     }
-  };
+  }, [queryClient, toast]);
   const runtimeStatus = runtimeStatusQuery.data;
   const controls = <>
     {runtimeStatusQuery.isError && <Chip tone="warn">调度模式读取失败</Chip>}
@@ -261,14 +265,14 @@ export function ScheduleTable({ projects, schedules, histories, scheduler }: {
       historyLoading: Boolean(historyQuery?.isLoading),
     };
   });
-  const statusGroup = (row: ScheduleProjectRow) => {
+  const statusGroup = useCallback((row: ScheduleProjectRow) => {
     if (row.project.is_runner === false) return "remote";
     const check = verificationByProject[row.project.id];
     if (row.scheduleError || check?.error) return "repair";
     if (!row.schedule) return "loading";
     if (check?.result) return check.result.state === "ok" ? "enabled" : "repair";
     return row.schedule.registered ? "enabled" : "repair";
-  };
+  }, [verificationByProject]);
   const filtered = rows.filter((row) =>
     (filter === "all" || statusGroup(row) === filter)
     && `${row.project.name} ${row.project.domain}`.toLowerCase().includes(search.toLowerCase()));
@@ -287,7 +291,7 @@ export function ScheduleTable({ projects, schedules, histories, scheduler }: {
   const pageRows = query.pageSize === 0 ? sortedRows : sortedRows.slice((query.page - 1) * query.pageSize, query.page * query.pageSize);
   const selected = rows.find((row) => row.project.id === selectedId);
 
-  const columns: ColumnDef<ScheduleProjectRow, unknown>[] = [
+  const columns = useMemo<ColumnDef<ScheduleProjectRow, unknown>[]>(() => [
     {
       id: "project", accessorFn: (row) => `${row.project.name} ${row.project.domain}`, header: "项目", enableHiding: false,
       meta: { width: 156, grow: 2, minWidth: 128, text: "clamp2" },
@@ -351,29 +355,32 @@ export function ScheduleTable({ projects, schedules, histories, scheduler }: {
       const canRepair = local && !row.original.scheduleError && statusGroup(row.original) === "repair"
         && verification?.result?.repairable !== false;
       const canVerify = typeof api.schedule.verify === "function";
-      return <div className="si-center-schedule-actions">
+      return <div className="si-center-schedule-actions" onClick={(event) => event.stopPropagation()}>
         {local && <RunMenu project={project} />}
         {canVerify && <Button size="small" disabled={checking} onClick={(event) => { event.stopPropagation(); void runVerification(project.id); }}>{checking ? "校验中…" : "校验"}</Button>}
         {canVerify && canRepair && <Button size="small" variant="primary" disabled={checking} onClick={(event) => { event.stopPropagation(); void runVerification(project.id, true); }}>{checking ? "修复中…" : "修复"}</Button>}
         <Button size="small" onClick={() => setSelectedId(project.id)}>配置计划</Button>
       </div>;
     } },
-  ];
+  ], [runVerification, runtimeStatus?.mode, statusGroup, verificationByProject]);
 
   // DataTable 仅会放大列宽。窄窗口先使用契约最小宽度，再由 grow 分配剩余空间。
   const baseWidth = columns.reduce((sum, column) => sum + (column.meta?.defaultHidden ? 0 : column.meta?.width ?? 0), 0);
   useLayoutEffect(() => {
     const scroll = container.current?.querySelector(".si-table-scroll");
     if (!scroll || typeof ResizeObserver === "undefined") return;
-    const measure = () => setCompact(scroll.clientWidth < baseWidth);
+    const measure = () => setCompact((prev) => {
+      const next = scroll.clientWidth < baseWidth;
+      return prev === next ? prev : next;
+    });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(scroll);
     return () => observer.disconnect();
   }, [baseWidth]);
-  const displayColumns = compact ? columns.map((column) => ({
+  const displayColumns = useMemo(() => compact ? columns.map((column) => ({
     ...column, meta: { ...column.meta, width: column.meta?.minWidth },
-  })) : columns;
+  })) : columns, [columns, compact]);
 
   return <section className="si-center-schedules" aria-label="定时调度" ref={container}>
     <DataTable tableId="project-center.schedules" height="fill" rowHeight={76}
