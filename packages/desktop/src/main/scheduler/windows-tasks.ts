@@ -60,6 +60,7 @@ type ElevatedScriptRunner = (scriptPath: string, resultPath: string) => Promise<
 interface WindowsTaskRegistrarOptions {
   userId?: string;
   runCommand?: CommandRunner;
+  queryComTasks?: () => Promise<ComTask[]>;
   runElevatedScript?: ElevatedScriptRunner;
   beforeElevation?: () => Promise<void>;
   temporaryDirectory?: string;
@@ -67,6 +68,7 @@ interface WindowsTaskRegistrarOptions {
 
 interface CommandError extends Error {
   code?: number | string;
+  exitCode?: number;
   detail?: string;
   stdout?: string;
   stderr?: string;
@@ -162,7 +164,7 @@ function toBytes(value: unknown): Uint8Array {
   return typeof value === "string" ? new TextEncoder().encode(value) : new Uint8Array();
 }
 
-async function runCommand(file: string, args: string[]): Promise<string> {
+export async function runWindowsConsoleCommand(file: string, args: string[]): Promise<string> {
   const codePage = await currentCodePage();
   try {
     const { stdout } = await execFileAsync(file, args, {
@@ -175,15 +177,100 @@ async function runCommand(file: string, args: string[]): Promise<string> {
     const commandError = error as { code?: number | string; stdout?: unknown; stderr?: unknown };
     const stdout = decodeConsoleOutput(toBytes(commandError.stdout), codePage);
     const stderr = decodeConsoleOutput(toBytes(commandError.stderr), codePage);
-    const detail = [stdout, stderr].filter(Boolean).join("\n");
+    const exitCode = typeof commandError.code === "number" ? commandError.code : undefined;
     throw Object.assign(new Error(`${file} 执行失败。`), {
       code: commandError.code,
-      detail,
+      exitCode,
+      command: [file, ...args],
       stdout,
       stderr,
       cause: error,
     });
   }
+}
+
+export interface ComTask {
+  taskName: string;
+  name: string;
+  path: string;
+  state: number | string;
+  xml: string;
+  lastRunTime: string | null;
+  nextRunTime: string | null;
+  lastTaskResult: number | null;
+}
+
+function runTaskCom(script: string, runner: CommandRunner): Promise<string> {
+  const command = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+try {
+  $svc = New-Object -ComObject 'Schedule.Service'
+  $svc.Connect()
+  $root = $svc.GetFolder('\\')
+  $folder = $null
+  try { $folder = $svc.GetFolder('\\SiteIndex') } catch {
+    $e = $_.Exception.GetBaseException()
+    if ($e -isnot [IO.FileNotFoundException] -and $e.HResult -ne 0x80070002) { throw }
+  }
+  ${script}
+} catch {
+  $e = $_.Exception.GetBaseException()
+  [Console]::Error.WriteLine(('Schedule.Service 0x{0:X8}: {1}' -f $e.HResult, $e.Message))
+  exit 1
+}`;
+  return runner("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command]);
+}
+
+export async function querySiteIndexTasksViaCom(runner: CommandRunner = runWindowsConsoleCommand): Promise<ComTask[]> {
+  const output = await runTaskCom(`
+  function TaskTime($time) {
+    if ($time -and $time.Year -gt 1900) { $time.ToUniversalTime().ToString('o') }
+  }
+  $tasks = @(
+    if ($folder) { $folder.GetTasks(1) }
+    $root.GetTasks(1) | Where-Object { $_.Name -like 'SiteIndex*' }
+  )
+  $rows = @(foreach ($task in $tasks) {
+    [pscustomobject]@{
+      taskName = $task.Path; name = $task.Name; path = $task.Path
+      state = [int]$task.State; xml = $task.Xml
+      lastRunTime = TaskTime $task.LastRunTime; nextRunTime = TaskTime $task.NextRunTime
+      lastTaskResult = $task.LastTaskResult
+    }
+  })
+  ConvertTo-Json -InputObject $rows -Compress`, runner);
+  const rows = JSON.parse(output);
+  if (!Array.isArray(rows) || !rows.every((row) => typeof row?.taskName === "string" && typeof row.xml === "string")) {
+    throw new Error("计划任务服务返回的数据格式无效。");
+  }
+  return rows;
+}
+
+// Pass data separately from PowerShell syntax, including task names containing quotes.
+function comValue(value: string): string {
+  return `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(value).toString("base64")}'))`;
+}
+
+function comTarget(taskName: string, create: boolean): string {
+  const name = taskName.replace(/^\\/, "");
+  if (!/^siteindex(?:\\[^\\/\r\n]+|[^\\/\r\n]*)$/i.test(name)) throw new Error("计划任务名称无效。");
+  const nested = name.includes("\\");
+  const select = !nested ? "$folder = $root" : create
+    ? "if (!$folder) { try { $folder = $root.CreateFolder('SiteIndex') } catch { $folder = $svc.GetFolder('\\SiteIndex') } }"
+    : "if (!$folder) { return }";
+  return `${select}\n  $leafName = ${comValue(path.win32.basename(name))}`;
+}
+
+export async function registerWindowsTaskViaCom(taskName: string, xml: string, runner: CommandRunner = runWindowsConsoleCommand): Promise<void> {
+  await runTaskCom(`${comTarget(taskName, true)}
+  $xml = ${comValue(xml)}
+  $null = $folder.RegisterTask($leafName, $xml, 6, $null, $null, 3)`, runner);
+}
+
+export async function deleteWindowsTaskViaCom(taskName: string, runner: CommandRunner = runWindowsConsoleCommand): Promise<void> {
+  await runTaskCom(`${comTarget(taskName, false)}
+  $folder.DeleteTask($leafName, 0)`, runner);
 }
 
 function escapeXml(value: string): string {
@@ -269,19 +356,25 @@ export function windowsTaskXmlBytes(xml: string): Uint8Array {
   return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(xml, "utf16le")]);
 }
 
+function commandOutput(value: CommandError): string {
+  return [value?.detail, value?.stderr, value?.stdout].filter(Boolean).join("\n");
+}
+
 function isAccessDenied(error: unknown): boolean {
   const value = error as CommandError;
-  const detail = `${value?.message ?? ""}\n${value?.detail ?? ""}`;
-  const containsUndecodableOutput = detail.includes("\uFFFD");
+  const output = commandOutput(value);
+  const code = value?.exitCode ?? value?.code;
   return (
-    /0x80070005|0x5\b|access is denied|拒绝访问/i.test(detail) ||
-    (value?.code === 1 && (!value.detail?.trim() || containsUndecodableOutput))
+    code === 5 || code === "EACCES" || code === "EPERM" ||
+    /0x80070005|0x5\b|access (?:is )?denied|拒绝访问/i.test(`${value?.message}\n${output}`) ||
+    (code === 1 && (!output.trim() || output.includes("\uFFFD")))
   );
 }
 
 export function isWindowsTaskMissing(error: unknown): boolean {
   const value = error as CommandError;
-  const detail = `${value?.message ?? ""}\n${value?.detail ?? ""}`;
+  if (value?.code === "ENOENT") return false; // Missing executable, not a missing task.
+  const detail = `${value?.message ?? ""}\n${commandOutput(value)}`;
   return /0x80070002|cannot find the file specified|cannot find the path specified|does not exist|not found|找不到|不存在/i.test(
     detail,
   );
@@ -623,7 +716,7 @@ if (-not $result.success) { exit 1 }
 async function runElevatedScript(scriptPath: string, resultPath: string): Promise<void> {
   const argumentsText = `-NoProfile -ExecutionPolicy Bypass -File "${scriptPath}" -ResultPath "${resultPath}"`;
   const command = `$process = Start-Process -FilePath 'powershell.exe' -ArgumentList ${escapePowerShell(argumentsText)} -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $process.ExitCode`;
-  await runCommand("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command]).catch(() => undefined);
+  await runWindowsConsoleCommand("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command]).catch(() => undefined);
 }
 
 async function applyNormalOperations(
@@ -644,16 +737,26 @@ async function applyNormalOperations(
     await mapWithConcurrency(group, 4, async (operation, index) => {
       try {
         if (action === "delete") {
-          await runner("schtasks.exe", ["/Delete", "/TN", operation.name, "/F"]).catch((error: unknown) => {
-            if (!isWindowsTaskMissing(error)) throw error;
-          });
+          try {
+            await runner("schtasks.exe", ["/Delete", "/TN", operation.name, "/F"]);
+          } catch (error) {
+            if (isWindowsTaskMissing(error)) return;
+            if (isAccessDenied(error)) throw error;
+            await deleteWindowsTaskViaCom(operation.name, runner);
+          }
           return;
         }
         if (!operation.xml) throw new Error(`任务 ${operation.name} 缺少 XML。`);
         const xmlPath = path.join(temporaryDirectory, `task-${index}.xml`);
         await writeFile(xmlPath, windowsTaskXmlBytes(operation.xml));
-        await runner("schtasks.exe", ["/Create", "/TN", operation.name, "/XML", xmlPath, "/F"]);
+        try {
+          await runner("schtasks.exe", ["/Create", "/TN", operation.name, "/XML", xmlPath, "/F"]);
+        } catch (error) {
+          if (isWindowsTaskMissing(error) || isAccessDenied(error)) throw error;
+          await registerWindowsTaskViaCom(operation.name, operation.xml, runner);
+        }
       } catch (error) {
+        if (action === "delete" && isWindowsTaskMissing(error)) return;
         if (isAccessDenied(error)) accessDenied.push(operation);
         else if (!hasFailure) {
           hasFailure = true;
@@ -665,16 +768,6 @@ async function applyNormalOperations(
   }
 
   return accessDenied;
-}
-
-async function taskExists(name: string, runner: CommandRunner): Promise<boolean> {
-  try {
-    await runner("schtasks.exe", ["/Query", "/TN", name, "/XML"]);
-    return true;
-  } catch (error) {
-    if (isWindowsTaskMissing(error)) return false;
-    throw error;
-  }
 }
 
 function taskNameKey(taskName: string): string {
@@ -740,18 +833,59 @@ export function parseWindowsTaskRuntimeCsv(output: string): WindowsTaskRuntimeRo
     }));
 }
 
-async function existingTaskNames(names: string[], runner: CommandRunner): Promise<Set<string>> {
+// One snapshot per operation. Concurrent XML reads share the same COM query.
+export function createWindowsTaskReader(
+  runner: CommandRunner,
+  queryComTasks = () => querySiteIndexTasksViaCom(runner),
+  orphanScan = false,
+) {
+  let snapshot: Promise<Map<string, ComTask>> | undefined;
+  function viaCom() {
+    snapshot ??= queryComTasks().then((tasks) => new Map(tasks.map((task) => [taskNameKey(task.taskName), task])));
+    return snapshot;
+  }
+  return {
+    async list(verbose: boolean): Promise<WindowsTaskRuntimeRow[]> {
+      try {
+        const args = ["/Query", "/FO", "CSV", ...(verbose ? ["/V"] : []), "/NH"];
+        return parseWindowsTaskRuntimeCsv(await runner("schtasks.exe", args));
+      } catch (error) {
+        if (!orphanScan && (isWindowsTaskMissing(error) || isAccessDenied(error))) throw error;
+        const tasks = await viaCom();
+        return [...tasks.values()].map((task) => ({
+          taskName: task.taskName,
+          status: task.state === 1 ? "Disabled" : task.state === 4 ? "Running" : String(task.state),
+          lastRunTime: task.lastRunTime,
+          nextRunTime: task.nextRunTime,
+          lastResult: task.lastTaskResult == null ? null : String(task.lastTaskResult),
+        }));
+      }
+    },
+    async xml(name: string): Promise<string | null> {
+      if (!snapshot) {
+        try {
+          return await runner("schtasks.exe", ["/Query", "/TN", name, "/XML"]);
+        } catch (error) {
+          if (!orphanScan && isWindowsTaskMissing(error)) return null;
+          if (!orphanScan && isAccessDenied(error)) throw error;
+        }
+      }
+      return (await viaCom()).get(taskNameKey(name))?.xml ?? null;
+    },
+  };
+}
+
+async function existingTaskNames(names: string[], reader: ReturnType<typeof createWindowsTaskReader>): Promise<Set<string>> {
   if (names.length === 0) return new Set();
   try {
-    const output = await runner("schtasks.exe", ["/Query", "/FO", "CSV", "/NH"]);
-    const existing = new Set(parseWindowsTaskNamesCsv(output).map(taskNameKey));
+    const existing = new Set((await reader.list(false)).map(({ taskName }) => taskNameKey(taskName)));
     return new Set(names.filter((name) => existing.has(taskNameKey(name))));
   } catch (error) {
     if (isWindowsTaskMissing(error)) return new Set();
     if (!isAccessDenied(error)) throw error;
     const results = await mapWithConcurrency(names, 4, async (name) => {
       try {
-        return await taskExists(name, runner);
+        return (await reader.xml(name)) !== null;
       } catch (queryError) {
         if (isAccessDenied(queryError)) return true;
         throw queryError;
@@ -762,7 +896,7 @@ async function existingTaskNames(names: string[], runner: CommandRunner): Promis
 }
 
 export function createWindowsTaskRegistrar(options: WindowsTaskRegistrarOptions = {}): WindowsTaskRegistrar {
-  const runner = options.runCommand ?? runCommand;
+  const runner = options.runCommand ?? runWindowsConsoleCommand;
   const runElevated = options.runElevatedScript ?? runElevatedScript;
   const temporaryDirectory = options.temporaryDirectory ?? tmpdir();
 
@@ -808,8 +942,9 @@ export function createWindowsTaskRegistrar(options: WindowsTaskRegistrarOptions 
       const deleteNames = [...new Set([...previousNames, ...obsoleteNames])]
         .filter((name) => !desiredNameKeys.has(taskNameKey(name)))
         .sort();
+      const reader = createWindowsTaskReader(runner, options.queryComTasks);
       const namesInSystem = await measureSchedulerPhase(onTiming, "scheduler.task_list", () =>
-        existingTaskNames(deleteNames, runner),
+        existingTaskNames(deleteNames, reader),
       );
       const operations: WindowsTaskOperation[] = [...namesInSystem].map((name) => ({ action: "delete", name }));
       const userId = definitions.size > 0 ? (options.userId ?? (await runner("whoami.exe", [])).trim()) : "";
@@ -820,7 +955,7 @@ export function createWindowsTaskRegistrar(options: WindowsTaskRegistrarOptions 
       const existingQueries = await measureSchedulerPhase(onTiming, "scheduler.task_query", () =>
         mapWithConcurrency([...definitions], 4, async ([name, definition]) => {
           try {
-            const existingXml = await runner("schtasks.exe", ["/Query", "/TN", name, "/XML"]);
+            const existingXml = await reader.xml(name);
             return { name, definition, existingXml };
           } catch (error) {
             if (isWindowsTaskMissing(error) || isAccessDenied(error)) return { name, definition, existingXml: null };

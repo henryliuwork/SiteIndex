@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, screen, session, shell } from "electron";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadAppContent } from "./renderer-loader.js";
@@ -273,7 +273,11 @@ export function createWindowManager(options: WindowManagerOptions) {
     let normalBounds = readWindowBounds();
     maximizedOnFirstShow = false;
 
+    const iconPath = process.platform === "win32"
+      ? (app.isPackaged ? join(process.resourcesPath, "icon.ico") : join(app.getAppPath(), "build", "icon.ico"))
+      : undefined;
     const window = new BrowserWindow({
+      ...(iconPath && existsSync(iconPath) ? { icon: iconPath } : {}),
       ...normalBounds,
       minWidth: MIN_WINDOW_WIDTH,
       minHeight: MIN_WINDOW_HEIGHT,

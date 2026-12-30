@@ -16,6 +16,43 @@ afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
 
+it("packages a 512px RGBA icon and seven correctly framed Windows icon sizes outside the UI", async () => {
+  const { build } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  expect(build.icon).toBe("build/icon.png");
+  expect(build.win.icon).toBe("build/icon.ico");
+  expect(build.nsis).toMatchObject({
+    installerIcon: build.win.icon, uninstallerIcon: build.win.icon, installerHeaderIcon: build.win.icon,
+  });
+  expect(build.extraResources).toContainEqual({ from: "build-resources/icon.ico", to: "icon.ico" });
+  function checkPng(bytes: Buffer, size: number) {
+    expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20), bytes[24], bytes[25]]).toEqual([size, size, 8, 6]);
+    expect(bytes.subarray(-8, -4).toString()).toBe("IEND");
+  }
+  checkPng(await readFile(new URL("../build/icon.png", import.meta.url)), 512);
+  const ico = await readFile(new URL("../build/icon.ico", import.meta.url));
+  expect(ico.subarray(0, 6).toString("hex")).toBe("000001000700");
+  let offset = 6 + 16 * 7;
+  for (const [index, size] of [16, 24, 32, 48, 64, 128, 256].entries()) {
+    const entry = 6 + index * 16;
+    expect([ico[entry] || 256, ico[entry + 1] || 256]).toEqual([size, size]);
+    expect([ico.readUInt16LE(entry + 4), ico.readUInt16LE(entry + 6)]).toEqual([1, 32]);
+    expect(ico.readUInt32LE(entry + 12)).toBe(offset);
+    const length = ico.readUInt32LE(entry + 8);
+    const frame = ico.subarray(offset, offset + length);
+    if (size === 256) checkPng(frame, size);
+    else {
+      expect([frame.readUInt32LE(0), frame.readInt32LE(4), frame.readInt32LE(8)]).toEqual([40, size, size * 2]);
+      expect([frame.readUInt16LE(12), frame.readUInt16LE(14)]).toEqual([1, 32]);
+      expect(length).toBe(40 + size * (size * 4 + Math.ceil(size / 32) * 4));
+      expect(frame[43]).toBe(0);
+      expect(frame[40 + size * size * 4]! & 128).toBe(128);
+    }
+    offset += length;
+  }
+  expect(offset).toBe(ico.length);
+});
+
 describe("installed UI resources", () => {
   it("includes the UI copy in app.asar as a recovery path", async () => {
     const desktopPackage = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as {

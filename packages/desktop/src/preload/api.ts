@@ -277,6 +277,7 @@ export function createApiBridge(transport: IpcTransport): SiteIndexApi {
       targets: (...args) => invoke<SiteIndexApi["skills"]["targets"]>("skills.targets", ...args),
       install: (...args) => invoke<SiteIndexApi["skills"]["install"]>("skills.install", ...args),
       syncAllProjects: () => invoke<SiteIndexApi["skills"]["syncAllProjects"]>("skills.syncAllProjects"),
+      cleanRetired: () => invoke<NonNullable<SiteIndexApi["skills"]["cleanRetired"]>>("skills.cleanRetired"),
     },
     shell: {
       openPath: (...args) => invoke<SiteIndexApi["shell"]["openPath"]>("shell.openPath", ...args),

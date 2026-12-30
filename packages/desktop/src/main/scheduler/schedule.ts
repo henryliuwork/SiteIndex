@@ -11,6 +11,9 @@ import { mapWithConcurrency } from "./concurrency.js";
 import { scheduleErrorDetail } from "../error-detail.js";
 import {
   createWindowsTaskRegistrar,
+  createWindowsTaskReader,
+  runWindowsConsoleCommand,
+  type ComTask,
   windowsRootTaskName,
   windowsTaskName,
   windowsTaskDifferences,
@@ -19,8 +22,6 @@ import {
   parseWindowsUserSid,
   isWindowsUserSid,
   isWindowsTaskMissing,
-  parseWindowsTaskNamesCsv,
-  parseWindowsTaskRuntimeCsv,
   WINDOWS_SCHEDULED_JOBS,
   type WindowsTaskDefinition,
   type WindowsTaskDifference,
@@ -186,13 +187,9 @@ function taskIdentity(taskName: string): string | null {
 
 function parseWindowsTaskName(taskName: string): { projectId: string; job: ScheduledJob } | null {
   const normalized = taskName.replace(/^\\+/, "");
-  const lower = normalized.toLowerCase();
-  const suffix = lower.startsWith("siteindex\\")
-    ? normalized.slice("siteindex\\".length)
-    : lower.startsWith("siteindex - ")
-      ? normalized.slice("siteindex - ".length)
-      : null;
-  if (suffix === null) return null;
+  const prefix = /^siteindex(?:\\|\s*-\s*)/i.exec(normalized);
+  if (!prefix) return null;
+  const suffix = normalized.slice(prefix[0].length);
   for (const job of SCHEDULED_JOBS) {
     const ending = `-${job}`;
     if (suffix.toLowerCase().endsWith(ending)) return { projectId: suffix.slice(0, -ending.length), job };
@@ -387,20 +384,7 @@ export function projectPathFromWindowsTaskXml(xml: string): string | null {
 }
 
 function projectIdFromTaskName(taskName: string): string | null {
-  const normalized = taskName.replace(/^\\+/, "");
-  const lower = normalized.toLowerCase();
-  const prefix = lower.startsWith("siteindex\\")
-    ? normalized.slice(0, "siteindex\\".length)
-    : lower.startsWith("siteindex - ")
-      ? normalized.slice(0, "siteindex - ".length)
-      : null;
-  if (!prefix) return null;
-  const suffix = normalized.slice(prefix.length);
-  for (const job of WINDOWS_SCHEDULED_JOBS) {
-    const ending = `-${job}`;
-    if (suffix.toLowerCase().endsWith(ending)) return suffix.slice(0, -ending.length);
-  }
-  return null;
+  return parseWindowsTaskName(taskName)?.projectId ?? null;
 }
 
 function sameWindowsPath(left: string, right: string): boolean {
@@ -487,19 +471,21 @@ export function createSystemScheduler(options: {
   uid?: number;
   runtimeStatePath?: string;
   runCommand?: (file: string, args: string[]) => Promise<string>;
+  queryComTasks?: () => Promise<ComTask[]>;
   windowsTaskRegistrar?: WindowsTaskRegistrar;
   beforeElevation?: () => Promise<void>;
   /** Test seam; production uses Core's best-effort known-cloud classifier. */
   inspectStorageLocation?: typeof inspectProjectStorageLocation;
 }): SystemScheduler {
   const platform = options.platform ?? process.platform;
-  const runCommand = options.runCommand ?? execute;
+  const runCommand = options.runCommand ?? (platform === "win32" ? runWindowsConsoleCommand : execute);
+  const windowsReader = (orphanScan = false) => createWindowsTaskReader(runCommand, options.queryComTasks, orphanScan);
   const homeDirectory = options.homeDirectory ?? homedir();
   const uid = options.uid ?? (typeof process.getuid === "function" ? process.getuid() : 0);
   const agentDirectory = path.join(homeDirectory, "Library", "LaunchAgents");
   const windowsTaskRegistrar =
     options.windowsTaskRegistrar ??
-    createWindowsTaskRegistrar({ runCommand, beforeElevation: options.beforeElevation });
+    createWindowsTaskRegistrar({ runCommand, queryComTasks: options.queryComTasks, beforeElevation: options.beforeElevation });
   const inspectStorageLocation = options.inspectStorageLocation ?? inspectProjectStorageLocation;
   const runtimeState: PersistedWindowsScheduleState = {
     mode: "system",
@@ -658,15 +644,17 @@ export function createSystemScheduler(options: {
           return { state: "ok", mode, repairable: false, message: "当前为软件驻留调度，无系统任务。" };
         }
         const userId = (await runCommand("whoami.exe", [])).trim();
+        const reader = windowsReader();
         let currentSid: Promise<string | null> | null = null;
         for (const job of WINDOWS_SCHEDULED_JOBS) {
           const expected = project.isThisDevice && project.config[job].enabled;
-          const names = [windowsTaskName(project.projectId, job), windowsRootTaskName(project.projectId, job)];
+          const names = [windowsTaskName(project.projectId, job), windowsRootTaskName(project.projectId, job),
+            `SiteIndex-${project.projectId}-${job}`];
           let foundXml: string | null = null;
           for (const name of names) {
             try {
-              foundXml = await runCommand("schtasks.exe", ["/Query", "/TN", name, "/XML"]);
-              break;
+              foundXml = await reader.xml(name);
+              if (foundXml) break;
             } catch (error) {
               if (!isWindowsTaskMissing(error)) {
                 const errorDetail = scheduleErrorDetail("schedule.verify", error,
@@ -759,15 +747,16 @@ export function createSystemScheduler(options: {
   }
 
   async function listWindowsSystemTasks(projects: SystemTaskProjectDefinition[]): Promise<SystemTaskRow[]> {
-    const output = await runCommand("schtasks.exe", ["/Query", "/FO", "CSV", "/V", "/NH"]);
+    const reader = windowsReader();
     const projectById = new Map(projects.map((project) => [project.projectId.toLowerCase(), project]));
-    const runtimeRows = parseWindowsTaskRuntimeCsv(output);
+    const runtimeRows = await reader.list(true);
     return mapWithConcurrency(runtimeRows, 4, async (runtime): Promise<SystemTaskRow | null> => {
       let xml: string | null = null;
       let inspection: ReturnType<typeof inspectWindowsTaskXml> | null = null;
       let xmlError: string | null = null;
       try {
-        xml = await runCommand("schtasks.exe", ["/Query", "/TN", runtime.taskName, "/XML"]);
+        xml = await reader.xml(runtime.taskName);
+        if (!xml) throw new Error("计划任务不存在。");
         inspection = inspectWindowsTaskXml(xml);
       } catch (error) {
         xmlError = error instanceof Error ? error.message : String(error);
@@ -964,13 +953,15 @@ export function createSystemScheduler(options: {
             .filter((projectId): projectId is string => Boolean(projectId)),
         ),
       ].filter((projectId) => !Object.keys(projectPaths).some((id) => id.toLowerCase() === projectId.toLowerCase()));
+      const reader = windowsReader();
       await mapWithConcurrency(unknownProjectIds, 4, async (projectId) => {
         const taskName = state.registered_task_names.find(
           (name) => projectIdFromTaskName(name)?.toLowerCase() === projectId.toLowerCase(),
         );
         if (!taskName) return;
         try {
-          const xml = await runCommand("schtasks.exe", ["/Query", "/TN", taskName, "/XML"]);
+          const xml = await reader.xml(taskName);
+          if (!xml) return;
           const projectPath = projectPathFromWindowsTaskXml(xml);
           if (projectPath) projectPaths[projectId] = projectPath;
         } catch {
@@ -1185,16 +1176,21 @@ export function createSystemScheduler(options: {
     async listOrphans(projects) {
       if (platform !== "win32") return [];
       const activePaths = new Set(projects.map(({ projectPath }) => pathKey(projectPath)));
-      const output = await runCommand("schtasks.exe", ["/Query", "/FO", "CSV", "/NH"]);
-      const taskNames = parseWindowsTaskNamesCsv(output);
+      const state = await loadRuntimeState();
+      const cached = () => state.orphaned_tasks.filter((task) => !activePaths.has(pathKey(task.path)));
+      if (state.mode === "resident" && !options.runCommand) return cached();
+      const reader = windowsReader(true);
+      const tasks = await reader.list(false).catch(() => null);
+      if (!tasks) return cached();
       const orphans: { taskName: string; path: string; reason: string }[] = [];
-      for (const taskName of taskNames) {
-        let xml: string;
+      for (const { taskName } of tasks) {
+        let xml: string | null;
         try {
-          xml = await runCommand("schtasks.exe", ["/Query", "/TN", taskName, "/XML"]);
+          xml = await reader.xml(taskName);
         } catch {
-          continue;
+          return cached();
         }
+        if (!xml) continue;
         const projectPath = projectPathFromWindowsTaskXml(xml);
         if (!projectPath) continue;
         const registered = activePaths.has(pathKey(projectPath));

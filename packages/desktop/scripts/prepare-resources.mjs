@@ -25,6 +25,7 @@ async function copyDirectory(source, destination) {
 
 await rm(buildResources, { recursive: true, force: true });
 await mkdir(buildResources, { recursive: true });
+await cp(join(desktopRoot, "build", "icon.ico"), join(buildResources, "icon.ico"));
 await mkdir(join(buildResources, "fonts"), { recursive: true });
 
 const packagedCli = join(repositoryRoot, "packages/cli/dist/cli.js");

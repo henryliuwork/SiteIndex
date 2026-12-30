@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,6 +51,63 @@ afterEach(async () => {
 });
 
 describe("desktop skill service", () => {
+  it("cleans only retired copies, preserving bundled and custom skills and both manifest formats", async () => {
+    const root = await temporaryDirectory("siteindex-clean-");
+    const source = path.join(root, "bundled");
+    const project = path.join(root, "demo");
+    await projectConfig(project);
+    await writeSkill(source, "blog-writer", "2.0.0");
+    const service = skillService(source, root, [{ id: "demo", path: project }]);
+    const bases = [path.join(project, SITEINDEX_SKILLS_DIR), path.join(root, ".codex", "skills")];
+    const hashes = { "edm-builder": "a".repeat(64), custom: "b".repeat(64) };
+    const kept = { name: "custom", version: "1", extra: true };
+    for (const [index, base] of bases.entries()) {
+      for (const name of ["edm-builder", "blog-writer", "custom"]) await writeSkill(base, name, "1.0.0");
+      await writeFile(path.join(base, "manifest.json"), JSON.stringify(index === 0
+        ? { version: 1, skills: { "edm-builder": "1", custom: "1" }, hashes }
+        : { schema_version: "1.0", skills: [{ name: "edm-builder", version: "1" }, kept], hashes }));
+    }
+    expect(await service.cleanRetired()).toEqual({ removed_count: 2, removed_skills: ["edm-builder"], skipped: [] });
+    for (const [index, base] of bases.entries()) {
+      await expect(readFile(path.join(base, "edm-builder", "SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
+      for (const name of ["blog-writer", "custom"]) {
+        expect(await readFile(path.join(base, name, "SKILL.md"), "utf8")).toContain(name);
+      }
+      const manifest = JSON.parse(await readFile(path.join(base, "manifest.json"), "utf8"));
+      expect(manifest.skills).toEqual(index === 0 ? { custom: "1" } : [kept]);
+      expect(manifest.hashes).toEqual({ custom: hashes.custom });
+    }
+    expect(await service.cleanRetired()).toEqual({ removed_count: 0, removed_skills: [], skipped: [] });
+  });
+
+  it("skips protected projects, junctions and invalid skill files without following them", async () => {
+    const root = await temporaryDirectory("siteindex-clean-protection-");
+    const project = path.join(root, "demo");
+    const sourceDirectory = path.join(root, "bundled");
+    const base = path.join(root, ".agents", "skills");
+    const protectedBase = path.join(project, SITEINDEX_SKILLS_DIR);
+    await projectConfig(project);
+    await mkdir(sourceDirectory);
+    await writeSkill(protectedBase, "edm-builder", "1.0.0");
+    await mkdir(path.join(base, "blog-writer", "SKILL.md"), { recursive: true });
+    await mkdir(path.join(base, "project-readme"));
+    await symlink(path.join(protectedBase, "edm-builder"), path.join(base, "edm-builder"), "junction");
+    const assertProjectStorageLocal = vi.fn(async () => { throw new Error("protected"); });
+    const service = createSkillService({
+      sourceDirectory, homeDirectory: root, assertProjectStorageLocal,
+      listProjects: async () => [{ id: "demo", path: project }], getPlatforms: async () => [],
+    });
+    expect(await service.cleanRetired()).toMatchObject({
+      removed_count: 0, removed_skills: [], skipped: [
+        { target_id: "project:demo", name: "edm-builder", reason: "项目位于云同步只读保护目录，已跳过" },
+        { target_id: "agents-dir", name: "edm-builder", reason: "目标不是普通目录，已跳过" },
+        { target_id: "agents-dir", name: "blog-writer", reason: "缺少有效 SKILL.md 文件，已跳过" },
+      ],
+    });
+    expect(assertProjectStorageLocal).toHaveBeenCalledTimes(1);
+    expect(await readFile(path.join(base, "edm-builder", "SKILL.md"), "utf8")).toContain("edm-builder");
+  });
+
   it("labels project targets by catalog name, site name or project ID in both layouts", async () => {
     const root = await temporaryDirectory("siteindex-skill-names-");
     const source = path.join(root, "bundled");
