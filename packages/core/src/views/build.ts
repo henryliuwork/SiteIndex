@@ -298,7 +298,7 @@ export function buildSkuStockViews(
   const activeSkus = [...skuRows].filter((row) => row.status === "active").sort((a, b) => compareText(a.sku, b.sku));
   const config = grouping && "type" in grouping ? { enabled: true, rule: grouping } : grouping;
   const mode = resolveGroupingMode(config);
-  const parentByChild = mode === "rule" || mode === "auto" ? resolveSkuFamilies(activeSkus, config).parentByChild : undefined;
+  const parentByChild = mode === "rule" || mode === "auto" ? resolveSkuFamilies(skuRows, config).parentByChild : undefined;
   const priceHistoryBySku = buildPriceHistory(allEvents, today);
   const views: SkuStockView[] = [];
   for (const sku of activeSkus) {

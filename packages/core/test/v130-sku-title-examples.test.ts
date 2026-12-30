@@ -62,8 +62,8 @@ it("keeps manual-only suggestions separate, validates inputs and explains confli
     { parent: "DEMO", children: ["ODD-BLUE", "ODD-RED"], reason: "manual" },
   ]);
   const preview = previewSkuFamilies(rows, config);
-  expect(preview.by_reason).toMatchObject({ manual: 1, parent_sku: 1 });
-  expect(preview.samples[0]).toEqual({ parent: "DEMO", children: ["ODD-RED"], basis: "manual" });
+  expect(preview.by_reason).toMatchObject({ manual: 2, parent_sku: 0 });
+  expect(preview.samples).toEqual([{ parent: "DEMO", children: ["ODD-BLUE", "ODD-RED"], basis: "manual" }]);
   expect(preview.conflicts).toContainEqual({ sku: "ODD-RED", chosen_parent: "DEMO",
     chosen_reason: "parent_sku", chosen_basis: "manual", rule_parent: "ODD" });
   for (const child of [" ", "DEMO, OTHER", "ODD-RED"]) {

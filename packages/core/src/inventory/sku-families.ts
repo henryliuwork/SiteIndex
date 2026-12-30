@@ -5,7 +5,7 @@ import type {
 import { compareKeys } from "../io/compare";
 import { productPageUrlKey } from "../products/url-identity";
 import { deriveParentSku, groupSkuIds, normalizeRule, SkuGroupingRuleError, type SkuGroup, type SkuGroupingResult } from "./sku-grouping";
-import { deriveFamilyTitle, groupByTitle, isPlausibleVariantStem, safeCommonSkuStem, splitFamilyTitle, type FamilyRecord } from "./sku-family-title";
+import { deriveFamilyTitle, groupByTitle, isPlausibleVariantStem, isVariantLabel, safeCommonSkuStem, splitFamilyTitle, type FamilyRecord } from "./sku-family-title";
 export { deriveFamilyTitle };
 
 type Mode = SkuGroupingMode | "legacy_off";
@@ -68,11 +68,27 @@ function attributeGroup(row: FamilyRecord) {
   if (title) return JSON.stringify([row.category?.trim() || "uncategorized", splitFamilyTitle(title)?.stem ?? title]);
 }
 
-const configurableChild = /^([A-Za-z]{2,8}\d{2,5}CP)(?:\d{1,3}[A-Za-z]{0,3}|[-_][A-Za-z0-9]{1,6})$/i;
+const configurableChild = /^([A-Za-z]{2,8}\d{2,6}CP)[-_]?([A-Za-z0-9]{1,12})$/i;
+
+function configurableParent({ sku }: FamilyRecord) {
+  const match = configurableChild.exec(sku);
+  const suffix = match?.[2];
+  if (!match || !suffix || /CP$/i.test(suffix) || (!/\d/.test(suffix) && !isVariantLabel(suffix))) return;
+  return match[1]!.toLowerCase();
+}
+
+function hasModelAnchor(rule: SkuGroupingRule, parent: string) {
+  if (rule.type !== "regex" || !/\d+[A-Za-z]{2,6}$/.test(parent)) return false;
+  const capture = /^\^\(([^()]+)\)/.exec(rule.value)?.[1];
+  if (!capture) return false;
+  const literal = /[A-Za-z]{2,6}$/.exec(capture)?.[0];
+  return literal ? parent.toLowerCase().endsWith(literal.toLowerCase()) : capture.endsWith("\\d+[A-Za-z]{2,4}");
+}
 
 export function resolveSkuFamilies(records: readonly FamilyRecord[], config?: SkuGroupingConfig | null): SkuFamilyResult {
   const mode = resolveGroupingMode(config);
   const allKnownSkus = new Set(records.map((row) => row.sku));
+  const knownByLower = new Map([...allKnownSkus].map((sku) => [sku.toLowerCase(), sku]));
   const active = new Map(records.filter((row) => row.status === "active").map((row) => [row.sku, row]));
   const ids = [...active.keys()].sort(compareKeys);
   const isPage = (sku: string) => active.get(sku)?.source === "page";
@@ -112,15 +128,18 @@ export function resolveSkuFamilies(records: readonly FamilyRecord[], config?: Sk
     return result;
   }
 
+  if ((mode === "auto" || mode === "rule") && config?.examples?.length) {
+    const activeByLower = new Map([...active.keys()].map((sku) => [sku.toLowerCase(), sku]));
+    for (const { parent, child } of normalizeRuleExamples(config.examples)) {
+      const canonicalChild = active.has(child) ? child : activeByLower.get(child.toLowerCase());
+      const canonicalParent = active.has(parent) ? parent : knownByLower.get(parent.toLowerCase()) ?? parent;
+      if (canonicalChild) add(canonicalParent, [canonicalChild], "manual");
+    }
+  }
   if (mode === "auto" || mode === "legacy_off") {
     for (const sku of ids) {
       const parent = active.get(sku)!.parent_sku?.trim();
       if (parent && parent !== sku) add(parent, [sku], "parent_sku");
-    }
-  }
-  if ((mode === "auto" || mode === "rule") && config?.examples?.length) {
-    for (const { parent, child } of normalizeRuleExamples(config.examples)) {
-      if (active.has(child)) add(parent, [child], "manual");
     }
   }
   function matchTitles() {
@@ -134,16 +153,8 @@ export function resolveSkuFamilies(records: readonly FamilyRecord[], config?: Sk
         add(parent, members, "item_group");
       }
     }
-    const cpGroups = buckets(({ sku }) => configurableChild.exec(sku)?.[1]?.toLowerCase());
-    if (cpGroups.size) {
-      const known = new Map([...allKnownSkus].map((sku) => [sku.toLowerCase(), sku]));
-      for (const [key, members] of cpGroups) {
-        const first = members[0]!;
-        const parent = known.get(key) ?? first.slice(0, key.length);
-        if (members.length >= 2 || allKnownSkus.has(parent) || /^\d{2}[A-Za-z]{1,2}$/.test(first.slice(key.length))) {
-          add(parent, members, "item_group");
-        }
-      }
+    for (const [key, members] of buckets(configurableParent)) {
+      add(knownByLower.get(key) ?? members[0]!.slice(0, key.length), members, "item_group");
     }
     for (const members of buckets(attributeGroup).values()) {
       if (members.length < 2) continue;
@@ -184,7 +195,8 @@ export function resolveSkuFamilies(records: readonly FamilyRecord[], config?: Sk
     const parentOnly = ids.filter((sku) => (lookupPages && isPage(sku) && !parentByChild.has(sku)) || groups.get(sku)?.reason === "manual");
     const result = groupSkuIds(feedIds.filter(available), config!.rule, parentOnly);
     for (const group of result.groups) {
-      if (mode === "auto" && group.children.length < 2 && !allKnownSkus.has(group.parent)) continue;
+      if (mode === "auto" && group.children.length < 2 && !allKnownSkus.has(group.parent)
+        && !groups.has(group.parent) && !hasModelAnchor(config!.rule, group.parent)) continue;
       // 补充正则也不能把多个 CP 主款截成同一个残缺的数字型号。
       if (mode === "auto" && /\d$/.test(group.parent) && group.children.filter((sku) =>
         sku.toLowerCase().startsWith(group.parent.toLowerCase()) && /^\d.*CP$/i.test(sku.slice(group.parent.length))).length >= 2) continue;
@@ -289,7 +301,7 @@ function suffixPattern(pairs: readonly SkuRuleExample[]): string {
   return patterns.length === 1 ? patterns[0]! : "(?:" + patterns.join("|") + ")";
 }
 
-const parentShapes = [/^[A-Za-z]{2,8}\d{2,5}CP$/i, /^[A-Za-z]{2,8}-\d{2,5}$/, /^[A-Za-z]{2,8}\d{2,5}$/];
+const parentShapes = [/^[A-Za-z]{2,8}\d{2,6}CP$/i, /^[A-Za-z]{2,8}-\d{2,5}$/, /^[A-Za-z]{2,8}\d{2,5}$/];
 
 function clusterKey({ parent, child }: SkuRuleExample) {
   const tail = parent.match(/[A-Za-z]+$/)?.[0];
@@ -314,9 +326,20 @@ function selectBranch(cluster: SkuRuleExample[], pairs: SkuRuleExample[], ids: s
   }
   const shape = parentShapes.find((pattern) => pattern.test(cluster[0]!.parent));
   if (shape) captures.unshift("(" + shape.source.slice(1, -1) + ")");
+  const general = new Set<string>();
+  if (tail && /^[A-Za-z]{2,6}$/.test(tail) && cluster.every(({ parent, child }) =>
+    /^[A-Za-z]{2,8}\d{2,6}[A-Za-z]+$/.test(parent) && parent.endsWith(tail)
+    && /^[-_]?[A-Za-z0-9]{1,12}$/.test(child.slice(parent.length)))) {
+    const anchor = escapeLiteral(tail);
+    general.add("([A-Za-z]{2,8}\\d{2,6}" + anchor + ")(?![-_]?[A-Za-z0-9]*" + anchor + "$)[-_]?[A-Za-z0-9]{1,12}");
+  }
+  const sep = cluster[0]!.child[cluster[0]!.parent.length];
+  if ((sep === "-" || sep === "_") && cluster.every(({ parent, child }) =>
+    !parent.includes(sep) && child[parent.length] === sep)) {
+    general.add("([^" + sep + "]+)" + sep + "[A-Za-z0-9][A-Za-z0-9_-]*");
+  }
   let best: { branch: string; score: number[] } | undefined;
-  for (const capture of captures) {
-    const branch = capture + suffix;
+  for (const branch of [...general, ...captures.map((capture) => capture + suffix)]) {
     const rule = { type: "regex", value: "^" + branch + "$", case_insensitive: insensitive, parent_source: "auto" } as const;
     const normalized = normalizeRule(rule);
     const wrong = pairs.some((pair) => {
@@ -332,7 +355,9 @@ function selectBranch(cluster: SkuRuleExample[], pairs: SkuRuleExample[], ids: s
       if (chosen && chosen !== parent) conflicts++;
     }
     const singles = result.groups.filter((group) => group.children.length === 1 && !allKnownSkus.has(group.parent)).length;
-    const score = [result.collisions.length, conflicts, singles, shape && capture !== captures[0] ? 1 : 0, -result.parentByChild.size];
+    // 先排除碰撞和结构冲突。同等安全时优先使用不锁死示例长度的分支。
+    const score = [result.collisions.length, conflicts, general.has(branch) ? 0 : 1, singles,
+      shape && branch !== captures[0] + suffix ? 1 : 0, -result.parentByChild.size];
     const difference = best ? score.findIndex((value, i) => value !== best!.score[i]) : -1;
     if (!best || (difference >= 0 && score[difference]! < best.score[difference]!)) best = { branch, score };
   }
