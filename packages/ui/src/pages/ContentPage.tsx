@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ExternalLink } from "lucide-react";
@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import type { AgentGscSnapshot, BlogFilters, BlogPost, JobProgress, JobResult, Keyword, KeywordFilters, ListQuery } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../api";
 import { invalidateProjectSummary, projectQueryKeys } from "../project-queries";
-import { AnalyticsPageMetrics, ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerSection, DrawerFooter, DrawerKeyValueList, DrawerState, matchAnalyticsPage, FilterBar, FilterPill, InfoTooltip, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, TableToolbar, formatDateTime, useToast } from "../components";
+import { AnalyticsPageMetrics, ApiErrorNotice, Button, Chip, DataTable, Drawer, DrawerSection, DrawerFooter, DrawerKeyValueList, DrawerState, FilterBar, FilterPill, InfoTooltip, Notice, PageFrame, ProjectHeader, ProjectTabPanel, SearchInput, Segmented, TableToolbar, formatDateTime, useToast } from "../components";
 import { sortRows } from "../components/utils";
 import { blogIndexNotice, blogRecognitionCounts, blogRecognitionNeedsRecrawl, getBlogRecognitionConfigUpdatedAt, hasBlogRecognitionConfig } from "./content/blog-recognition";
 import { CopyContentUpdateBriefButton } from "./content/copy-content-update-brief";
@@ -58,11 +58,28 @@ function isAllMissing<T>(rows: readonly T[], valueFor: (row: T) => unknown): boo
   });
 }
 
-export function blogColumns(rows: readonly BlogPost[] = [], onOpenUrl?: (url: string) => void, gsc?: AgentGscSnapshot): ColumnDef<BlogPost, unknown>[] {
-  const metrics = new Map(rows.map(post => {
-    const match = gsc && matchAnalyticsPage(gsc, post.url);
-    return [post.url, match?.state === "matched" ? match.page : undefined];
-  }));
+// 与 matchAnalyticsPage 一致：保留查询参数，忽略片段和路径末尾斜杠。
+function normalizeAnalyticsUrl(url: string): string {
+  const withoutHash = url.split("#", 1)[0] ?? "";
+  const queryIndex = withoutHash.indexOf("?");
+  const path = queryIndex < 0 ? withoutHash : withoutHash.slice(0, queryIndex);
+  const query = queryIndex < 0 ? "" : withoutHash.slice(queryIndex);
+  return path.replace(/\/+$/, "") + query;
+}
+
+function indexGscPages(pages: AgentGscSnapshot["pages"] | undefined) {
+  const index = new Map<string, AgentGscSnapshot["pages"][number] | undefined>();
+  for (const page of pages ?? []) {
+    const key = normalizeAnalyticsUrl(page.url);
+    // 多条记录匹配同一 URL 时无法判定归属。
+    index.set(key, index.has(key) ? undefined : page);
+  }
+  return index;
+}
+
+export function blogColumns(rows: readonly BlogPost[] = [], onOpenUrl?: (url: string) => void, gsc?: AgentGscSnapshot | ReturnType<typeof indexGscPages>): ColumnDef<BlogPost, unknown>[] {
+  const index = gsc instanceof Map ? gsc : indexGscPages(gsc?.pages);
+  const metrics = new Map(rows.map(post => [post.url, index.get(normalizeAnalyticsUrl(post.url))]));
   return [
     { id: "title", accessorKey: "title", header: "标题", meta: { width: 340, grow: 2, minWidth: 220, text: "clamp2" }, enableHiding: false, cell: ({ row }) => <span className="si-content-title-cell"><strong>{row.original.title}</strong><code>{row.original.slug}</code></span>, enableSorting: true },
     { id: "published_at", accessorKey: "published_at", header: "发布", meta: { width: 112, grow: 0, minWidth: 100, text: "single" }, cell: ({ row }) => <code className="si-content-date">{row.original.published_at}</code>, enableSorting: true },
@@ -170,12 +187,14 @@ export function ContentPage() {
     ...(SHOW_KEYWORD_MAPPING ? [{ value: "keywords" as const, label: "关键词映射" }] : []),
   ];
   const activeQuery = view === "keywords" ? keywordListQuery : blogListQuery;
-  const openExternal = async (url: string, label: string) => {
+  const openExternal = useCallback(async (url: string, label: string) => {
     try { await api.shell.openExternal(url); toast.success(`已打开${label}。`); }
     catch (cause) { toast.error(apiErrorMessage(cause, `无法打开${label}。`)); }
-  };
+  }, [toast]);
   const gsc = analyticsOverviewQuery.data?.analytics?.gsc;
-  const blogColumnDefs = useMemo(() => blogColumns(blogs?.rows ?? [], (url) => void openExternal(url, "文章"), gsc?.state === "ready" ? gsc.data : undefined), [blogs?.rows, gsc]);
+  const gscPages = gsc?.state === "ready" ? gsc.data.pages : undefined;
+  const gscIndex = useMemo(() => indexGscPages(gscPages), [gscPages]);
+  const blogColumnDefs = useMemo(() => blogColumns(blogs?.rows ?? [], (url) => void openExternal(url, "文章"), gscIndex), [blogs?.rows, openExternal, gscIndex]);
   const keywordColumnDefs = useMemo(() => keywordColumns(keywords?.rows ?? []), [keywords?.rows]);
 
   useEffect(() => {

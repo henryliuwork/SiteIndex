@@ -345,13 +345,13 @@ export function ProjectTodosPage() {
     if (manual) updateMutation.mutate({ first: manual, deferral });
     else if (deferral) updateMutation.mutate({ first: deferral });
   };
-  const summaryItems = summaryFilters.map(([status, label]) => ({
+  const summaryItems = useMemo(() => summaryFilters.map(([status, label]) => ({
     id: status, label, active: statusFilter === status,
     value: allItems.filter((item) => matchesStatus(item, status)).length,
     onToggle: () => setQuery((current) => ({ ...current, page: 1, filters: {
       ...current.filters, status: current.filters?.status === status ? undefined : status,
     } })),
-  }));
+  })), [allItems, statusFilter]);
   const columns = useMemo<ColumnDef<ProjectTodo, unknown>[]>(() => [
     {
       id: "finding",

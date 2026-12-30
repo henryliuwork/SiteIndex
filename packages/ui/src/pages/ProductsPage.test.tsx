@@ -34,6 +34,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function mockProductsBreakpoint() {
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", (query: string) => query === "(max-width: 1620px)" ? media : null);
+  return (narrow: boolean) => act(() => {
+    media.matches = narrow;
+    media.dispatchEvent(new Event("change"));
+  });
+}
+
 function makeProduct(overrides: Partial<ProductView> & Pick<ProductView, "handle" | "title">): ProductView {
   const { handle, title, ...rest } = overrides;
   return {
@@ -526,17 +535,13 @@ describe("合并后的产品管理表", () => {
   });
 
   it("表格筛选条件直接内联展示并支持勾选仅关注分类", async () => {
+    const setNarrow = mockProductsBreakpoint();
     const mockApi = await renderProductsPage();
     await screen.findByRole("table");
     const wideFilters = document.querySelector(".si-products-filter-wide") as HTMLElement;
-    const narrowFilters = document.querySelector(".si-products-filter-narrow") as HTMLElement;
+    expect(document.querySelector(".si-products-filter-narrow")).toBeNull();
     for (const label of ["库存状态", "分类", "价格变动", "标签"]) {
       expect(within(wideFilters).getByRole("combobox", { name: label })).toBeTruthy();
-    }
-    fireEvent.click(narrowFilters.querySelector('button[aria-haspopup="dialog"]')!);
-    const popover = await screen.findByRole("dialog", { name: "更多产品筛选" });
-    for (const label of ["价格变动", "商品来源", "标签"]) {
-      expect(within(popover).getByRole("combobox", { name: label })).toBeTruthy();
     }
     const filters = within(wideFilters);
     const watched = filters.getByRole("checkbox", { name: "仅关注分类" });
@@ -544,6 +549,15 @@ describe("合并后的产品管理表", () => {
     await waitFor(() => expect(mockApi.inventory.listSkus).toHaveBeenLastCalledWith("demo", expect.objectContaining({
       filters: expect.objectContaining({ watched_only: true }),
     })));
+    setNarrow(true);
+    expect(document.querySelector(".si-products-filter-wide")).toBeNull();
+    const narrowFilters = document.querySelector(".si-products-filter-narrow") as HTMLElement;
+    expect(within(narrowFilters).getByRole("checkbox", { name: "仅关注分类" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(narrowFilters.querySelector('button[aria-haspopup="dialog"]')!);
+    const popover = await screen.findByRole("dialog", { name: "更多产品筛选" });
+    for (const label of ["价格变动", "商品来源", "标签"]) {
+      expect(within(popover).getByRole("combobox", { name: label })).toBeTruthy();
+    }
   });
 
   it("整列无值时默认隐藏并在列设置标注无数据，真实值不被标空", async () => {
@@ -749,13 +763,14 @@ describe("合并后的产品管理表", () => {
   });
 
   it("分组状态同步切换视角、透传查询并按行类型过滤单品", async () => {
+    const setNarrow = mockProductsBreakpoint();
     const single = makeProduct({ handle: "solo", title: "独立款", product_id: "SOLO", row_kind: "single", skus: ["SOLO"] });
     const api = await renderProductsPage({ products: [parent, single, child] });
     await screen.findByText("独立款");
-    const select = within(document.querySelector<HTMLElement>(".si-products-filter-wide")!).getByRole("combobox", { name: "分组状态" });
     for (const [role, label, expected] of [
       ["parent", "聚合父商品", parent.title], ["child", "已归组子 SKU", "父 DEMO001A"], ["single", "未归组单品", "独立款"],
     ] as const) {
+      const select = within(document.querySelector<HTMLElement>(".si-products-filter-wide")!).getByRole("combobox", { name: "分组状态" });
       fireEvent.click(select);
       fireEvent.click(await screen.findByRole("option", { name: label }));
       await waitFor(() => expect(api.products.list).toHaveBeenLastCalledWith("demo", expect.objectContaining({
@@ -763,7 +778,9 @@ describe("合并后的产品管理表", () => {
       })));
       expect(await screen.findByText(expected)).toBeTruthy();
       expect(screen.getAllByRole("button", { name: /^查看 .* 详情$/ })).toHaveLength(1);
+      setNarrow(true);
       expect(screen.getByText("更多筛选 · 1")).toBeTruthy();
+      setNarrow(false);
     }
   }, 15_000);
 

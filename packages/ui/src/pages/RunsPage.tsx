@@ -177,7 +177,6 @@ export function RunsPage() {
     queryFn: () => api.agentActivity!.list(id, 30),
     enabled: hasAgentActivityApi,
   });
-  const runningQuery = useQuery({ queryKey: ["running-job", id], queryFn: () => api.jobs.running(id), refetchInterval: 1500 });
   const [draft, setDraft] = useState<ScheduleConfig | null>(null);
   const [activeRun, setActiveRun] = useState<ActiveRun | null>(null);
   const [progress, setProgress] = useState<JobProgress | null>(null);
@@ -190,6 +189,11 @@ export function RunsPage() {
   const [reauthorizingSchedule, setReauthorizingSchedule] = useState(false);
   const [claimingRunner, setClaimingRunner] = useState(false);
   const [startingJob, setStartingJob] = useState(false);
+  const runningQuery = useQuery({
+    queryKey: ["running-job", id],
+    queryFn: () => api.jobs.running(id),
+    refetchInterval: (query) => (activeRun || startingJob || query.state.data ? 1500 : 2500),
+  });
   const [forceRetryTarget, setForceRetryTarget] = useState<{ projectId: string; runId: string } | null>(null);
   const forceRetryRequestInFlight = useRef(false);
   const finishedRunIds = useRef(new Set<string>());
@@ -221,7 +225,7 @@ export function RunsPage() {
       void invalidateProjectSummary(queryClient, id);
     });
     return () => { current = false; };
-  }, [runningQuery.data, runningQuery.dataUpdatedAt, runningQuery.isSuccess, activeRun, id, queryClient]);
+  }, [runningQuery.data, runningQuery.isSuccess, activeRun, id, queryClient]);
   useEffect(() => {
     if (!activeRun) return;
     const stopProgress = api.jobs.onProgress((event) => {

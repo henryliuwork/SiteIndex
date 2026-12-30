@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -305,7 +305,10 @@ export function ProjectSettingsConfigPage() {
   const discountTiersError = discountTiersDirty ? discountTiersValidation.error : null;
 
   const loadedConfig = useRef<SiteConfig | null>(null);
-  const skuGroupingDirty = JSON.stringify(draft?.sku_grouping ?? null) !== JSON.stringify(loadedConfig.current?.sku_grouping ?? null);
+  const savedConfig = loadedConfig.current;
+  const skuGroupingDirty = useMemo(() =>
+    JSON.stringify(draft?.sku_grouping ?? null) !== JSON.stringify(savedConfig?.sku_grouping ?? null),
+  [draft?.sku_grouping, savedConfig?.sku_grouping]);
   const skuRuleError = groupingExamplesError(draft?.sku_grouping?.examples ?? []) ?? (draft?.sku_grouping && draft.sku_grouping.rule !== loadedConfig.current?.sku_grouping?.rule
     ? groupingRuleError(draft.sku_grouping.rule) : null);
 
@@ -580,15 +583,15 @@ export function ProjectSettingsConfigPage() {
     }
   };
 
-  const configDirty = Boolean(draft && loadedConfig.current && (
-    JSON.stringify(draft) !== JSON.stringify(loadedConfig.current)
-    || JSON.stringify(lineDrafts) !== JSON.stringify(lineDraftsFromConfig(loadedConfig.current))
-    || marketsDraft !== (loadedConfig.current.markets ?? []).join(", ")
-    || discountTiersDraft !== formatDiscountTiers(loadedConfig.current.edm?.discount_tiers)
-    || overrideText !== JSON.stringify(loadedConfig.current.crawl.overrides ?? {}, null, 2)
+  const configDirty = useMemo(() => Boolean(draft && savedConfig && (
+    JSON.stringify(draft) !== JSON.stringify(savedConfig)
+    || JSON.stringify(lineDrafts) !== JSON.stringify(lineDraftsFromConfig(savedConfig))
+    || marketsDraft !== (savedConfig.markets ?? []).join(", ")
+    || discountTiersDraft !== formatDiscountTiers(savedConfig.edm?.discount_tiers)
+    || overrideText !== JSON.stringify(savedConfig.crawl.overrides ?? {}, null, 2)
     || skuRuleError
     || discountTiersError
-  ));
+  )), [draft, savedConfig, lineDrafts, marketsDraft, discountTiersDraft, overrideText, skuRuleError, discountTiersError]);
 
   const saveAll = async () => {
     if (readmeDirty && !await readmeEditor.current?.save()) return false;

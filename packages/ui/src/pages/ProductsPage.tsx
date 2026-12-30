@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Download, ExternalLink, FileText, Image as ImageIcon, MoreHorizontal, Plus, RefreshCw, Settings2, Tag, Trash2, TrendingUp, X } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { EXIT, type ErpConfirmedMappingBatch, type ErpScope, type ErpSnapshot, type ErpStatus, type HistoryRange, type InventorySummary, type InventoryTimelineRange, type InventoryTimelineSegment, type ListQuery, type ProductFilters, type ProductFull, type ProductVariantStock, type SkuRecord, type SkuStockFilters, type SkuStockView, type StockStatus, type TagStat } from "@siteindex/shared";
+import { EXIT, type ErpConfirmedMappingBatch, type ErpScope, type ErpSnapshot, type ErpStatus, type HistoryRange, type InventorySkuTimeline, type InventorySummary, type InventoryTimelineRange, type InventoryTimelineSegment, type ListQuery, type ProductFilters, type ProductFull, type ProductVariantStock, type SkuRecord, type SkuStockFilters, type SkuStockView, type StockStatus, type TagStat } from "@siteindex/shared";
 import { api, apiErrorMessage, isMockApi } from "../api";
 import { projectQueryKeys } from "../project-queries";
 import { sortRows } from "../components/utils";
@@ -93,11 +93,11 @@ function productColumns(onOpen: (row: ProductManagementRow) => void, onOpenUrl: 
   ];
 }
 
-export function ProductThumbnail({ src }: { src: string | null }) {
+export const ProductThumbnail = memo(function ProductThumbnail({ src }: { src: string | null }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
-  return src && !failed ? <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} /> : <span className="si-product-thumb-placeholder" role="img" aria-label="暂无商品图片" />;
-}
+  return src && !failed ? <img src={src} alt="" width={36} height={36} decoding="async" loading="lazy" onError={() => setFailed(true)} /> : <span className="si-product-thumb-placeholder" role="img" aria-label="暂无商品图片" />;
+});
 
 function ProductPreview({ src, alt }: { src: string | null; alt: string }) {
   const [failed, setFailed] = useState(false);
@@ -340,6 +340,48 @@ function formatParentPriceSummary(variants: readonly DrawerVariant[], fallbackRo
   return formatProductPrice(fallbackRow);
 }
 
+function InventoryTimelineBar({ timeline }: { timeline: InventorySkuTimeline }) {
+  const [hoveredSegment, setHoveredSegment] = useState<InventoryTimelineSegment | null>(null);
+  return <div className="si-inventory-timeline">
+    <div
+      className="si-inventory-timeline-bar"
+      role="list"
+      aria-label="库存状态时间线"
+      style={{ gridTemplateColumns: `repeat(${timeline.segments.length}, minmax(0, 1fr))` }}
+      onMouseLeave={() => setHoveredSegment(null)}
+    >
+      {timeline.segments.map((segment) => {
+        const tip = formatSegmentTooltip(segment);
+        const active = hoveredSegment?.start_date === segment.start_date && hoveredSegment?.end_date === segment.end_date;
+        return <button
+          key={`${segment.start_date}-${segment.end_date}`}
+          type="button"
+          role="listitem"
+          className={`si-timeline-cell is-${timelineCodeClasses[segment.code]}${active ? " is-active" : ""}`}
+          title={tip}
+          aria-label={tip}
+          onMouseEnter={() => setHoveredSegment(segment)}
+          onFocus={() => setHoveredSegment(segment)}
+          onBlur={() => setHoveredSegment((current) => current?.start_date === segment.start_date ? null : current)}
+        />;
+      })}
+    </div>
+    <div className="si-inventory-timeline-footer">
+      <div className="si-inventory-timeline-readout" aria-live="polite">
+        {hoveredSegment
+          ? formatSegmentTooltip(hoveredSegment)
+          : `${timeline.start_date} ~ ${timeline.end_date} · 悬停状态条查看每日库存状态`}
+      </div>
+      <div className="si-inventory-timeline-legend" aria-hidden="true">
+        <span><i className="is-in_stock" />有货</span>
+        <span><i className="is-out_of_stock" />缺货</span>
+        <span><i className="is-preorder" />预售</span>
+        <span><i className="is-absent" />无记录</span>
+      </div>
+    </div>
+  </div>;
+}
+
 function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuChange, defaultRange = 30, asOfDate, loading, error, onRetry }: {
   projectId: string;
   row: ProductManagementRow;
@@ -355,11 +397,9 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
   const [timelineRange, setTimelineRange] = useState<InventoryTimelineRange>(() =>
     defaultRange === "all" ? "all" : defaultRange === 60 || defaultRange === 90 ? defaultRange : 30,
   );
-  const [hoveredSegment, setHoveredSegment] = useState<InventoryTimelineSegment | null>(null);
   useEffect(() => {
     setTimelineRange(defaultRange === "all" ? "all" : defaultRange === 60 || defaultRange === 90 ? defaultRange : 30);
   }, [defaultRange, row.id]);
-  useEffect(() => { setHoveredSegment(null); }, [row.id, timelineRange]);
   const hasTimelineApi = typeof api.inventory.skuTimeline === "function";
   const timelineQuery = useQuery({
     queryKey: ["inventory", "skuTimeline", projectId, row.sku, timelineRange],
@@ -368,10 +408,14 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
   });
   const timeline = timelineQuery.data;
   const selectedVariant = variants.find((item) => item.sku === selectedSku);
-  const pricePoints = selectedVariant?.stock?.price_history ?? [];
-  const latestPriceDate = pricePoints.at(-1)?.date;
-  const cutoff = timelineRange === "all" || !latestPriceDate ? null : Date.parse(latestPriceDate) - Number(timelineRange) * 86_400_000;
-  const visiblePrices = pricePoints.filter((point) => isPositivePrice(point.price) && (cutoff === null || Date.parse(point.date) >= cutoff)).map((point) => ({ date: point.date.slice(5), price: point.price }));
+  const priceHistory = selectedVariant?.stock?.price_history;
+  const visiblePrices = useMemo(() => {
+    const pricePoints = priceHistory ?? [];
+    const latestPriceDate = pricePoints.at(-1)?.date;
+    const cutoff = timelineRange === "all" || !latestPriceDate ? null : Date.parse(latestPriceDate) - Number(timelineRange) * 86_400_000;
+    return pricePoints.filter((point) => isPositivePrice(point.price) && (cutoff === null || Date.parse(point.date) >= cutoff))
+      .map((point) => ({ date: point.date.slice(5), price: point.price }));
+  }, [priceHistory, timelineRange]);
   const inStockChildren = variants.filter((item) => (item.stock?.stock_status ?? item.variant?.stock_status) === "in_stock").length;
   const outStockChildren = variants.filter((item) => productStockStatus(item.stock?.stock_status ?? item.variant?.stock_status ?? "unknown") === "out_of_stock").length;
   const inStockDays = timeline?.segments.reduce((sum, seg) => sum + seg.in_stock_days, 0) ?? 0;
@@ -430,44 +474,7 @@ function HistoryContent({ projectId, row, variants, selectedSku, onSelectedSkuCh
         {hasTimelineApi && row.sku ? (
           timelineQuery.isLoading ? <p className="si-muted" role="status">正在加载库存时间线…</p>
             : timelineQuery.isError ? <ApiErrorNotice label="库存时间线加载失败。" error={timelineQuery.error} onRetry={() => void timelineQuery.refetch()} />
-              : timeline && timeline.segments.length > 0 ? <div className="si-inventory-timeline">
-                <div
-                  className="si-inventory-timeline-bar"
-                  role="list"
-                  aria-label="库存状态时间线"
-                  style={{ gridTemplateColumns: `repeat(${timeline.segments.length}, minmax(0, 1fr))` }}
-                  onMouseLeave={() => setHoveredSegment(null)}
-                >
-                  {timeline.segments.map((segment) => {
-                    const tip = formatSegmentTooltip(segment);
-                    const active = hoveredSegment?.start_date === segment.start_date && hoveredSegment?.end_date === segment.end_date;
-                    return <button
-                      key={`${segment.start_date}-${segment.end_date}`}
-                      type="button"
-                      role="listitem"
-                      className={`si-timeline-cell is-${timelineCodeClasses[segment.code]}${active ? " is-active" : ""}`}
-                      title={tip}
-                      aria-label={tip}
-                      onMouseEnter={() => setHoveredSegment(segment)}
-                      onFocus={() => setHoveredSegment(segment)}
-                      onBlur={() => setHoveredSegment((current) => current?.start_date === segment.start_date ? null : current)}
-                    />;
-                  })}
-                </div>
-                <div className="si-inventory-timeline-footer">
-                  <div className="si-inventory-timeline-readout" aria-live="polite">
-                    {hoveredSegment
-                      ? formatSegmentTooltip(hoveredSegment)
-                      : `${timeline.start_date} ~ ${timeline.end_date} · 悬停状态条查看每日库存状态`}
-                  </div>
-                  <div className="si-inventory-timeline-legend" aria-hidden="true">
-                    <span><i className="is-in_stock" />有货</span>
-                    <span><i className="is-out_of_stock" />缺货</span>
-                    <span><i className="is-preorder" />预售</span>
-                    <span><i className="is-absent" />无记录</span>
-                  </div>
-                </div>
-              </div> : <InventoryHistoryCell row={row.stock} asOfDate={asOfDate} />
+              : timeline && timeline.segments.length > 0 ? <InventoryTimelineBar key={row.id + ":" + timelineRange} timeline={timeline} /> : <InventoryHistoryCell row={row.stock} asOfDate={asOfDate} />
         ) : <InventoryHistoryCell row={row.stock} asOfDate={asOfDate} />}
       </> : <p className="si-muted">暂无该 SKU 的库存历史。</p>}
     </DrawerSection>
@@ -574,7 +581,21 @@ function DailyReportContent({ report }: { report: string }) {
   );
 }
 
+function useNarrowProductsFilter() {
+  const [media] = useState(() => typeof window === "undefined" ? undefined : window.matchMedia?.("(max-width: 1620px)"));
+  const [narrow, setNarrow] = useState(() => media?.matches ?? false);
+  useEffect(() => {
+    if (!media) return;
+    const update = () => setNarrow(media.matches);
+    media.addEventListener("change", update);
+    update();
+    return () => media.removeEventListener("change", update);
+  }, [media]);
+  return narrow;
+}
+
 export function ProductsPage() {
+  const narrowFilter = useNarrowProductsFilter();
   const { id = "demo" } = useParams();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -650,10 +671,10 @@ export function ProductsPage() {
   const detailStockQuery = useQuery({ queryKey: ["inventory-detail-skus", id, groupingKey], queryFn: () => api.inventory.listSkus(id, { page: 1, pageSize: 0, filters: {} }), enabled: Boolean(selectedRow), staleTime: 60_000 });
   const summaryQuery = useQuery({ queryKey: ["inventory-summary", id, historyRange, groupingKey], queryFn: () => requestInventorySummary(id, historyRange), enabled: Boolean(projectQuery.data) });
   const trendCategoriesQuery = useQuery({ queryKey: ["categories", id], queryFn: () => api.categories.get(id), enabled: trendDrawerOpen });
-  const openExternal = async (url: string) => {
+  const openExternal = useCallback(async (url: string) => {
     try { await api.shell.openExternal(url); toast.success("已打开商品页。"); }
     catch (cause) { toast.error(apiErrorMessage(cause, "无法打开商品页。")); }
-  };
+  }, [toast]);
   const copyStockReportInstruction = async () => {
     if (!project) return;
     const context = {
@@ -730,12 +751,14 @@ export function ProductsPage() {
   const allStockRows = inventoryListQuery.data?.rows ?? [];
   const productRows = productListQuery.data?.rows ?? [];
   const needsInventoryMatch = Boolean((query.filters?.status && query.filters.status !== "out_of_stock") || query.filters?.watched_only || query.filters?.price_changed_within || summaryMetric);
-  const mergedRows = useMemo(() => mergeProductAndStockRows(productRows, allStockRows, needsInventoryMatch)
+  const unfilteredRows = useMemo(() => mergeProductAndStockRows(productRows, allStockRows, needsInventoryMatch),
+    [productRows, allStockRows, needsInventoryMatch]);
+  const mergedRows = useMemo(() => unfilteredRows
     .filter((row) => !query.filters?.family_role || row.kind === query.filters.family_role)
     .filter((row) => !query.filters?.category || row.product.categories.includes(query.filters.category) || row.product.category === query.filters.category || row.stock?.category === query.filters.category)
     .filter((row) => query.filters?.status !== "out_of_stock" || resolveRowStockStatus(row) === "out_of_stock")
     .filter((row) => matchesProductManagementSearch(row, query.search ?? "")),
-  [allStockRows, needsInventoryMatch, productRows, query.filters?.family_role, query.filters?.category, query.filters?.status, query.search]);
+  [unfilteredRows, query.filters?.family_role, query.filters?.category, query.filters?.status, query.search]);
   const filteredStockMismatch = Boolean(summaryMetric && !query.filters?.family_role && !query.search && !query.filters?.category && !query.filters?.tag
     && productListQuery.data && inventoryListQuery.data
     && !productListQuery.isFetching && !inventoryListQuery.isFetching
@@ -748,21 +771,32 @@ export function ProductsPage() {
     setSelectedRow(row);
     setDrawerSegment("overview");
   }, []);
+  // 仅数据本身决定空列，搜索与本地筛选不改变默认列。
+  const { variantsEmpty, rateEmpty, priceEmpty, changeEmpty, ratingEmpty } = useMemo(() => {
+    const check = parentOnly && unfilteredRows.length > 0;
+    return {
+      variantsEmpty: check && unfilteredRows.every((row) => formatInStockVariants(row) === "—"),
+      rateEmpty: check && unfilteredRows.every((row) => row.stock?.online_rate_30d == null),
+      priceEmpty: check && unfilteredRows.every((row) => formatProductPrice(row) === "—"),
+      changeEmpty: check && unfilteredRows.every((row) => !row.stock?.last_change),
+      ratingEmpty: check && unfilteredRows.every((row) => row.product.rating == null && row.product.review_count == null),
+    };
+  }, [parentOnly, unfilteredRows]);
   const columns = useMemo(() => {
-    const empty = new Set<string>();
-    // 默认列以父 SKU 视图判定；切到子 SKU 时保留用户已开启的列。
-    if (parentOnly && mergedRows.length && mergedRows.every((row) => formatInStockVariants(row) === "—")) empty.add("in_stock_variants");
-    if (parentOnly && mergedRows.length && mergedRows.every((row) => row.stock?.online_rate_30d == null)) empty.add("online_rate_30d");
-    if (parentOnly && mergedRows.length && mergedRows.every((row) => formatProductPrice(row) === "—")) empty.add("price");
-    if (parentOnly && mergedRows.length && mergedRows.every((row) => !row.stock?.last_change)) empty.add("last_change");
-    if (parentOnly && mergedRows.length && mergedRows.every((row) => row.product.rating == null && row.product.review_count == null)) empty.add("rating");
-    return productColumns(openProduct, (url) => void openExternal(url), feedlessCollectionConfigured)
-      .map((column) => empty.has(column.id ?? "") ? { ...column, meta: { ...column.meta, allEmpty: true } } : column);
-  }, [mergedRows, parentOnly, openProduct, feedlessCollectionConfigured]);
+    const empty: Record<string, boolean> = {
+      in_stock_variants: variantsEmpty, online_rate_30d: rateEmpty, price: priceEmpty, last_change: changeEmpty, rating: ratingEmpty,
+    };
+    return productColumns(openProduct, openExternal, feedlessCollectionConfigured)
+      .map((column) => empty[column.id ?? ""] ? { ...column, meta: { ...column.meta, allEmpty: true } } : column);
+  }, [openProduct, openExternal, feedlessCollectionConfigured, variantsEmpty, rateEmpty, priceEmpty, changeEmpty, ratingEmpty]);
   const start = query.pageSize === 0 ? 0 : (query.page - 1) * query.pageSize;
   const tableRows = filteredStockMismatch ? [] : query.pageSize === 0 ? sortedRows : sortedRows.slice(start, start + query.pageSize);
   const tableIsUpdating = Boolean((productListQuery.isFetching && productListQuery.data) || (inventoryListQuery.isFetching && inventoryListQuery.data));
-  const categoryOptions = [...new Set(productRows.flatMap((row) => [...row.categories, row.category]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const categoryOptions = useMemo(() => [
+    { value: "all", label: "全部分类" },
+    ...[...new Set(productRows.flatMap((row) => [...row.categories, row.category]).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, "zh-CN")).map((value) => ({ value, label: value })),
+  ], [productRows]);
   const detail = detailQuery.data;
   const drawerVariants = useMemo(() => detail ? buildDrawerVariants(detail, detailStockQuery.data?.rows ?? []) : [], [detail, detailStockQuery.data?.rows]);
 
@@ -836,20 +870,20 @@ export function ProductsPage() {
       if ((role === "parent" && !parentOnly) || (role === "child" && parentOnly)) onViewChange(role);
       onFilter("family_role", role === "all" ? undefined : role);
     }} />;
-  const onSummaryToggle = (metric: SummaryMetric) => {
+  const onSummaryToggle = useCallback((metric: SummaryMetric) => {
     setQuery({ ...initialQuery(), filters: { parent_only: parentOnly } });
     const next = new URLSearchParams(searchParams);
     if (summaryMetric === metric) next.delete("summary_metric");
     else next.set("summary_metric", metric);
     setSearchParams(next);
-  };
+  }, [parentOnly, searchParams, summaryMetric, setSearchParams]);
   const productManagement = summary?.product_management;
-  const summaryItems = productManagement?.as_of ? [
+  const summaryItems = useMemo(() => productManagement?.as_of ? [
     productManagement.online_rate == null ? null : { id: "in_stock", label: "在线率（%）", value: Math.round(productManagement.online_rate * 100), active: summaryMetric === "in_stock", onToggle: () => onSummaryToggle("in_stock") },
     productManagement.changed_rows == null ? null : { id: "changed", label: "今日变化", value: productManagement.changed_rows, active: summaryMetric === "changed", onToggle: () => onSummaryToggle("changed") },
     productManagement.out_of_stock_7d_rows == null ? null : { id: "out_of_stock_7d", label: "长期缺货", value: productManagement.out_of_stock_7d_rows, active: summaryMetric === "out_of_stock_7d", onToggle: () => onSummaryToggle("out_of_stock_7d") },
     productManagement.fluctuating_30d_rows == null ? null : { id: "fluctuating_30d", label: "状态波动", value: productManagement.fluctuating_30d_rows, active: summaryMetric === "fluctuating_30d", onToggle: () => onSummaryToggle("fluctuating_30d") },
-  ].filter((item): item is NonNullable<typeof item> => item !== null) : [];
+  ].filter((item): item is NonNullable<typeof item> => item !== null) : [], [productManagement, summaryMetric, onSummaryToggle]);
 
   const exportCsv = () => {
     try {
@@ -956,19 +990,18 @@ export function ProductsPage() {
           toolbar={<TableToolbar className="si-products-toolbar"
             left={<>
               <SearchInput value={query.search ?? ""} onSearch={onSearch} label="搜索产品与 SKU" placeholder="搜索 SKU、产品、变体、分类或标签" />
-              <FilterBar className="si-products-filter-conditions si-products-filter-wide">
+              {!narrowFilter ? <FilterBar className="si-products-filter-conditions si-products-filter-wide">
                 <Select ariaLabel="库存状态" value={query.filters?.status ?? "all"} onValueChange={(value) => onFilter("status", !value || value === "all" ? undefined : value as SkuStockFilters["status"])} options={stockOptions} />
-                <Select ariaLabel="分类" value={query.filters?.category ?? "all"} onValueChange={(value) => onFilter("category", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部分类" }, ...categoryOptions.map((value) => ({ value, label: value }))]} />
+                <Select ariaLabel="分类" value={query.filters?.category ?? "all"} onValueChange={(value) => onFilter("category", !value || value === "all" ? undefined : value)} options={categoryOptions} />
                 <Select ariaLabel="价格变动" value={query.filters?.price_changed_within?.toString() ?? "none"} onValueChange={(value) => onFilter("price_changed_within", value === "none" ? undefined : value === "all" ? "all" : Number(value) as 30 | 60 | 90)} options={priceOptions} />
                 <Select ariaLabel="商品来源" value={query.filters?.source ?? "all"} onValueChange={(value) => onFilter("source", !value || value === "all" ? undefined : value as ProductFilters["source"])} options={sourceOptions} />
                 {familyRoleFilter}
                 <Select ariaLabel="标签" value={query.filters?.tag ?? "all"} onValueChange={(value) => onFilter("tag", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部标签" }, ...(tagsQuery.data ?? []).map((item) => ({ value: item.tag, label: item.tag }))]} />
                 <FilterCheckbox label="仅关注分类" checked={Boolean(query.filters?.watched_only)} onCheckedChange={(checked) => onFilter("watched_only", checked || undefined)} />
-              </FilterBar>
-              <div className="si-products-filter-narrow">
+              </FilterBar> : <div className="si-products-filter-narrow">
                 <FilterBar className="si-products-filter-conditions">
                   <Select ariaLabel="库存状态" value={query.filters?.status ?? "all"} onValueChange={(value) => onFilter("status", !value || value === "all" ? undefined : value as SkuStockFilters["status"])} options={stockOptions} />
-                  <Select ariaLabel="分类" value={query.filters?.category ?? "all"} onValueChange={(value) => onFilter("category", !value || value === "all" ? undefined : value)} options={[{ value: "all", label: "全部分类" }, ...categoryOptions.map((value) => ({ value, label: value }))]} />
+                  <Select ariaLabel="分类" value={query.filters?.category ?? "all"} onValueChange={(value) => onFilter("category", !value || value === "all" ? undefined : value)} options={categoryOptions} />
                 </FilterBar>
                 <FilterPopover label="更多产品筛选" trigger={<Button>更多筛选{secondaryFilterCount ? ` · ${secondaryFilterCount}` : ""}</Button>}>
                   <FilterGroup>
@@ -979,7 +1012,7 @@ export function ProductsPage() {
                   </FilterGroup>
                 </FilterPopover>
                 <FilterCheckbox label="仅关注分类" checked={Boolean(query.filters?.watched_only)} onCheckedChange={(checked) => onFilter("watched_only", checked || undefined)} />
-              </div>
+              </div>}
               {tagsQuery.isError && <ApiErrorNotice label="标签筛选加载失败。" error={tagsQuery.error} onRetry={() => void tagsQuery.refetch()} />}
             </>}
             right={<>
