@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -7,6 +9,7 @@ import { resetTestApiOverrides, setTestApiOverrides } from "../api";
 import { createMockApi } from "../mock";
 import { mockSkills, mockSkillTargets } from "../mock/context";
 import { SKILL_GROUPS, SKILL_ORDER, SkillsPage } from "./SkillsPage";
+import { SkillMarkdown } from "./skills/skill-markdown";
 import { ToastProvider } from "../components/overlays";
 
 const initialTargetStatuses = Object.fromEntries(
@@ -440,6 +443,34 @@ describe("SkillsPage skill catalog", () => {
       });
     } finally {
       if (codexTarget) delete codexTarget.local_newer;
+    }
+  });
+
+  it("renders indented list blocks and every bundled SKILL.md without infinite loops", () => {
+    const indentedSample = [
+      "结合以下三张核心表：",
+      "   - `DATA_ROOT/seo/issues.jsonl`：说明一",
+      "     - 嵌套子项 A",
+      "   - `DATA_ROOT/seo/pages.jsonl`：说明二",
+      "",
+      "   1. 缩进有序项一",
+      "      - 嵌套无序子项",
+      "   2. 缩进有序项二",
+    ].join("\n");
+    const { container, unmount } = render(<SkillMarkdown content={indentedSample} />);
+    expect(container.textContent).toContain("DATA_ROOT/seo/issues.jsonl");
+    expect(container.textContent).toContain("嵌套子项 A");
+    expect(container.textContent).toContain("缩进有序项二");
+    unmount();
+
+    const skillsRoot = path.resolve(process.cwd(), "skills");
+    const skillDirs = readdirSync(skillsRoot).filter((entry) => existsSync(path.join(skillsRoot, entry, "SKILL.md")));
+    expect(skillDirs.length).toBeGreaterThanOrEqual(8);
+    for (const dir of skillDirs) {
+      const content = readFileSync(path.join(skillsRoot, dir, "SKILL.md"), "utf8");
+      const rendered = render(<SkillMarkdown content={content} />);
+      expect(rendered.container.querySelector(".si-skill-markdown")?.textContent?.trim().length).toBeGreaterThan(20);
+      rendered.unmount();
     }
   });
 });
