@@ -12,6 +12,7 @@ describe("shared IPC method contract", () => {
       "agentActivity.list", "agentActivity.append",
       "gsc.status", "gsc.connect", "gsc.disconnect", "gsc.listProperties", "gsc.selectProperty", "gsc.sync",
       "mcpServers.list", "mcpServers.getJson", "mcpServers.upsertJson", "mcpServers.remove", "mcpServers.test",
+      "skills.cleanRetired",
     ]);
   });
 
