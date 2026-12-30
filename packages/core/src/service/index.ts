@@ -2850,13 +2850,15 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
             tags: summary.tags, on_sale: summary.on_sale };
         }
       }
-      const familySkus = relatedParents.size > 0
-        ? nonSuperseded.filter((row) => relatedSkuIds.has(row.sku) || relatedRemovedSkuIds.has(row.sku)).sort((a, b) => compareKeys(a.sku, b.sku))
-        : !activeSkuRows.length
-          ? snapshot.skus.filter((row) => row.handle === handle)
-          : families.mode === "rule"
-            ? handleSkuRows
-            : nonSuperseded.filter((row) => relatedSkuIds.has(row.sku) || relatedRemovedSkuIds.has(row.sku));
+      const removedFamilySkus = nonSuperseded.filter((row) => relatedRemovedSkuIds.has(row.sku));
+      const baseSkus = !activeSkuRows.length
+        ? snapshot.skus.filter((row) => row.handle === handle)
+        : families.mode === "rule"
+          ? activeSkuRows
+          : active.filter((row) => relatedSkuIds.has(row.sku));
+      const seenSkus = new Set(baseSkus.map((row) => row.sku));
+      const familySkus = [...baseSkus, ...removedFamilySkus.filter((row) => !seenSkus.has(row.sku))]
+        .sort((a, b) => compareKeys(a.sku, b.sku));
       return {
         product,
         skus: familySkus,
