@@ -62,9 +62,9 @@ function initialQuery(): ProductManagementQuery { return { page: 1, pageSize: 50
 
 function productColumns(onOpen: (row: ProductManagementRow) => void, onOpenUrl: (url: string) => void, feedless: boolean): ColumnDef<ProductManagementRow, unknown>[] {
   return [
-    { id: "sku", accessorFn: (row) => row.sku, header: "SKU", meta: { width: 150, grow: 0, minWidth: 120, sticky: "left", align: "start", text: "single" }, enableHiding: false, cell: ({ row }) =>
+    { id: "sku", accessorFn: (row) => row.sku, header: "SKU", meta: { width: 196, grow: 0, minWidth: 160, sticky: "left", align: "start", text: "single" }, enableHiding: false, cell: ({ row }) =>
       row.original.sku ? <CopyableCell value={row.original.sku} label="复制 SKU" toastMessage="已复制 SKU"><code className={`si-product-sku${row.original.kind === "child" ? " is-child" : ""}`}>{row.original.sku}</code></CopyableCell> : "—", enableSorting: true },
-    { id: "product", accessorFn: (row) => row.product.title, header: "产品名称", meta: { width: 270, grow: 2, minWidth: 220, sticky: "left", align: "start", text: "single" }, enableHiding: false, cell: ({ row }) => {
+    { id: "product", accessorFn: (row) => row.product.title, header: "产品名称", meta: { width: 244, grow: 2, minWidth: 204, sticky: "left", align: "start", text: "single" }, enableHiding: false, cell: ({ row }) => {
       const product = row.original.product;
       return <span className="si-product-main-cell">
         <ProductThumbnail src={product.manual_image_url ?? product.feed_image_url ?? product.image_url} />
@@ -133,7 +133,7 @@ function buildDrawerVariants(detail: ProductFull, allStockRows: readonly SkuStoc
 
 function drawerVariantColumns(): ColumnDef<DrawerVariant, unknown>[] {
   return [
-    { id: "sku", accessorKey: "sku", header: "SKU", meta: { width: 124, grow: 0, minWidth: 108, sticky: "left", text: "single" }, enableHiding: false, cell: ({ row }) => <span className="si-product-variant-sku">{row.original.sku}</span>, enableSorting: true },
+    { id: "sku", accessorKey: "sku", header: "SKU", meta: { width: 168, grow: 0, minWidth: 144, sticky: "left", text: "single" }, enableHiding: false, cell: ({ row }) => <span className="si-product-variant-sku">{row.original.sku}</span>, enableSorting: true },
     { id: "title", accessorKey: "title", header: "变体", meta: { width: 156, grow: 1, minWidth: 124, text: "clamp2" }, cell: ({ row }) => <span>{row.original.title}{removedSkuReason(row.original.record ?? ({ status: "active" } as SkuRecord)) && <small className="si-product-sku-reason">{removedSkuReason(row.original.record!)}</small>}</span>, enableSorting: true },
     { id: "stock_status", accessorFn: (row) => row.stock?.stock_status ?? row.variant?.stock_status ?? null, header: "库存", meta: { cellTitle: false, width: 78, grow: 0, minWidth: 74, text: "single" }, cell: ({ row }) => {
       const rawStatus = row.original.stock?.stock_status ?? row.original.variant?.stock_status;
@@ -587,7 +587,6 @@ export function ProductsPage() {
   const [query, setQuery] = useState<ProductManagementQuery>(() => ({ ...initialQuery(), search: urlSearch }));
   const groupingHintKey = "siteindex:grouping-hint:" + id;
   const [dismissedHint, setDismissedHint] = useState<string | null>(null);
-  const parentPreferenceProject = useRef<string | null>(null);
   const [selectedRow, setSelectedRow] = useState<ProductManagementRow | null>(null);
   const [drawerSegment, setDrawerSegment] = useState<DrawerSegment>("overview");
   const [selectedHistorySku, setSelectedHistorySku] = useState("");
@@ -624,14 +623,17 @@ export function ProductsPage() {
     retry: false,
   });
   const erpColumns = useMemo(erpResultColumns, []);
+  const config = projectQuery.data?.config;
+  const groupingKey = `${projectQuery.data?.config_revision ?? ""}:${JSON.stringify(config?.sku_grouping ?? null)}`;
   const parentOnly = Boolean(query.filters?.parent_only);
   const productListQuery = useQuery({
-    queryKey: ["products-merged", id, parentOnly, query.filters?.tag, query.filters?.source, query.filters?.family_role],
+    queryKey: ["products-merged", id, parentOnly, query.filters?.tag, query.filters?.source, query.filters?.family_role, groupingKey],
     queryFn: () => api.products.list(id, { page: 1, pageSize: 0, filters: { parent_only: parentOnly || undefined, tag: query.filters?.tag, source: query.filters?.source, family_role: query.filters?.family_role } }),
+    enabled: Boolean(projectQuery.data),
     placeholderData: (previous) => previous,
   });
   const inventoryListQuery = useQuery({
-    queryKey: ["inventory-skus-merged", id, parentOnly, query.filters?.status, query.filters?.watched_only, query.filters?.price_changed_within, summaryMetric],
+    queryKey: ["inventory-skus-merged", id, parentOnly, query.filters?.status, query.filters?.watched_only, query.filters?.price_changed_within, summaryMetric, groupingKey],
     queryFn: () => api.inventory.listSkus(id, { page: 1, pageSize: 0, filters: {
       parent_only: parentOnly || undefined,
       // 缺货包含仅在产品页按缺货展示的 unknown；保留其他库存筛选的服务端口径。
@@ -640,12 +642,13 @@ export function ProductsPage() {
       price_changed_within: query.filters?.price_changed_within,
       summary_metric: summaryMetric ?? undefined,
     } }),
+    enabled: Boolean(projectQuery.data),
     placeholderData: (previous) => previous,
   });
   const tagsQuery = useQuery({ queryKey: ["product-tags", id], queryFn: () => api.products.listTags(id) });
-  const detailQuery = useQuery({ queryKey: ["product", id, selectedRow?.product.handle], queryFn: () => api.products.get(id, selectedRow?.product.handle ?? ""), enabled: Boolean(selectedRow) });
-  const detailStockQuery = useQuery({ queryKey: ["inventory-detail-skus", id], queryFn: () => api.inventory.listSkus(id, { page: 1, pageSize: 0, filters: {} }), enabled: Boolean(selectedRow), staleTime: 60_000 });
-  const summaryQuery = useQuery({ queryKey: ["inventory-summary", id, historyRange], queryFn: () => requestInventorySummary(id, historyRange) });
+  const detailQuery = useQuery({ queryKey: ["product", id, selectedRow?.product.handle, groupingKey], queryFn: () => api.products.get(id, selectedRow?.product.handle ?? ""), enabled: Boolean(selectedRow), placeholderData: (previous) => previous });
+  const detailStockQuery = useQuery({ queryKey: ["inventory-detail-skus", id, groupingKey], queryFn: () => api.inventory.listSkus(id, { page: 1, pageSize: 0, filters: {} }), enabled: Boolean(selectedRow), staleTime: 60_000 });
+  const summaryQuery = useQuery({ queryKey: ["inventory-summary", id, historyRange, groupingKey], queryFn: () => requestInventorySummary(id, historyRange), enabled: Boolean(projectQuery.data) });
   const trendCategoriesQuery = useQuery({ queryKey: ["categories", id], queryFn: () => api.categories.get(id), enabled: trendDrawerOpen });
   const openExternal = async (url: string) => {
     try { await api.shell.openExternal(url); toast.success("已打开商品页。"); }
@@ -703,7 +706,6 @@ export function ProductsPage() {
     }
   }, [id, queryClient, toast]);
   const project = projectQuery.data?.summary;
-  const config = projectQuery.data?.config;
   const erpSnapshot = erpSnapshotQuery.data;
   const showErpResults = erpSnapshotMatchesCurrentScope(erpSnapshot, erpStatusQuery.data) && erpSnapshot.rows.length > 0;
   const feedlessCollectionConfigured = hasFeedlessProductCollection(config);
@@ -765,18 +767,16 @@ export function ProductsPage() {
   const drawerVariants = useMemo(() => detail ? buildDrawerVariants(detail, detailStockQuery.data?.rows ?? []) : [], [detail, detailStockQuery.data?.rows]);
 
   useEffect(() => {
-    parentPreferenceProject.current = null;
     try { setDismissedHint(localStorage.getItem(groupingHintKey) ? groupingHintKey : null); } catch { setDismissedHint(null); }
     setQuery({ ...initialQuery(), search: urlSearch });
     setSelectedRow(null); setDrawerSegment("overview"); setSelectedHistorySku(""); setHistoryRange(30); setTrendSelection(null); setShowDefaultCategories(null); setCategoriesExpanded(false); setTrendDrawerOpen(false); setGroupingDrawerOpen(false); setErpDrawerOpen(false); setTagDialogOpen(false); setReportOpen(false); setDeleteTag(null); setGuardAbortRunId(null);
   }, [id]);
   useEffect(() => {
-    if (!projectQuery.data || parentPreferenceProject.current === id) return;
-    parentPreferenceProject.current = id;
+    if (!projectQuery.isSuccess) return;
     const preferredParent = resolveParentSkuPreference(id, groupingEnabled, true);
     setQuery((current) => current.filters?.parent_only === preferredParent ? current
       : { ...current, filters: { ...current.filters, parent_only: preferredParent } });
-  }, [id, projectQuery.data, groupingEnabled]);
+  }, [id, projectQuery.isSuccess, groupingEnabled]);
   useEffect(() => {
     pendingSku.current = targetSku;
     setQuery(current => ({ ...current, page: 1, search: urlSearch }));

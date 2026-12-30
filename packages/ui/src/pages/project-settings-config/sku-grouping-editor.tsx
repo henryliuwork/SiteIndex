@@ -2,8 +2,8 @@ import { useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import type { SkuFamilyBasis, SkuGroupingConfig, SkuGroupingMode, SkuGroupingPreview, SkuGroupingRule, SkuRuleExample } from "@siteindex/shared";
 import { api, apiErrorMessage } from "../../api";
-import { Button, Chip, InfoTooltip, InputWithAction, Notice, SearchInput } from "../../components";
-import { expandExamples, parseExamplePaste, modeLabels, recommendedSkuGroupingPattern, ruleLabels, simpleSkuParentSourceOptions } from "./sku-grouping-presets";
+import { Button, Chip, InfoTooltip, InputWithAction, Notice, SearchInput, useToast } from "../../components";
+import { expandExamples, parseExamplePaste, modeLabels, recommendedSkuGroupingPattern, ruleLabels, simpleSkuParentSourceOptions, skuTemplateForRule, skuTemplateRule } from "./sku-grouping-presets";
 import { fetchSkuGroupingPreview, groupingMode, reasonItems, basisLabels, skuGroupingPreviewQueryKey, unmatchedLabels, usesSkuRule } from "./sku-grouping-preview";
 
 type ResultView = "families" | "unmatched" | "pages" | "conflicts";
@@ -190,10 +190,11 @@ function PreviewResults({ preview, examples, onApply, onFill }: {
   </>;
 }
 
-function AdvancedRule({ rule, legacy, onChange }: {
+function AdvancedRule({ rule, legacy, expanded, onChange }: {
+  expanded: boolean;
   rule: SkuGroupingRule; legacy: boolean; onChange: (rule: SkuGroupingRule) => void;
 }) {
-  return <details className="si-config-grouping-advanced">
+  return <details className="si-config-grouping-advanced" open={expanded}>
     <summary>高级：自定义规则{legacy && "（旧）"}</summary>
     <div className="si-config-grid si-config-grid-2">
       <label className="si-config-field is-span-2">
@@ -223,11 +224,17 @@ function AdvancedRule({ rule, legacy, onChange }: {
 
 const defaultGrouping: SkuGroupingConfig = { enabled: false, rule: { type: "regex", value: recommendedSkuGroupingPattern } };
 
-export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
+export function SkuGroupingEditor({ id, config, onChange, error, saving, dirty, onSave, onOpenProducts }: {
+  dirty: boolean; onSave: () => void; onOpenProducts: () => void;
   id: string; config?: SkuGroupingConfig; onChange: (config: SkuGroupingConfig) => void; error: string | null; saving: boolean;
 }) {
+  const toast = useToast();
   const grouping = config ?? defaultGrouping;
   const mode = groupingMode(grouping);
+  const [custom, setCustom] = useState(false);
+  const template = skuTemplateForRule(grouping.rule);
+  const preset = !usesSkuRule(grouping) ? "auto" : custom ? "custom" : template?.kind ?? "custom";
+  const marker = template?.kind === "letter-suffix" ? template.value : "CP";
   // 保留当前编辑行的原始文本，外部回读或放弃草稿后改用配置中的示例。
   const [draft, setDraft] = useState<{ source?: SkuRuleExample[]; rows: SkuRuleExample[] } | null>(null);
   const examples = useMemo(() => draft && draft.source === config?.examples
@@ -242,7 +249,7 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
   const [paste, setPaste] = useState("");
   const [pasteError, setPasteError] = useState("");
   const [pasting, setPasting] = useState(false);
-  const [undo, setUndo] = useState<{ previousRule: SkuGroupingRule; generated: SkuGroupingRule } | null>(null);
+  const [undo, setUndo] = useState<{ previousRule: SkuGroupingRule; fallback?: boolean; generated: SkuGroupingRule } | null>(null);
   const preview = useQuery({
     queryKey: skuGroupingPreviewQueryKey(id, grouping),
     queryFn: () => fetchSkuGroupingPreview(api, id, grouping),
@@ -268,6 +275,7 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
       if (!result.ok || (!result.rule && !result.manual_only)) throw new Error(result.reason || "无法推断规则，请核对示例。");
       return result;
     },
+    onError: cause => toast.error(cause instanceof Error ? cause.message : apiErrorMessage(cause, "规则生成失败。")),
   });
   const editExamples = (rows: SkuRuleExample[]) => {
     suggestion.reset();
@@ -300,13 +308,29 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
       setPasteError(err instanceof Error ? err.message : "请核对粘贴格式。");
     }
   };
+  const applyRule = (rule: SkuGroupingRule) => {
+    onChange({ ...grouping, rule, ...(mode === "auto" && { use_fallback_rule: true }) });
+  };
+  const selectTemplate = (kind: "letter-suffix" | "separator" | "auto" | "custom") => {
+    suggestion.reset();
+    setUndo(null);
+    setCustom(kind === "custom");
+    if (kind === "auto") onChange({ ...grouping, use_fallback_rule: false });
+    else if (kind === "custom") applyRule(grouping.rule);
+    else applyRule(skuTemplateRule(kind === "letter-suffix" ? marker : undefined));
+  };
   const generate = () => {
     const previousRule = grouping.rule;
     suggestion.mutate(expandExamples(examples), {
       onSuccess: ({ rule, manual_only }) => {
-        if (!rule || manual_only) return;
-        setUndo({ previousRule, generated: rule });
-        onChange({ ...grouping, rule });
+        if (!rule || manual_only) {
+          toast.success("已识别手动特例，保存后生效。");
+          return;
+        }
+        setCustom(false);
+        setUndo({ previousRule, fallback: grouping.use_fallback_rule, generated: rule });
+        applyRule(rule);
+        toast.success("命名规则已更新，请预览后保存。");
       },
     });
   };
@@ -319,6 +343,35 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
       </label>)}
     </div>
     {mode === "off" && <span className="si-config-field-hint">未启用父子 SKU 分组，商品按独立 SKU 展示。</span>}
+    {mode !== "off" && <div className="si-config-grid" role="radiogroup" aria-label="常见 SKU 编码模板">
+      <strong>常见 SKU 编码模板</strong>
+      <div className="si-config-feed-actions">
+        <label className="si-config-check">
+          <input type="radio" name="skuTemplate" checked={preset === "letter-suffix"} onChange={() => selectTemplate("letter-suffix")} />
+          父 SKU 固定结尾标记（如 CP）
+        </label>
+        {preset === "letter-suffix" && <input className="si-text-field si-config-sku-marker" aria-label="父 SKU 结尾字母"
+          value={marker} placeholder="CP" spellCheck={false} onChange={event => applyRule(skuTemplateRule(event.target.value.replace(/[^A-Za-z]/g, "")))} />}
+        <InfoTooltip label="固定结尾标记说明" content={`匹配如 DEMO1223${marker} → DEMO1223${marker}01 / 01L / 2S01 等字母数字后缀。`} />
+      </div>
+      <div className="si-config-feed-actions">
+        <label className="si-config-check">
+          <input type="radio" name="skuTemplate" checked={preset === "separator"} onChange={() => selectTemplate("separator")} />
+          父无 "-" + 子加 "-变体"（首连字符拆分）
+        </label>
+        <InfoTooltip label="首连字符拆分说明" content="匹配如 PROD1001 → PROD1001-Red / PROD1001-Dark-Red，自动兼容父 SKU 是否在 Feed 中。" />
+      </div>
+      <div className="si-config-feed-actions">
+        {mode === "auto" && <label className="si-config-check">
+          <input type="radio" name="skuTemplate" checked={preset === "auto"} onChange={() => selectTemplate("auto")} />
+          仅靠自动结构识别
+        </label>}
+        <label className="si-config-check">
+          <input type="radio" name="skuTemplate" checked={preset === "custom"} onClick={() => selectTemplate("custom")} readOnly />
+          自定义规则
+        </label>
+      </div>
+    </div>}
     {mode === "auto" && <div><Chip>内置：Feed 变体结构 · 父子字段 · 同商品页</Chip></div>}
     {mode !== "off" && <div className="si-config-heading-inline">
       <label className="si-config-check">
@@ -328,14 +381,6 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
       </label>
       <InfoTooltip label="标题前缀识别说明" content="结合标题前缀、SKU 型号和颜色、尺码等变体特征识别同一商品。" />
     </div>}
-    {mode === "auto" && <div className="si-config-heading-inline">
-      <label className="si-config-check">
-        <input type="checkbox" checked={grouping.use_fallback_rule ?? false}
-          onChange={event => onChange({ ...grouping, use_fallback_rule: event.target.checked })} />
-        启用补充命名规则
-      </label>
-      <InfoTooltip label="补充命名规则说明" content="仅聚合至少 2 个同族变体，或将变体归入已知父项，不拆分独立单品。" />
-    </div>}
     {Boolean(canUpgrade) && upgrade.data && <Notice tone="info"
       title="检测到 Feed 变体信息"
       action={<Button size="small" onClick={() => onChange(automatic)}>切换为自动识别</Button>}>
@@ -344,15 +389,21 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
   </div>;
 
   return <fieldset className="si-config-grid si-config-grouping" disabled={saving || suggestion.isPending}>
+    <div className="si-config-feed-actions">
+      {dirty ? <>
+        <Chip tone="warn">分组修改尚未保存</Chip>
+        <Button variant="primary" disabled={!!error || saving} onClick={onSave}>{saving ? "正在保存…" : "保存并应用到产品页"}</Button>
+      </> : <Button variant="quiet" size="small" onClick={onOpenProducts}>前往产品页查看</Button>}
+    </div>
     {mode === "off" ? strategy : <div className="si-config-grouping-workbench">
       <div className="si-config-grid si-config-grouping-controls">
         {strategy}
         <section className="si-config-subblock">
           <div className="si-config-card-header">
             <div className="si-config-heading-inline">
-              <strong>手动指定归组</strong>
+              <strong>手动特例映射（最高优先级）</strong>
               {configuredGroupCount > 0 && <Chip tone="neutral">{configuredGroupCount} 组 · {configuredChildCount} 子 SKU</Chip>}
-              <InfoTooltip label="手动指定归组说明" content="填写后直接按父子映射预览，保存配置后生效。无需生成正则，不会影响其他已识别商品。" />
+              <InfoTooltip label="手动特例映射说明" content="单条特殊 SKU 在此一对一绑定，优先于其他识别结果。整站编码规律请选上方的 CP 结尾或连字符变体模板。" />
             </div>
             <div className="si-config-feed-actions">
               <Button size="small" aria-expanded={pasting} onClick={() => setPasting(!pasting)}>批量粘贴</Button>
@@ -361,7 +412,7 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
           </div>
           {pasting && <div className="si-config-grid">
             <textarea className="si-config-textarea" rows={4} aria-label="批量粘贴示例"
-              placeholder={"每行一组，例如 DEMO001CP: DEMO001CP01B, DEMO001CP02G\nDMBF125CP -> DMBF125CP01B"}
+              placeholder={"每行一组，例如 DEMO1223CP: DEMO1223CP01, DEMO1223CP2S01\nPROD1001 -> PROD1001-Red"}
               value={paste} onChange={event => { setPaste(event.target.value); setPasteError(""); }} />
             {pasteError && <span role="alert" className="si-config-inline-error">{pasteError}</span>}
             <div className="si-config-feed-actions"><Button disabled={!paste.trim()} onClick={importExamples}>导入示例</Button></div>
@@ -377,7 +428,7 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
                 <span aria-hidden="true">{i + 1}</span>
                 {(["parent", "child"] as const).map(key => (
                   <div className="si-config-example-input" key={key}>
-                    <input className="si-text-field" placeholder={key === "parent" ? "DEMO001CP" : "DEMO001CP01B"}
+                    <input className="si-text-field" placeholder={key === "parent" ? "DEMO1223CP" : "DEMO1223CP01"}
                       autoFocus={key === "parent" && i > 0 && i === examples.length - 1 && pair === emptyExample}
                       aria-label={`${i ? "第 " + (i + 1) + " 组" : ""}${key === "parent" ? "父" : "子"} SKU 示例`}
                       value={pair[key]} onChange={event => editExamples(examples.map((row, j) =>
@@ -391,15 +442,15 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
           </div>
           {examples.length > 1 && <div><Button size="small" variant="quiet" onClick={() => { setExampleSearch(""); editExamples([emptyExample]); }}>清空全部</Button></div>}
         </section>
-        {usesSkuRule(grouping) && <section className="si-config-subblock">
+        <section className="si-config-subblock">
           <div className="si-config-card-header">
-            <strong>{mode === "auto" ? "补充命名规则" : "SKU 命名规则"}</strong>
+            <strong>从示例归纳规则</strong>
             <div className="si-config-feed-actions">
               <Button size="small" onClick={generate} disabled={!!error || !expandExamples(examples).length}>
                 {suggestion.isPending ? "正在生成…" : "自动生成规则"}
               </Button>
               {undo && undo.generated === grouping.rule && <Button size="small" onClick={() => {
-                onChange({ ...grouping, rule: undo.previousRule });
+                onChange({ ...grouping, rule: undo.previousRule, use_fallback_rule: undo.fallback });
                 setUndo(null);
                 suggestion.reset();
               }}>恢复原规则</Button>}
@@ -412,9 +463,9 @@ export function SkuGroupingEditor({ id, config, onChange, error, saving }: {
             ? suggestion.data.summary || "保存后将按示例直接归组，现有规则保持不变。"
             : "已生成规则。" + (suggestion.data.preserved_existing_rule ? "已保留原有规则并合并新增规则。" : "")
               + (suggestion.data.summary || "按示例中的变体后缀匹配。")}</span>}
-          <AdvancedRule rule={grouping.rule} legacy={!config?.mode && !suggestion.data?.rule}
-            onChange={rule => { suggestion.reset(); onChange({ ...grouping, rule }); }} />
-        </section>}
+          {usesSkuRule(grouping) && <AdvancedRule rule={grouping.rule} expanded={custom} legacy={!config?.mode && !suggestion.data?.rule}
+            onChange={rule => { suggestion.reset(); setCustom(true); applyRule(rule); }} />}
+        </section>
       </div>
       <div className="si-config-grouping-preview" aria-live="polite">
         <div className="si-config-grouping-preview-heading">

@@ -1,7 +1,7 @@
-import type { SiteIndexApi, SkuFamilyBasis, SkuFamilyReason, SkuGroupingConfig, SkuGroupingPreview, SkuGroupingRule, SkuRuleExample, SkuRuleSuggestionOptions, SkuRuleSuggestionResult } from "@siteindex/shared";
+import type { SiteIndexApi, SkuFamilyBasis, SkuFamilyReason, SkuGroupingConfig, SkuGroupingPreview, SkuGroupingRule, SkuRuleExample, SkuRuleSuggestionOptions, SkuRuleSuggestionResult, SkuStockView } from "@siteindex/shared";
 import { groupingMode, usesSkuRule } from "../pages/project-settings-config/sku-grouping-preview";
-import { reply } from "./context";
-import { groupingExamplesError, recommendedSkuGroupingPattern, trailingNumberPattern } from "../pages/project-settings-config/sku-grouping-presets";
+import { projectConfigs, projectKey, reply, rowsByProject } from "./context";
+import { skuTemplateForRule, groupingExamplesError, recommendedSkuGroupingPattern, trailingNumberPattern } from "../pages/project-settings-config/sku-grouping-presets";
 import { simpleSkuGroupingSettingForRule, type SimpleSkuGroupingSetting } from "../pages/project-settings-config/sku-grouping-presets";
 
 const groupingPreview: SkuGroupingPreview = {
@@ -90,6 +90,9 @@ function previewForRule(rule: SkuGroupingRule): SkuGroupingPreview {
 
 // 合成样本的 item_group / same_page 已预先标记为多变体组，重叠证据用于验证优先级。
 const variants: { sku: string; title: string; source?: "feed" | "page"; parent_sku?: string; item_group?: string; same_page?: string }[] = [
+  { sku: "DEMO1223CP2S01", title: "示例灯具" },
+  { sku: "PROD1001", title: "示例收纳袋" },
+  { sku: "PROD1001-Dark-Red", title: "示例收纳袋 · 深红色" },
   { sku: "DEMO001CP01B", title: "示例背包 · 蓝色" },
   { sku: "DEMO001CP02G", title: "示例背包 · 绿色" },
   { sku: "DEMO-A", title: "示例杯 · 小号", parent_sku: "DEMO-P", item_group: "DEMO-F" },
@@ -137,7 +140,7 @@ function legacyReason(basis: SkuFamilyBasis): basis is SkuFamilyReason {
   return basis !== "manual" && basis !== "title_prefix";
 }
 
-function previewFamilies(config: SkuGroupingConfig): SkuGroupingPreview {
+function skuMatcher(config: SkuGroupingConfig, rows: readonly { sku: string }[]) {
   const { rule } = config;
   const mode = groupingMode(config);
   const applyRule = usesSkuRule(config);
@@ -145,12 +148,10 @@ function previewFamilies(config: SkuGroupingConfig): SkuGroupingPreview {
   const key = (sku: string) => insensitive ? sku.toLowerCase() : sku;
   const source = rule.type === "regex" ? rule.parent_source ?? "derived" : "derived";
   const regex = applyRule && rule.type === "regex" ? new RegExp(rule.value, insensitive ? "i" : "") : null;
-  const manual = new Map((mode === "off" ? [] : config.examples ?? []).map(pair => [pair.child, pair.parent]));
-  const by_reason = { parent_sku: 0, manual: 0, item_group: 0, same_page: 0, title_prefix: 0, rule: 0 };
-  const groups = new Map<string, SkuGroupingPreview["samples"][number]>();
-  const skipped = new Map<string, string[]>();
-  const conflicts: NonNullable<SkuGroupingPreview["conflicts"]> = [];
-  const unmatched_samples: NonNullable<SkuGroupingPreview["unmatched_samples"]> = [];
+  const catalog = new Map(rows.map(({ sku }) => [key(sku), sku]));
+  const canonical = new Map(rows.map(({ sku }) => [sku.toLowerCase(), sku]));
+  const manual = new Map((mode === "off" ? [] : config.examples ?? []).map(({ child, parent }) =>
+    [child.toLowerCase(), canonical.get(parent.toLowerCase()) ?? parent]));
   function derive(sku: string) {
     let candidate: string | undefined;
     if (applyRule && rule.value) {
@@ -158,15 +159,70 @@ function previewFamilies(config: SkuGroupingConfig): SkuGroupingPreview {
       else if (rule.type === "suffix" && sku.endsWith(rule.value)) candidate = sku.slice(0, -rule.value.length);
       else if (rule.type === "separator" && sku.includes(rule.value)) candidate = sku.slice(0, sku.lastIndexOf(rule.value));
     }
-    if (candidate === sku) candidate = undefined;
-    const actual = candidate && variants.find(item => key(item.sku) === key(candidate!))?.sku;
+    if (candidate && key(candidate) === key(sku)) candidate = undefined;
+    const actual = candidate && catalog.get(key(candidate));
     const collision = actual && source === "derived" ? actual : undefined;
     return { candidate, collision, parent: collision ? undefined : actual || (source !== "feed" ? candidate : undefined) };
   }
+  const anchored = skuTemplateForRule(rule)?.kind === "letter-suffix";
+  const needsSibling = (parent: string) => mode === "auto" && !anchored && !catalog.has(key(parent));
+  return { mode, applyRule, key, manual, derive, needsSibling };
+}
+
+export function mockSkuFamilies(id: string) {
+  const project = projectKey(id);
+  const config = projectConfigs[project].sku_grouping;
+  const stocks = rowsByProject[project];
+  const children = new Map<string, SkuStockView[]>();
+  if (!config || groupingMode(config) === "off") {
+    return { rows: stocks.map(row => ({ ...row, parent_sku: null })), children };
+  }
+  const { mode, key, manual, derive, needsSibling } = skuMatcher(config, stocks);
+  const inferred = new Map<string, string[]>();
+  const parents = new Map<string, string>();
+  for (const row of stocks) {
+    const assigned = manual.get(row.sku.toLowerCase()) ?? (mode === "auto" ? row.parent_sku : null);
+    if (assigned) {
+      parents.set(row.sku, assigned);
+      continue;
+    }
+    const parent = derive(row.sku).parent;
+    if (parent) {
+      const group = inferred.get(key(parent)) ?? [parent];
+      group.push(row.sku);
+      inferred.set(key(parent), group);
+    } else if (!config.mode && row.parent_sku) {
+      parents.set(row.sku, row.parent_sku);
+    }
+  }
+  for (const [parent, ...members] of inferred.values()) {
+    if (!parent || (members.length === 1 && needsSibling(parent))) continue;
+    for (const sku of members) parents.set(sku, parent);
+  }
+  const rows = stocks.map(stock => {
+    const parent = parents.get(stock.sku) ?? null;
+    const row = { ...stock, parent_sku: parent };
+    if (parent) {
+      const members = children.get(parent) ?? [];
+      members.push(row);
+      children.set(parent, members);
+    }
+    return row;
+  });
+  return { rows, children };
+}
+
+function previewFamilies(config: SkuGroupingConfig): SkuGroupingPreview {
+  const { mode, applyRule, key, manual, derive, needsSibling } = skuMatcher(config, variants);
+  const by_reason = { parent_sku: 0, manual: 0, item_group: 0, same_page: 0, title_prefix: 0, rule: 0 };
+  const groups = new Map<string, SkuGroupingPreview["samples"][number]>();
+  const skipped = new Map<string, string[]>();
+  const conflicts: NonNullable<SkuGroupingPreview["conflicts"]> = [];
+  const unmatched_samples: NonNullable<SkuGroupingPreview["unmatched_samples"]> = [];
   function explicit(row: typeof variants[number]): [SkuFamilyBasis, string] | undefined {
-    if (mode === "auto" && row.parent_sku) return ["parent_sku", row.parent_sku];
-    const parent = manual.get(row.sku);
+    const parent = manual.get(row.sku.toLowerCase());
     if (parent) return ["manual", parent];
+    if (mode === "auto" && row.parent_sku) return ["parent_sku", row.parent_sku];
     if (mode === "auto" && row.item_group) return ["item_group", row.item_group];
     if (mode === "auto" && row.same_page) return ["same_page", row.same_page];
   }
@@ -185,7 +241,7 @@ function previewFamilies(config: SkuGroupingConfig): SkuGroupingPreview {
     const { sku, title } = row;
     const ruleMatch = derive(sku);
     if (mode === "auto" && ruleMatch.parent && !explicit(row) && fallbackParents.get(key(ruleMatch.parent)) === 1
-      && !variants.some(item => key(item.sku) === key(ruleMatch.parent!))) ruleMatch.parent = undefined;
+      && needsSibling(ruleMatch.parent)) ruleMatch.parent = undefined;
     const suggested = titleParent(row, remaining);
     const titleMatch = config.use_title_prefix && mode !== "off" && remaining.includes(row) && suggested !== sku ? suggested : undefined;
     const [reason, parent] = explicit(row) ?? (titleMatch ? ["title_prefix", titleMatch] : ["rule", ruleMatch.parent]);

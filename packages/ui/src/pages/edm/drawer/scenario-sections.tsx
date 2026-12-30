@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import type { EdmCandidate, EdmCampaignSafetyFinding, EdmMediaGap, ScenarioQueryResult } from "@siteindex/shared";
 import { PENDING_HANDLERS } from "@siteindex/shared";
+import { projectQueryKeys } from "../../../project-queries";
 import { api, isMockApi } from "../../../api";
 import { Button, Chip, DrawerKeyValueList, DrawerList, DrawerSection, DrawerState, formatDateTime, Input, Segmented } from "../../../components";
 import { formatPriceRange, isPositivePrice } from "../../products/merged-rows";
@@ -92,7 +93,13 @@ function FindingRows({ findings }: { findings: EdmCampaignSafetyFinding[] }) {
 }
 
 function Candidates({ projectId }: { projectId: string }) {
-  const query = useQuery({ queryKey: ["edm", "scenario", "candidates", projectId], queryFn: () => api.edm.candidates!(projectId, { limit: 50 }) });
+  const { data: groupingKey } = useQuery({
+    queryKey: projectQueryKeys.detail(projectId),
+    queryFn: () => api.projects.get(projectId),
+    select: project => project.config_revision ?? JSON.stringify(project.config.sku_grouping ?? null),
+    enabled: false,
+  });
+  const query = useQuery({ queryKey: ["edm", "scenario", "candidates", projectId, groupingKey], queryFn: () => api.edm.candidates!(projectId, { limit: 50 }) });
   const data = query.data?.data;
   const ready = data?.rows.filter((row) => !candidateIssues(row).length) ?? [];
   const incomplete = data?.rows.filter((row) => candidateIssues(row).length > 0) ?? [];

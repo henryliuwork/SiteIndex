@@ -607,7 +607,7 @@ describe("EdmPage D-5", () => {
     expect(mockApi.sku?.previewGrouping).toHaveBeenCalledWith("demo", expect.objectContaining({ type: expect.any(String) }));
     expect(previewGrouping).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "前往项目设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "前往设置修改规则" }));
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/p/demo/settings/config?section=sku-grouping"));
   }, 15_000);
 
@@ -1474,7 +1474,7 @@ describe("EdmPage media preparation prototype", () => {
       resolveOlderImages?.({ rows: [mediaImageRow(sku, null)], total: 1 });
     });
     await waitFor(() => {
-      const summaryState = queryClient.getQueryState(["edm", "summary", "demo"]);
+      const summaryState = queryClient.getQueryCache().findAll({ queryKey: ["edm", "summary", "demo"] })[0]?.state;
       const imageState = queryClient.getQueryCache().findAll({ queryKey: ["edm", "images", "demo"] })[0]?.state;
       expect(summaryState?.fetchStatus).toBe("idle");
       expect(summaryState?.dataUpdatedAt).toBeGreaterThan(finishedAtMs);
@@ -1501,7 +1501,7 @@ describe("EdmPage media preparation prototype", () => {
     expect(refreshedImageQueries.some(({ state }) =>
       (state.data as { rows?: SkuImageRow[] } | undefined)?.rows?.some((row) => row.title === "虚构更新后的商品"),
     )).toBe(true);
-    const refreshedSummary = queryClient.getQueryData(["edm", "summary", "demo"]);
+    const refreshedSummary = queryClient.getQueryCache().findAll({ queryKey: ["edm", "summary", "demo"] })[0]?.state.data;
     expect(refreshedSummary).toMatchObject({ manual: 1, none: 0 });
     expect(invalidateQueries.mock.calls.map(([filters]) => filters?.queryKey)).not.toContainEqual(["edm", "summary", "other"]);
     expect(invalidateQueries.mock.calls.map(([filters]) => filters?.queryKey)).not.toContainEqual(["edm", "images", "other"]);

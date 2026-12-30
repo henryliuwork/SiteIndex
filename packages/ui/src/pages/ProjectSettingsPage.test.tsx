@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import type { SiteConfig } from "@siteindex/shared";
 import { resetTestApiOverrides, setTestApiOverrides } from "../api";
+import { projectConfigs } from "../mock/context";
 import { createMockApi } from "../mock";
 import { projectQueryKeys } from "../project-queries";
 import { ProjectSettingsConfigPage } from "./ProjectSettingsConfigPage";
@@ -441,10 +442,59 @@ describe("项目设置横向分组与双列配置", () => {
     await waitFor(() => expect(within(list).queryByText("demo-http-v2")).toBeNull());
   }, 20_000);
 
+  it.each([
+    ["父 SKU 固定结尾标记（如 CP）", "^(.+CP)[-_]?([A-Za-z0-9]+)$", "DEMO1223CP"],
+    ['父无 "-" + 子加 "-变体"（首连字符拆分）', "^([^-]+)-(.+)$", "PROD1001"],
+  ])("选择 %s 后立即预览并在卡片内保存", async (label, value, parent) => {
+    const original = projectConfigs.demo2;
+    const pref = "siteindex.parentSku.demo2";
+    localStorage.setItem(pref, "false");
+    try {
+      const { mockApi } = await renderSettings("/p/demo2/settings/config?section=sku-grouping");
+      fireEvent.click(await screen.findByLabelText("自动识别（推荐）"));
+      fireEvent.click(screen.getByLabelText(label));
+      const rule = { type: "regex", value, parent_source: "auto", case_insensitive: true };
+      if (parent === "DEMO1223CP") {
+        const input = screen.getByLabelText("父 SKU 结尾字母") as HTMLInputElement;
+        expect(input.value).toBe("CP");
+        fireEvent.change(input, { target: { value: "" } });
+        expect((screen.getByText("保存并应用到产品页") as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.change(input, { target: { value: "AB" } });
+        expect((screen.getByLabelText("正则表达式") as HTMLInputElement).value).toContain("AB)");
+        fireEvent.change(input, { target: { value: "CP" } });
+      }
+      await screen.findByText(parent, { selector: "strong" });
+      fireEvent.click(screen.getByText("保存并应用到产品页"));
+      await screen.findByText("配置已保存。");
+      expect((await mockApi.projects.get("demo2")).config.sku_grouping).toMatchObject({ mode: "auto", use_fallback_rule: true, rule });
+      expect(localStorage.getItem(pref)).toBe("true");
+      expect(screen.queryByText("保存并应用到产品页")).toBeNull();
+      expect(screen.getByText("前往产品页查看")).toBeTruthy();
+    } finally {
+      projectConfigs.demo2 = original;
+      localStorage.removeItem(pref);
+    }
+  }, 15_000);
+
+  it("自动模式从示例归纳时启用规则，恢复时也恢复原启用状态", async () => {
+    const { mockApi } = await renderSettings("/p/demo2/settings/config?section=sku-grouping");
+    const preview = vi.spyOn(mockApi.sku!, "previewFamilies");
+    fireEvent.click(await screen.findByLabelText("自动识别（推荐）"));
+    fireEvent.change(screen.getByLabelText("父 SKU 示例"), { target: { value: "PROD1001" } });
+    fireEvent.change(screen.getByLabelText("子 SKU 示例"), { target: { value: "PROD1001-Red" } });
+    fireEvent.click(screen.getByText("自动生成规则"));
+    await screen.findByText("恢复原规则");
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith("demo2", expect.objectContaining({
+      mode: "auto", use_fallback_rule: true, rule: expect.objectContaining({ type: "regex" }),
+    })));
+    fireEvent.click(screen.getByText("恢复原规则"));
+    expect((screen.getByLabelText("仅靠自动结构识别") as HTMLInputElement).checked).toBe(true);
+  });
+
   it("旧正则无损回显，升级默认开启标题前缀，切换分组前保护草稿", async () => {
     const { updateConfig, mockApi } = await renderSettings("/p/demo/settings/config?section=sku-grouping");
     const upgrade = await screen.findByRole("button", { name: "切换为自动识别" });
-    expect((screen.getByLabelText("按 SKU 规则") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("仅按 SKU 规则") as HTMLInputElement).checked).toBe(true);
     const radios = screen.getByRole("radiogroup", { name: "识别方式" });
     expect(within(radios).getAllByRole("radio")).toHaveLength(3);
     expect(within(document.getElementById("sku-grouping")!).queryByRole("tablist")).toBeNull();
@@ -482,7 +532,7 @@ describe("项目设置横向分组与双列配置", () => {
     fireEvent.click(await screen.findByLabelText("不分组"));
     expect(screen.getByText(/未启用父子 SKU 分组/)).toBeTruthy();
     expect(screen.queryByText("实时分组预览")).toBeNull();
-    expect(screen.queryByText("手动指定归组")).toBeNull();
+    expect(screen.queryByText("手动特例映射（最高优先级）")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await screen.findByText("配置保存失败，草稿已保留");
     expect(updateConfig).toHaveBeenCalledWith("demo", { sku_grouping: { enabled: false, mode: "off" } }, {
@@ -499,8 +549,8 @@ describe("项目设置横向分组与双列配置", () => {
     expect(title.checked).toBe(true);
     const samples = () => within(screen.getByRole("list", { name: "分组样例" }));
     await screen.findByRole("list", { name: "分组样例" });
-    expect(screen.getByText("手动指定归组").closest(".si-config-grouping-workbench")?.contains(screen.getByText("实时分组预览"))).toBe(true);
-    expect(screen.queryByText("自动生成规则")).toBeNull();
+    expect(screen.getByText("手动特例映射（最高优先级）").closest(".si-config-grouping-workbench")?.contains(screen.getByText("实时分组预览"))).toBe(true);
+    expect((screen.getByText("自动生成规则") as HTMLButtonElement).disabled).toBe(true);
     expect(within(screen.getByRole("group", { name: "识别依据" })).getAllByRole("button")).toHaveLength(7);
     expect(samples().getAllByRole("listitem").length).toBeGreaterThan(8);
     fireEvent.click(screen.getByRole("button", { name: /标题前缀 \d/ }));
@@ -529,8 +579,8 @@ describe("项目设置横向分组与双列配置", () => {
     fireEvent.click(screen.getByRole("button", { name: /^已归组家族 / }));
     expect(await screen.findByText("示例指定 1")).toBeTruthy();
     expect(suggest).not.toHaveBeenCalled();
-    expect(screen.queryByText("自动生成规则")).toBeNull();
-    fireEvent.click(screen.getByLabelText("启用补充命名规则"));
+    expect((screen.getByText("自动生成规则") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByLabelText("自定义规则"));
     fireEvent.click(await screen.findByRole("button", { name: /^冲突与跳过 / }));
     expect(screen.getByText(/识别依据冲突（/)).toBeTruthy();
     expect(screen.getByText(/父 SKU 同名跳过（/)).toBeTruthy();
@@ -548,7 +598,7 @@ describe("项目设置横向分组与双列配置", () => {
       { parent: "DEMO001CP", child: "DEMO001CP01B" }, { parent: "ABC", child: "ABC-RED-L" },
       { parent: "10025", child: "10025-1" }, { parent: "10025", child: "10025-2" },
     ], { mode: "auto", existing_rule: { type: "separator", value: "-" }, use_title_prefix: false });
-    expect((screen.getByLabelText(/启用补充命名规则/) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("自定义规则") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText("正则表达式") as HTMLInputElement).value).toContain("|");
     fireEvent.click(screen.getByText("恢复原规则"));
     expect((screen.getByLabelText("分隔符") as HTMLInputElement).value).toBe("-");
@@ -624,8 +674,8 @@ describe("项目设置横向分组与双列配置", () => {
     fireEvent.click(await screen.findByLabelText("自动识别（推荐）"));
     fireEvent.change(screen.getByLabelText("父 SKU 示例"), { target: { value: "DEMO001CP" } });
     fireEvent.change(screen.getByLabelText("子 SKU 示例"), { target: { value: "DEMO001CP01B" } });
-    fireEvent.click(screen.getByLabelText("启用补充命名规则"));
-    fireEvent.click(screen.getByText("高级：自定义规则"));
+    fireEvent.click(screen.getByLabelText("自定义规则"));
+    expect(screen.getByText("高级：自定义规则").closest("details")?.open).toBe(true);
     const regex = screen.getByLabelText("正则表达式") as HTMLInputElement;
     const original = regex.value;
     fireEvent.click(screen.getByText("自动生成规则"));
@@ -674,7 +724,7 @@ describe("项目设置横向分组与双列配置", () => {
   it("原分隔符可编辑，高级正则校验并保留父项来源与大小写", async () => {
     const { mockApi } = await renderSettings("/p/demo2/settings/config?section=sku-grouping");
     const preview = vi.spyOn(mockApi.sku!, "previewFamilies");
-    fireEvent.click(await screen.findByLabelText("按 SKU 规则"));
+    fireEvent.click(await screen.findByLabelText("仅按 SKU 规则"));
     fireEvent.click(screen.getByText(/高级：自定义规则/));
     expect((screen.getByLabelText("分隔符") as HTMLInputElement).value).toBe("-");
     fireEvent.change(screen.getByLabelText("分隔符"), { target: { value: "_" } });

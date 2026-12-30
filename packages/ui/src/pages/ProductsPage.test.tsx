@@ -2,9 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { EXIT, type ErpSnapshot, type InventorySummary, type JobResult, type ListQuery, type ProductFilters, type ProductFull, type ProductView, type SkuStockFilters, type SkuStockView } from "@siteindex/shared";
 import { resetTestApiOverrides, setTestApiOverrides } from "../api";
+import { projectConfigs, productsByProject, rowsByProject } from "../mock/context";
+import { writeParentSkuPreference } from "./parent-sku-preference";
+import { skuTemplateRule } from "./project-settings-config/sku-grouping-presets";
 import { createMockApi } from "../mock";
 import { ToastProvider } from "../components";
 import { ProductsPage, ProductThumbnail } from "./ProductsPage";
@@ -220,6 +223,84 @@ function findCell(row: HTMLElement, headerName: string): string | undefined {
 }
 
 describe("产品页正价与来源库存口径", () => {
+  it("卡片保存手动特例后直接返回产品页，覆盖旧父项与平铺偏好", async () => {
+    const originals = { config: projectConfigs.demo, rows: rowsByProject.demo, products: productsByProject.demo };
+    const mockApi = createMockApi();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const originalScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    try {
+      projectConfigs.demo = { ...originals.config, sku_grouping: { mode: "auto", enabled: true, rule: skuTemplateRule("CP") } };
+      rowsByProject.demo = [makeStock("DEMO1223CP01", 25, { parent_sku: "PROD1001" })];
+      productsByProject.demo = [makeProduct({ handle: "demo", title: "示例商品", skus: ["DEMO1223CP01"] })];
+      localStorage.setItem("siteindex.parentSku.demo", "false");
+      setTestApiOverrides({ api: mockApi, isMockApi: true });
+      function StubGroupingSave() {
+        const navigate = useNavigate();
+        return <button type="button" onClick={async () => {
+          const detail = await mockApi.projects.get("demo");
+          await mockApi.projects.updateConfig("demo", {
+            sku_grouping: { mode: "auto", enabled: true, rule: skuTemplateRule("CP"), examples: [{ parent: "DEMO1223CP", child: "demo1223cp01" }] },
+          }, { revision: detail.config_revision, dirty_paths: ["sku_grouping.examples"] });
+          writeParentSkuPreference("demo", true);
+          const refreshed = await mockApi.projects.get("demo");
+          client.setQueryData(projectQueryKeys.detail("demo"), refreshed);
+          navigate("/p/demo/products");
+        }}>保存并返回产品页</button>;
+      }
+      render(<ToastProvider><QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/p/demo/products"]}>
+          <Routes>
+            <Route path="/p/:id/products" element={<ProductsPage />} />
+            <Route path="/p/:id/settings/config" element={<StubGroupingSave />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider></ToastProvider>);
+      await screen.findByText("DEMO1223CP01", { selector: ".si-product-sku" });
+      fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "SKU 父子规则预览与设置" }));
+      fireEvent.click(await screen.findByText("前往设置修改规则"));
+      fireEvent.click(await screen.findByText("保存并返回产品页"));
+      const sku = await screen.findByText("DEMO1223CP", { selector: ".si-product-sku" });
+      expect(screen.getByRole("button", { name: "仅父 SKU" }).getAttribute("aria-pressed")).toBe("true");
+      expect(screen.queryByText("DEMO1223CP01", { selector: ".si-product-sku" })).toBeNull();
+      expect(findCell(sku.closest("tr")!, "库存状态")).toContain("有货");
+      expect((await mockApi.inventory.listSkus("demo", { page: 1, pageSize: 0, filters: { parent_only: true } })).rows)
+        .toMatchObject([{ sku: "DEMO1223CP", children_count: 1 }]);
+    } finally {
+      cleanup();
+      client.clear();
+      HTMLElement.prototype.scrollIntoView = originalScroll;
+      projectConfigs.demo = originals.config;
+      rowsByProject.demo = originals.rows;
+      productsByProject.demo = originals.products;
+    }
+  }, 15_000);
+
+  it("产品与库存按模板同步归组，实际父项只出现一次且不计为子项", async () => {
+    const config = projectConfigs.demo;
+    const stocks = rowsByProject.demo;
+    const products = productsByProject.demo;
+    const api = createMockApi();
+    try {
+      rowsByProject.demo = ["PROD1001", "PROD1001-Red", "PROD1001-Dark-Red", "DEMO1223CP2S01"].map((sku, i) => makeStock(sku, i * 10));
+      productsByProject.demo = rowsByProject.demo.map(({ sku }) => makeProduct({ handle: sku, title: sku, skus: [sku] }));
+      const query = { page: 1, pageSize: 0, filters: { parent_only: true } };
+      for (const [rule, parent, count] of [[skuTemplateRule(), "PROD1001", 2], [skuTemplateRule("CP"), "DEMO1223CP", 1]] as const) {
+        projectConfigs.demo = { ...config, sku_grouping: { mode: "auto", enabled: true, use_fallback_rule: true, rule } };
+        const inventory = await api.inventory.listSkus("demo", query);
+        const list = await api.products.list("demo", query);
+        expect(inventory.rows.filter(row => row.sku === parent)).toMatchObject([{ is_parent: true, children_count: count }]);
+        expect(list.rows.filter(row => row.row_kind === "parent")).toMatchObject([{ product_id: parent, variant_count: count }]);
+        expect(matchesFilteredStockRows(mergeProductAndStockRows(list.rows, inventory.rows, true), inventory.rows)).toBe(true);
+      }
+    } finally {
+      projectConfigs.demo = config;
+      rowsByProject.demo = stocks;
+      productsByProject.demo = products;
+    }
+  });
+
   it("项目配置延迟返回时只初始化一次父 SKU 偏好", async () => {
     let releaseProject!: () => void;
     const projectReady = new Promise<void>((resolve) => { releaseProject = resolve; });
@@ -250,7 +331,7 @@ describe("产品页正价与来源库存口径", () => {
     const watched = within(document.querySelector(".si-products-filter-wide") as HTMLElement).getByRole("checkbox", { name: "仅关注分类" });
     fireEvent.click(row);
     const drawer = await screen.findByRole("dialog");
-    const calls = vi.mocked(mockApi.products.list).mock.calls.length;
+    let calls = vi.mocked(mockApi.products.list).mock.calls.length;
     const project = await mockApi.projects.get("demo");
     for (const enabled of [false, true]) {
       let finishRefetch!: () => void;
@@ -269,7 +350,9 @@ describe("产品页正价与来源库存口径", () => {
       expect(sortHeader.getAttribute("aria-sort")).toBe("ascending");
       expect(drawer.isConnected).toBe(true);
       expect(screen.getByRole("dialog")).toBe(drawer);
-      expect(vi.mocked(mockApi.products.list).mock.calls.length).toBe(calls);
+      await waitFor(() => expect(vi.mocked(mockApi.products.list).mock.calls.length).toBeGreaterThan(calls));
+      calls = vi.mocked(mockApi.products.list).mock.calls.length;
+      expect(screen.getByRole("button", { name: enabled ? "显示子 SKU" : "仅父 SKU", hidden: true }).getAttribute("aria-pressed")).toBe("true");
     }
   });
 
@@ -729,6 +812,7 @@ describe("合并后的产品管理表", () => {
     }
     const tableWidth = Number.parseFloat(table.style.width);
     const widths = [...table.querySelectorAll("colgroup col")].map((column) => Number.parseFloat((column as HTMLTableColElement).style.width) * tableWidth / 100);
+    expect(widths[headers.findIndex(header => header.textContent === "SKU")]).toBeCloseTo(196);
     expect(widths[headers.findIndex((header) => header.textContent?.includes("近 30 天趋势"))]).toBeGreaterThanOrEqual(202);
     expect(widths[headers.findIndex((header) => header.textContent?.includes("链接"))]).toBeCloseTo(68);
     expect(widths[headers.findIndex((header) => header.textContent?.includes("操作"))]).toBeCloseTo(64);
@@ -1087,7 +1171,7 @@ describe("合并后的产品管理表", () => {
     expect(pages.getByText("DEMO-PAGE-01")).toBeTruthy();
     expect(drawer.queryByText("DEMO-PAGE-07")).toBeNull();
     expect(families).toHaveBeenCalledWith("demo", expect.objectContaining({ mode: "auto", enabled: false }));
-    fireEvent.click(drawer.getByRole("button", { name: "前往项目设置" }));
+    fireEvent.click(drawer.getByRole("button", { name: "前往设置修改规则" }));
     await waitFor(() => expect(screen.getByTestId("current-location").textContent).toBe("/p/demo/settings/config?section=sku-grouping"));
   }, 15_000);
 
