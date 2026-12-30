@@ -349,7 +349,7 @@ describe("project-mcp-service", () => {
       method: "initialize",
       params: {
         protocolVersion: "2025-03-26",
-        clientInfo: { name: "SiteIndex", version: "1.9.0" },
+        clientInfo: { name: "SiteIndex", version: "1.10.0" },
       },
     });
 
