@@ -64,6 +64,75 @@ function windowsRuntimeCsv(taskName: string, status = "Ready"): string {
 }
 
 describe("read-only system scheduled task listing", () => {
+  it("uses one COM snapshot per operation when the CLI exits with -1, including compact root names", async () => {
+    const projectPath = await temporaryDirectory();
+    const definition = windowsDefinition("demo", projectPath);
+    const taskName = "\\SiteIndex-demo-daily";
+    const task = {
+      taskName, path: taskName, name: taskName.slice(1), xml: buildWindowsTaskXml(definition),
+      state: 4, lastTaskResult: 0, lastRunTime: null, nextRunTime: "2026-12-31T02:00:00Z",
+    };
+    const queryComTasks = vi.fn(async () => [task]);
+    const runCommand = vi.fn(async (file: string) => {
+      if (file === "whoami.exe") return definition.userId;
+      throw Object.assign(new Error("blocked"), { exitCode: -1 });
+    });
+    const scheduler = createSystemScheduler({
+      platform: "win32", executablePath: definition.executablePath, runCommand, queryComTasks,
+    });
+    const project = {
+      projectPath, projectId: "demo", isThisDevice: true,
+      config: { ...config, weekly: { ...config.weekly, enabled: false }, monthly: { ...config.monthly, enabled: false } },
+    };
+    expect(await scheduler.listSystemTasks([project])).toMatchObject([{
+      taskName, systemState: "Running", lastResult: "0", configMatches: true,
+      nextRunAt: "2026-12-31T02:00:00.000Z", commandPath: definition.executablePath,
+    }]);
+    expect(await scheduler.listOrphans([])).toMatchObject([{ taskName, path: projectPath }]);
+    expect(await scheduler.verify(project)).toMatchObject({ state: "ok" });
+    expect(queryComTasks).toHaveBeenCalledTimes(3);
+    expect(runCommand.mock.calls.filter(([file]) => file === "schtasks.exe")).toHaveLength(3);
+  });
+
+  it("filters persisted orphans in resident mode or when neither task query is available", async () => {
+    const runtimeStatePath = path.join(await temporaryDirectory(), "state.json");
+    const active = { taskName: "\\SiteIndex\\demo-daily", path: "C:\\demo", reason: "old" };
+    const removed = { taskName: "\\SiteIndex\\old-daily", path: "C:\\old", reason: "old" };
+    for (const mode of ["resident", "system"]) {
+      await writeFile(runtimeStatePath, JSON.stringify({
+        mode, authorization_required: false, registered_task_names: [], orphaned_tasks: [active, removed],
+      }));
+      const queryComTasks = vi.fn(async () => { throw new Error("unavailable"); });
+      const scheduler = createSystemScheduler({
+        platform: "win32", executablePath: "demo.exe", runtimeStatePath, queryComTasks,
+        ...(mode === "system" ? { runCommand: async () => { throw new Error("系统找不到指定的文件。"); } } : {}),
+      });
+      expect(await scheduler.listOrphans([{ projectPath: "c:\\DEMO" }])).toEqual([removed]);
+      expect(queryComTasks).toHaveBeenCalledTimes(mode === "system" ? 1 : 0);
+    }
+  });
+
+  it("removes an orphan through non-elevated COM when both CLI listing and deletion are blocked", async () => {
+    const taskName = "\\SiteIndex\\demo-daily";
+    const scripts: string[] = [];
+    const scheduler = createSystemScheduler({
+      platform: "win32", executablePath: "demo.exe",
+      runCommand: async (file, args) => {
+        if (file === "schtasks.exe") throw Object.assign(new Error("blocked"), { code: 4294967295 });
+        expect(file).toBe("powershell.exe");
+        expect(args.slice(0, -1)).toEqual(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"]);
+        scripts.push(args.at(-1)!);
+        return JSON.stringify([{ taskName, xml: "<Task/>" }]);
+      },
+    });
+    await scheduler.removeOrphan(taskName);
+    expect(scripts).toHaveLength(2);
+    expect(scripts[0]).toContain("Schedule.Service");
+    expect(scripts[0]).toContain("0x80070002");
+    expect(scripts[1]).toContain("$folder.DeleteTask($leafName, 0)");
+    expect(scripts.join("")).not.toContain("RunAs");
+  });
+
   it("lists Windows task status, timing, trigger and config agreement without changing tasks", async () => {
     const taskName = windowsTaskName("fixture-store", "daily");
     const xml = buildWindowsTaskXml(windowsDefinition("fixture-store", projects[0]!.projectPath));

@@ -46,6 +46,20 @@ describe("orphan scheduled tasks", () => {
     expect(queried).toEqual(["\\SiteIndex\\moved-daily", "\\SiteIndex\\active-daily"]);
   });
 
+  it("uses inline COM XML when the CSV succeeds but the localized XML query fails", async () => {
+    const taskName = "\\SiteIndex\\demo-daily";
+    const runCommand = vi.fn(async (file: string, args: string[]) => {
+      if (file === "powershell.exe") return JSON.stringify([{
+        taskName, xml: '<Task><Arguments>--run-job "C:\\demo" daily</Arguments></Task>',
+      }]);
+      if (args.includes("/FO")) return `"${taskName}","N/A","Ready"`;
+      throw new Error("系统找不到指定的文件。");
+    });
+    const scheduler = createSystemScheduler({ platform: "win32", executablePath: "demo.exe", runCommand });
+    expect(await scheduler.listOrphans([])).toMatchObject([{ taskName, path: "C:\\demo" }]);
+    expect(runCommand).toHaveBeenCalledTimes(3);
+  });
+
   it("refuses to remove names outside SiteIndex and deletes only the requested task", async () => {
     const reconcile = vi.fn(async (..._args: Parameters<WindowsTaskRegistrar["reconcile"]>) => ({
       mode: "system" as const,

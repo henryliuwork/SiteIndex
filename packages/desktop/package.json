@@ -40,6 +40,7 @@
     "vite": "^8.3.5"
   },
   "build": {
+    "icon": "build/icon.png",
     "appId": "com.siteindex.desktop",
     "productName": "SiteIndex",
     "asar": true,
@@ -58,6 +59,10 @@
       "package.json"
     ],
     "extraResources": [
+      {
+        "from": "build-resources/icon.ico",
+        "to": "icon.ico"
+      },
       {
         "from": "build-resources/cli.js",
         "to": "cli.js"
@@ -84,6 +89,7 @@
       }
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -95,6 +101,9 @@
       "artifactName": "${productName}-Setup-${version}.${ext}"
     },
     "nsis": {
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,

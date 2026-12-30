@@ -130,6 +130,25 @@ describe("Windows Task Scheduler definitions", () => {
 });
 
 describe("Windows schedule registration", () => {
+  it("registers via COM without elevation if schtasks exits with -1", async () => {
+    const scripts: string[] = [];
+    const registrar = createWindowsTaskRegistrar({
+      userId: dailyDefinition.userId,
+      runCommand: async (file, args) => {
+        if (file === "schtasks.exe") throw Object.assign(new Error("blocked"), { code: -1 });
+        scripts.push(args.at(-1)!);
+        return "[]";
+      },
+    });
+    expect(await registrar.reconcile([dailyDefinition], [], [], false)).toMatchObject({
+      mode: "system", authorization_required: false,
+    });
+    expect(scripts).toHaveLength(2);
+    expect(scripts[1]).toContain("$folder.RegisterTask($leafName, $xml, 6, $null, $null, 3)");
+    expect(scripts[1]).toContain(Buffer.from(buildWindowsTaskXml(dailyDefinition)).toString("base64"));
+    expect(scripts[1]).not.toContain("RunAs");
+  });
+
   it("registers matching user tasks with ordinary permissions and avoids UAC", async () => {
     const directory = await temporaryDirectory();
     const commands: { file: string; args: string[] }[] = [];

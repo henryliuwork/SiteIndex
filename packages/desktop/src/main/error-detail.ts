@@ -3,6 +3,7 @@ import type { ErrorDetail, SiteIndexError } from "@siteindex/shared";
 export function redactDesktopDiagnosticText(value: unknown): string {
   if (typeof value !== "string") return "";
   return value
+    .replace(/(?:^|\r?\n)\s*at\s+[^\r\n]+[\s\S]*/u, "")
     .replace(/\b(?:authorization|proxy-authorization)\s*:\s*[^\r\n]*/giu, "Authorization: [redacted]")
     .replace(/\b(?:set-cookie|cookie)\s*:\s*[^\r\n]*/giu, "[redacted-cookie]")
     .replace(/\b(?:password|passwd|token|secret|credential|api[_-]?key)\s*[:=]\s*[^\s,;]+/giu, "[redacted]")
@@ -60,11 +61,16 @@ export function scheduleErrorDetail(operation: string, error: unknown, fallbackC
 export function scheduleIpcError(operation: string, error: unknown): SiteIndexError {
   const source = error && typeof error === "object" ? error as Record<string, unknown> : {};
   const hasCode = !(error instanceof Error) && typeof source.code === "string" && typeof source.message === "string";
+  const errorDetail = sanitizeErrorDetail(source.error_detail) ?? scheduleErrorDetail(operation, error);
+  const summary = (errorDetail.stderr?.trim() || errorDetail.cause || "").split(/\r?\n/u)[0]?.slice(0, 300);
+  const detail = safeText(source.detail).trim() || [
+    summary, errorDetail.exitCode === undefined ? undefined : `退出码 ${errorDetail.exitCode}`,
+  ].filter(Boolean).join("，");
   return {
     code: hasCode ? safeText(source.code) as SiteIndexError["code"] : "UNKNOWN",
     message: hasCode ? safeText(source.message) : "计划任务操作失败。",
-    ...(typeof source.detail === "string" ? { detail: safeText(source.detail) } : {}),
-    error_detail: sanitizeErrorDetail(source.error_detail) ?? scheduleErrorDetail(operation, error),
+    ...(detail ? { detail } : {}),
+    error_detail: errorDetail,
   };
 }
 

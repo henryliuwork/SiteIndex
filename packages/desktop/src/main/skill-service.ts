@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { assertProjectStorageLocal as assertCoreProjectStorageLocal, pathsForProject } from "@siteindex/core";
@@ -10,6 +10,8 @@ import {
   type ProjectPaths,
   type SkillInfo,
   type SkillPlatform,
+  type SkillRetiredCleanupResult,
+  type SkillRetiredCleanupSkipped,
   type SkillTargetStatus,
   type SiteIndexError,
   pathsFor,
@@ -27,6 +29,7 @@ export interface SkillService {
   targets(name: string): Promise<SkillTargetStatus[]>;
   install(name: string, targetId: string): Promise<SkillTargetStatus>;
   syncAllProjects(): Promise<void>;
+  cleanRetired(): Promise<SkillRetiredCleanupResult>;
 }
 
 export interface SkillServiceOptions {
@@ -581,6 +584,22 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
     return target;
   }
 
+  async function withManifestLock<T>(filePath: string, operation: () => Promise<T>): Promise<T> {
+    const previous = manifestLocks.get(filePath) ?? Promise.resolve();
+    let release!: () => void;
+    const lock = new Promise<void>((resolveLock) => {
+      release = resolveLock;
+    });
+    manifestLocks.set(filePath, lock);
+    await previous;
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (manifestLocks.get(filePath) === lock) manifestLocks.delete(filePath);
+    }
+  }
+
   async function installDocument(
     document: SkillDocument,
     target: SkillTarget,
@@ -590,14 +609,7 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
     if (!targetDirectory) throw skillError("CONFIG_INVALID", "skill 安装位置无效。", target.targetId);
     if (target.projectPath && !storageVerified) await assertProjectStorageLocal(target.projectPath);
     const filePath = path.join(path.dirname(targetDirectory), path.basename(PATHS.skillsManifest));
-    const previous = manifestLocks.get(filePath) ?? Promise.resolve();
-    let release!: () => void;
-    const lock = new Promise<void>((resolveLock) => {
-      release = resolveLock;
-    });
-    manifestLocks.set(filePath, lock);
-    await previous;
-    try {
+    return withManifestLock(filePath, async () => {
       // 校验和文件写入共用锁，避免并发安装丢失 hash 或 manifest 条目。
       const manifest = await readManifest(filePath);
       const skillPath = path.join(targetDirectory, "SKILL.md");
@@ -633,13 +645,97 @@ export function createSkillService(options: SkillServiceOptions): SkillService {
       if (content !== document.content) await atomicWrite(skillPath, document.content);
       await atomicWrite(filePath, `${JSON.stringify(manifest, null, 2)}\n`);
       return statusFor(name, document.info.version, target);
-    } finally {
-      release();
-      if (manifestLocks.get(filePath) === lock) manifestLocks.delete(filePath);
-    }
+    });
+  }
+
+  async function pruneRemovedSkills(filePath: string, removed: Set<string>): Promise<void> {
+    await withManifestLock(filePath, async () => {
+      const manifest = await readManifest(filePath);
+      let changed = false;
+      if (Array.isArray(manifest.skills)) {
+        const kept = manifest.skills.filter(({ name }) => !removed.has(name));
+        changed = kept.length !== manifest.skills.length;
+        manifest.skills = kept;
+      }
+      for (const name of removed) {
+        if (!Array.isArray(manifest.skills) && Object.hasOwn(manifest.skills, name)) {
+          delete manifest.skills[name];
+          changed = true;
+        }
+        if (manifest.hashes && Object.hasOwn(manifest.hashes, name)) {
+          delete manifest.hashes[name];
+          changed = true;
+        }
+      }
+      if (changed) await atomicWrite(filePath, `${JSON.stringify(manifest, null, 2)}\n`);
+    });
   }
 
   return {
+    async cleanRetired(): Promise<SkillRetiredCleanupResult> {
+      const activeNames = new Set((await readSkills()).map(({ info }) => info.name));
+      const candidates: string[] = [];
+      for (const name of Object.keys(RETIRED_SKILLS)) {
+        if (SKILL_NAME_PATTERN.test(name) && !activeNames.has(name) && !(await hasBundledSkillFile(name))) {
+          candidates.push(name);
+        }
+      }
+      const removedSet = new Set<string>();
+      const skipped: SkillRetiredCleanupSkipped[] = [];
+      let removedCount = 0;
+      // 项目目标先于平台目标，防止同一目录通过平台配置再次进入清理流程。
+      const protectedDirs = new Set<string>();
+      for (const target of await baseTargets()) {
+        if (!target.directory) continue;
+        const baseDir = path.resolve(target.directory);
+        const key = process.platform === "win32" ? baseDir.toLowerCase() : baseDir;
+        if (target.projectPath) {
+          try {
+            await assertProjectStorageLocal(target.projectPath);
+          } catch {
+            protectedDirs.add(key);
+          }
+        }
+        const removedInTarget = new Set<string>();
+        for (const name of candidates) {
+          const dir = path.resolve(baseDir, name);
+          if (path.dirname(dir) !== baseDir || path.basename(dir) !== name) continue;
+          const skip = (reason: string) => {
+            skipped.push({ name, target_id: target.targetId, target_name: target.name, dir, reason });
+          };
+          try {
+            const file = path.join(dir, "SKILL.md");
+            if (protectedDirs.has(key)) {
+              await lstat(file);
+              skip("项目位于云同步只读保护目录，已跳过");
+              continue;
+            }
+            const directory = await lstat(dir);
+            if (directory.isSymbolicLink() || !directory.isDirectory()) {
+              skip("目标不是普通目录，已跳过");
+              continue;
+            }
+            const entry = await lstat(file);
+            if (entry.isSymbolicLink() || !entry.isFile()) {
+              skip("缺少有效 SKILL.md 文件，已跳过");
+              continue;
+            }
+            await rm(dir, { recursive: true, force: false });
+            removedCount++;
+            removedSet.add(name);
+            removedInTarget.add(name);
+          } catch (error) {
+            if (isMissingFile(error)) continue;
+            skip("无法访问或删除目录，请检查权限及文件占用情况");
+          }
+        }
+        if (removedInTarget.size) {
+          await pruneRemovedSkills(path.join(baseDir, path.basename(PATHS.skillsManifest)), removedInTarget);
+        }
+      }
+      return { removed_count: removedCount, removed_skills: [...removedSet], skipped };
+    },
+
     async list() {
       const [documents, resolvedBase] = await Promise.all([readSkills(), baseTargets()]);
       const projectSkillDirs = resolvedBase

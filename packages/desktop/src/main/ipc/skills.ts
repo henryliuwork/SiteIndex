@@ -8,5 +8,6 @@ export function createSkillsHandlers(context: IpcContext): IpcHandlerImplementat
     "skills.targets": (name) => context.skills.targets(name as string),
     "skills.install": (name, targetId) => context.skills.install(name as string, targetId as string),
     "skills.syncAllProjects": () => context.skills.syncAllProjects(),
+    "skills.cleanRetired": () => context.skills.cleanRetired(),
   };
 }
