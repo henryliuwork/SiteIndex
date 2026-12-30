@@ -7,6 +7,9 @@ export type FamilyRecord = Pick<SkuRecord, "sku" | "status"> & Partial<Pick<SkuR
 export function safeCommonSkuStem(skus: readonly string[]): string {
   const first = skus[0];
   if (!first) return "";
+  const model = /^([A-Za-z]{2,8}\d{2,6}CP)(?=[-_]?[A-Za-z0-9])/i;
+  const anchor = model.exec(first)?.[1];
+  if (anchor && skus.every((sku) => model.exec(sku)?.[1]?.toLowerCase() === anchor.toLowerCase())) return anchor;
   const key = first.toLowerCase();
   let len = first.length;
   for (const sku of skus) {
@@ -66,6 +69,10 @@ export function deriveFamilyTitle(titles: readonly string[], fallback: string): 
 const variant = /\b(?:red|green|blue|black|white|gray|grey|yellow|pink|purple|orange|brown|beige|silver|gold|bronze|copper|navy|teal|clear|natural|multicolor|ivory|cream|tan|turquoise|maroon|olive|khaki|xxs|xs|s|m|l|xl|xxl|xxxl|[2-5]xl|small|medium|large|mini|standard|plus|tall|short|wide|narrow|single|double|triple|left|right|warm|cool)\b|[红绿蓝黑白灰黄紫橙粉金银]色|\d+\s*(?:(?:pack|pk|pcs|set|ct|count|pair)s?\b|件|装|只|个)|\d+(?:\.\d+)?\s*(?:(?:oz|ml|l|gal|lb|lbs|kg|g|inch|in|ft|cm|mm|m|w|v|ah)\b|"|'')/i;
 type Entry = { row: FamilyRecord; title: string; tail: string };
 
+export function isVariantLabel(value: string) {
+  return variant.test(value);
+}
+
 function variantEvidence(entries: Entry[]) {
   const categories = new Set(entries.map(({ row }) => row.category?.trim() || "uncategorized"));
   if (categories.size > 1) return false;
@@ -73,7 +80,7 @@ function variantEvidence(entries: Entry[]) {
   return distinct(entries.map(({ row }) => row.variant_title?.trim() ?? ""))
     || distinct(entries.map(({ row: { attributes: a } }) =>
       [a?.color, a?.size, a?.material, a?.pattern].map((s) => s?.trim()).join("|").replace(/^\|+$/, "")))
-    || distinct(entries.map(({ tail }) => !longTail.test(tail) && variant.test(tail) ? tail : ""));
+    || distinct(entries.map(({ tail }) => !longTail.test(tail) && isVariantLabel(tail) ? tail : ""));
 }
 
 // 显式主干只匹配一次。其余标题按词界生成至多三个候选，长主干优先，避免全库两两比较。

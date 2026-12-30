@@ -106,14 +106,14 @@ it("keeps routing parameters and strips only variant keys for same-page detectio
 
 it("uses historical parents, strict single child codes and variant attributes before title matching", () => {
   const rows = [record("MAIN", { status: "removed", source: "page", removed_reason: "superseded_by_feed" }),
-    record("OTHER", { product_id: "MAIN" }), record("DMBF125CP01B"), record("DMBF176CP1"),
+    record("OTHER", { product_id: "MAIN" }), record("DEMO1223CP01B"), record("DEMO102CP1"),
     record("POST100BL", { title, attributes: { color: "Blue" } }), record("POST100GR", { title, variant_title: "Green" })];
   const result = resolveSkuFamilies(rows, { ...auto, use_title_prefix: false });
-  expect(result.byReason.item_group).toBe(4);
+  expect(result.byReason.item_group).toBe(5);
   expect(Object.fromEntries(result.parentByChild)).toEqual({
-    OTHER: "MAIN", DMBF125CP01B: "DMBF125CP", POST100BL: "POST100", POST100GR: "POST100",
+    OTHER: "MAIN", DEMO1223CP01B: "DEMO1223CP", DEMO102CP1: "DEMO102CP", POST100BL: "POST100", POST100GR: "POST100",
   });
-  expect(result.unmatched).toEqual(["DMBF176CP1"]);
+  expect(result.unmatched).toEqual([]);
 });
 
 it("adds a structured branch without losing an existing CP family or splitting a single product", () => {

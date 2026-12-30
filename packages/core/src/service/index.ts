@@ -511,6 +511,10 @@ function parseDailySummary(rows: CsvRow[]): DailySummaryRow[] {
   });
 }
 
+function summaryAsOf(rows: readonly DailySummaryRow[], timezone: string): ISODate {
+  return rows.map((row) => row.date).sort(codeUnitCompare).at(-1) ?? localDate(timezone);
+}
+
 function countTotals(rows: readonly DailySummaryRow[]): DailySummaryRow {
   return rows.reduce<DailySummaryRow>((total, row) => ({
     date: total.date,
@@ -745,7 +749,7 @@ async function loadSnapshot(projectPath: string, overlay?: SnapshotReadOverlay):
       readCsvForSnapshot(path.join(projectPath, paths.skuTags), overlay),
     ]);
     const dailySummary = parseDailySummary(dailyCsv);
-    const asOf = dailySummary.map((row) => row.date).sort(codeUnitCompare).at(-1) ?? localDate(config.timezone);
+    const asOf = summaryAsOf(dailySummary, config.timezone);
     const months = recentEventMonths(asOf);
     const monthAvailable = await Promise.all(months.map(async (month) => {
       const absolute = path.resolve(absoluteProjectPath(projectPath, `${PATHS.eventsDir}/${month}.jsonl`, paths));
@@ -807,7 +811,7 @@ async function loadProjectSummarySnapshot(projectPath: string, overlay?: Snapsho
       readJsonlAs<RunLog>(projectPath, PATHS.runs, paths, overlay),
     ]);
     const dailySummary = parseDailySummary(dailyCsv);
-    const asOf = dailySummary.map((row) => row.date).sort(codeUnitCompare).at(-1) ?? localDate(config.timezone);
+    const asOf = summaryAsOf(dailySummary, config.timezone);
     const events = parseEvents(await readJsonlAs<InventoryEvent>(projectPath, `${PATHS.eventsDir}/${monthFor(asOf)}.jsonl`, paths, overlay) as unknown as JsonRecord[]);
     return { projectPath, config, runner, skus, latest, dailySummary, events, products, seoIssues, blogIndex, runs, asOf };
   } catch (error) {
@@ -2544,8 +2548,23 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         if (await readFile(sitePath, "utf8") !== serialized) {
           throw siteError("WRITE_FAILED", "配置写入后读回不一致，请重试。");
         }
-        invalidate(projectPath);
-        return config;
+        try {
+          if (JSON.stringify(config.sku_grouping ?? null) !== JSON.stringify(source.config.sku_grouping ?? null)) {
+            const paths = await pathsForProject(projectPath);
+            try {
+              await access(path.join(projectPath, paths.skus));
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code === "ENOENT") return config;
+              throw error;
+            }
+            const summary = parseDailySummary(await readCsv(path.join(projectPath, paths.dailySummary)));
+            // 与分类保存相同，buildViews 在当前异步操作中复用项目锁。
+            await buildViews(projectPath, { date: summaryAsOf(summary, config.timezone) });
+          }
+          return config;
+        } finally {
+          invalidate(projectPath);
+        }
       });
     }),
     detect: detectSite,
