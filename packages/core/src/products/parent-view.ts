@@ -135,6 +135,10 @@ export function parentProductRow(
   };
 }
 
+function isNonSupersededRemoved(sku: SkuRecord): boolean {
+  return sku.status === "removed" && sku.removed_reason !== "superseded_by_feed";
+}
+
 /** Adds query-only product parent rows without changing the persisted products view. */
 export function groupProductRows(
   products: readonly ProductView[],
@@ -143,11 +147,31 @@ export function groupProductRows(
   grouping: SkuGroupingRule | SkuFamilyResult,
   parentOnly: boolean,
   titleSource: "family" | "product" = "family",
+  allFamilies?: SkuFamilyResult,
 ): ProductView[] {
   const activeSkus = skus.filter((sku) => sku.status === "active");
-  const { groups, parentByChild } = "groups" in grouping ? grouping
+  const removedSkus = skus.filter(isNonSupersededRemoved);
+  const activeFamilies = "groups" in grouping ? grouping
     : resolveSkuFamilies(activeSkus, { enabled: true, rule: grouping });
+  const { groups, parentByChild } = activeFamilies;
+  const resolvedAllFamilies = allFamilies
+    ?? (!("groups" in grouping) && removedSkus.length > 0
+      ? resolveSkuFamilies(
+        [...activeSkus, ...removedSkus.map((sku) => ({ ...sku, status: "active" as const }))],
+        { enabled: true, rule: grouping },
+      )
+      : undefined);
   const skuById = new Map(activeSkus.map((sku) => [sku.sku, sku]));
+  const removedSkuById = new Map(removedSkus.map((sku) => [sku.sku, sku]));
+  const allSkuById = new Map([...activeSkus, ...removedSkus].map((sku) => [sku.sku, sku]));
+  const combinedParentByChild = new Map(parentByChild);
+  if (resolvedAllFamilies) {
+    for (const [child, parent] of resolvedAllFamilies.parentByChild) {
+      if (!combinedParentByChild.has(child) && removedSkuById.has(child)) {
+        combinedParentByChild.set(child, parent);
+      }
+    }
+  }
   const stockBySku = new Map(stockRows.map((row) => [row.sku, row]));
   const productBySku = new Map<string, ProductView>();
   for (const row of [...products].sort((left, right) => compareKeys(left.handle, right.handle))) {
@@ -157,18 +181,19 @@ export function groupProductRows(
   if (!parentOnly) {
     return products.map((row) => {
       row = cleanProductImages(row);
-      row = { ...row, source: row.skus.every((sku) => skuById.get(sku)?.source === "page") ? "page" : "feed" };
+      row = { ...row, source: row.skus.every((sku) => allSkuById.get(sku)?.source === "page") ? "page" : "feed" };
       const parents = [...new Set(row.skus.flatMap((sku) => {
-        const parent = parentByChild.get(sku);
+        const parent = combinedParentByChild.get(sku);
         return parent ? [parent] : [];
       }))];
-      if (row.skus.length > 0 && parents.length === 1 && row.skus.every((sku) => parentByChild.get(sku) === parents[0])) {
+      if (row.skus.length > 0 && parents.length === 1 && row.skus.every((sku) => combinedParentByChild.get(sku) === parents[0])) {
         return { ...row, row_kind: "child", parent_sku: parents[0]!, variant_count: null, in_stock_variants: null };
       }
       return { ...row, row_kind: "single", parent_sku: null };
     });
   }
 
+  const activeParentIds = new Set(groups.map((group) => group.parent));
   const parentRows = groups.flatMap(({ parent, children }) => {
     const hasRealParent = skuById.has(parent);
     const members = hasRealParent ? [parent, ...children] : children;
@@ -184,12 +209,31 @@ export function groupProductRows(
       in_stock_variants: childStocks.filter((stock) => stock?.stock_status === "in_stock").length,
     }];
   });
-  const groupedParents = new Set(groups.filter((group) => skuById.has(group.parent))
-    .map((group) => group.parent));
+  const removedOnlyParentRows = (resolvedAllFamilies?.groups ?? []).flatMap(({ parent, children }) => {
+    if (activeParentIds.has(parent)) return [];
+    const removedChildren = children.filter((sku) => removedSkuById.has(sku));
+    if (!removedChildren.length) return [];
+    const hasRealParent = allSkuById.has(parent);
+    const members = hasRealParent ? [parent, ...removedChildren] : removedChildren;
+    const row = parentProductRow(parent, members, productBySku, allSkuById, stockBySku, titleSource);
+    if (!row) return [];
+    return [{
+      ...row,
+      status: "removed" as const,
+      stock_status: "unknown" as const,
+      stock_since: null,
+      variant_count: 0,
+      in_stock_variants: 0,
+    }];
+  });
+  const groupedParents = new Set([
+    ...groups.filter((group) => skuById.has(group.parent)).map((group) => group.parent),
+    ...(resolvedAllFamilies?.groups ?? []).filter((group) => allSkuById.has(group.parent)).map((group) => group.parent),
+  ]);
   const singles: ProductView[] = [];
   for (const row of products) {
-    const ungrouped = row.skus.filter((sku) => !parentByChild.has(sku) && !groupedParents.has(sku));
+    const ungrouped = row.skus.filter((sku) => !combinedParentByChild.has(sku) && !groupedParents.has(sku));
     if (ungrouped.length > 0) singles.push(subsetProductRow(row, ungrouped, skuById, stockBySku));
   }
-  return [...parentRows, ...singles].sort((left, right) => compareKeys(left.handle, right.handle));
+  return [...parentRows, ...removedOnlyParentRows, ...singles].sort((left, right) => compareKeys(left.handle, right.handle));
 }

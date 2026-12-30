@@ -1114,17 +1114,22 @@ function mergedCategoryRates(snapshot: ProjectSnapshot): MergedCategoryRate[] {
   }).sort((left, right) => codeUnitCompare(left.category, right.category));
 }
 
-function snapshotFamilies(snapshot: ProjectSnapshot) {
+function snapshotFamilies(snapshot: ProjectSnapshot, includeRemoved = false) {
   try {
     const config = snapshot.config.sku_grouping;
+    const sourceSkus = includeRemoved
+      ? snapshot.skus
+        .filter((row) => row.status === "active" || (row.status === "removed" && row.removed_reason !== "superseded_by_feed"))
+        .map((row) => row.status === "active" ? row : { ...row, status: "active" as const })
+      : snapshot.skus;
     if (resolveGroupingMode(config) === "legacy_off" && snapshot.config.crawl.auto_collect_products) {
       // 早期自动采集项目可能只在库存视图中保存了显式关系。
       const stored = new Map(snapshot.skuStock.map((row) => [row.sku, row.parent_sku]));
-      return resolveSkuFamilies(snapshot.skus.map((row) => ({
+      return resolveSkuFamilies(sourceSkus.map((row) => ({
         ...row, parent_sku: row.parent_sku ?? stored.get(row.sku),
       })), config);
     }
-    return resolveSkuFamilies(snapshot.skus, config);
+    return resolveSkuFamilies(sourceSkus, config);
   } catch (error) {
     if (error instanceof SkuGroupingRuleError) throw siteError(error.code, error.message, error.detail);
     throw error;
@@ -2741,8 +2746,10 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
     list: async (id, query) => {
       const snapshot = await load(resolve(id));
       const families = snapshotFamilies(snapshot);
-      const sourceRows = families.groups.length || families.mode === "rule" || families.mode === "auto"
-        ? groupProductRows(snapshot.products, snapshot.skus, snapshot.skuStock, families, Boolean(query.filters?.parent_only))
+      const hasRemoved = snapshot.skus.some((row) => row.status === "removed" && row.removed_reason !== "superseded_by_feed");
+      const allFamilies = hasRemoved ? snapshotFamilies(snapshot, true) : families;
+      const sourceRows = families.groups.length || allFamilies.groups.length || families.mode === "rule" || families.mode === "auto"
+        ? groupProductRows(snapshot.products, snapshot.skus, snapshot.skuStock, families, Boolean(query.filters?.parent_only), "family", allFamilies)
         : snapshot.products;
       const mediaBySku = latestLedgerRows(snapshot.skuMedia.filter((row) => row.image_role === "main"), "sku");
       const hydratedRows = sourceRows.map((row) => applyProductManualImage(row, mediaBySku));
@@ -2758,12 +2765,21 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
       if (!found) throw siteError("UNKNOWN", "找不到指定产品", handle);
       const seoPage = snapshot.seoPages.find((row) => row.url === found.url);
       const families = snapshotFamilies(snapshot);
+      const nonSuperseded = snapshot.skus.filter((row) => row.status === "active" || (row.status === "removed" && row.removed_reason !== "superseded_by_feed"));
+      const hasRemoved = nonSuperseded.some((row) => row.status === "removed");
+      const allFamilies = hasRemoved ? snapshotFamilies(snapshot, true) : families;
       const active = snapshot.skus.filter((row) => row.status === "active");
       const activeSkuRows = active.filter((row) => row.handle === handle);
+      const handleSkuRows = nonSuperseded.filter((row) => row.handle === handle);
       const relatedSkuIds = new Set(activeSkuRows.map((row) => row.sku));
+      const relatedRemovedSkuIds = new Set(handleSkuRows.filter((row) => row.status === "removed").map((row) => row.sku));
       const relatedParents = new Set<string>();
       for (const row of activeSkuRows) {
         const parent = families.parentByChild.get(row.sku);
+        if (parent) relatedParents.add(parent);
+      }
+      for (const row of handleSkuRows) {
+        const parent = allFamilies.parentByChild.get(row.sku);
         if (parent) relatedParents.add(parent);
       }
       for (const group of families.groups) {
@@ -2771,6 +2787,14 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
         relatedParents.add(group.parent);
         relatedSkuIds.add(group.parent);
         for (const child of group.children) relatedSkuIds.add(child);
+      }
+      for (const group of allFamilies.groups) {
+        if (!relatedParents.has(group.parent) && !relatedSkuIds.has(group.parent) && !relatedRemovedSkuIds.has(group.parent)) continue;
+        relatedParents.add(group.parent);
+        for (const member of [group.parent, ...group.children]) {
+          const rec = nonSuperseded.find((row) => row.sku === member);
+          if (rec?.status === "removed") relatedRemovedSkuIds.add(member);
+        }
       }
       const mediaBySku = latestLedgerRows(snapshot.skuMedia.filter((row) => row.image_role === "main"), "sku");
       let product = applyProductManualImage(found, mediaBySku, relatedParents.size === 1 ? [...relatedParents] : []);
@@ -2826,10 +2850,18 @@ export function createCoreService(ctx: CoreServiceContext): CoreService {
             tags: summary.tags, on_sale: summary.on_sale };
         }
       }
+      const removedFamilySkus = nonSuperseded.filter((row) => relatedRemovedSkuIds.has(row.sku));
+      const baseSkus = !activeSkuRows.length
+        ? snapshot.skus.filter((row) => row.handle === handle)
+        : families.mode === "rule"
+          ? activeSkuRows
+          : active.filter((row) => relatedSkuIds.has(row.sku));
+      const seenSkus = new Set(baseSkus.map((row) => row.sku));
+      const familySkus = [...baseSkus, ...removedFamilySkus.filter((row) => !seenSkus.has(row.sku))]
+        .sort((a, b) => compareKeys(a.sku, b.sku));
       return {
         product,
-        skus: !activeSkuRows.length ? snapshot.skus.filter((row) => row.handle === handle)
-          : families.mode === "rule" ? activeSkuRows : active.filter((row) => relatedSkuIds.has(row.sku)),
+        skus: familySkus,
         variants,
         details: snapshot.productDetails.find((row) => row.handle === handle) ?? null,
         seo: seoPage ? {
